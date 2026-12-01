@@ -34,12 +34,20 @@ VAULT = Path(os.environ.get("BRAIN_DIR", Path(__file__).resolve().parent)).expan
 FOLDERS = ["inbox", "notes", "memory", "journal"]
 INDEX = VAULT / ".brain" / "index.db"
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"}
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
 CHUNK_CHARS = 1500
 SEM_SPREAD = float(os.environ.get("BRAIN_SEM_SPREAD", 0.15))  # "best match": keep meaning hits within this of the top
+# Brain Chat: OpenAI-compatible model servers, tried in order (PC first, then NAS).
+CHAT_PC_URL = os.environ.get("BRAIN_CHAT_PC_URL", "").rstrip("/")      # e.g. http://192.168.1.50:1234/v1
+CHAT_PC_MODEL = os.environ.get("BRAIN_CHAT_PC_MODEL", "")              # empty = whatever is loaded
+CHAT_PC_KEY = os.environ.get("BRAIN_CHAT_PC_KEY", "")
+CHAT_NAS_MODEL = os.environ.get("BRAIN_CHAT_NAS_MODEL", "")            # e.g. qwen3:1.7b (runs in the NAS's Ollama)
+CHAT_NAS_URL = os.environ.get("BRAIN_CHAT_NAS_URL", (OLLAMA + "/v1") if OLLAMA and CHAT_NAS_MODEL else "").rstrip("/")
+WOL_MAC = os.environ.get("BRAIN_WOL_MAC", "")                          # PC's network card, for "Wake PC"
+WOL_BROADCAST = os.environ.get("BRAIN_WOL_BROADCAST", "255.255.255.255")
 # Automatic "Related" links (written by the NAS server; see autolink()).
 AUTOLINK = os.environ.get("BRAIN_AUTOLINK", "1") not in ("0", "false", "no", "")
 LINK_MAX = int(os.environ.get("BRAIN_LINK_MAX", 5))         # links per note
@@ -517,7 +525,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     arg = lambda k, d=None: (q.get(k) or [d])[0] if k in q else body.get(k, d)
     if route == "info" and method == "GET":
         return {"version": VERSION, "meaning": bool(OLLAMA), "autolink": AUTOLINK and bool(OLLAMA),
-                "folders": FOLDERS}
+                "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC)}
     if route == "notes" and method == "GET":
         con = reindex()
         mt = dict(con.execute("SELECT path, mtime FROM files"))
@@ -571,9 +579,237 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             raise ApiError(503, str(e))
     if route == "graph" and method == "GET":
         return graph(reindex())
+    if route == "chat/status" and method == "GET":
+        return chat_status()
+    if route == "chat/save" and method == "POST":
+        return {"path": rel(save_chat(body.get("messages", []), body.get("title")))}
+    if route == "wake" and method == "POST":
+        return {"message": wake_pc()}
     if route == "connections" and method == "GET":
         return connections(arg("path", ""))
     raise ApiError(404, f"no such API: {method} /api/{route}")
+
+
+# ---------------------------------------------------------------- brain chat
+
+CHAT_TOOLS = ["search_brain", "read_note", "connections", "remember", "journal"]
+_health: dict[str, tuple[float, dict]] = {}
+
+
+def chat_backends() -> list[dict]:
+    out = []
+    if CHAT_PC_URL:
+        out.append({"name": "pc", "label": "PC", "url": CHAT_PC_URL, "model": CHAT_PC_MODEL,
+                    "key": CHAT_PC_KEY, "tools": True, "budget": 14000, "no_think": False})
+    if CHAT_NAS_URL:
+        out.append({"name": "nas", "label": "NAS", "url": CHAT_NAS_URL, "model": CHAT_NAS_MODEL,
+                    "key": "", "tools": False, "budget": 5000, "no_think": True})
+    return out
+
+
+def http_json(url: str, payload=None, key: str = "", timeout: float = 5.0, stream: bool = False):
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    data = json.dumps(payload).encode() if payload is not None else None
+    r = urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=timeout)
+    return r if stream else json.loads(r.read())
+
+
+def backend_status(b: dict, fresh: bool = False) -> dict:
+    """Is this model server up, and which model will it use? Cached for 10 s."""
+    hit = _health.get(b["name"])
+    if hit and not fresh and time.time() - hit[0] < 10:
+        return hit[1]
+    st = {"name": b["name"], "label": b["label"], "up": False, "model": b["model"]}
+    try:
+        models = [m["id"] for m in http_json(b["url"] + "/models", key=b["key"], timeout=2).get("data", [])]
+        if b["model"] and b["model"] not in models and not any(m.split(":")[0] == b["model"] for m in models):
+            st["note"] = f"model {b['model']} not downloaded yet"
+        elif not models and not b["model"]:
+            st["note"] = "no model loaded"
+        else:
+            st["up"] = True
+            st["model"] = b["model"] or models[0]
+    except Exception as e:
+        st["note"] = "offline" if isinstance(e, (urllib.error.URLError, OSError)) else str(e)
+    _health[b["name"]] = (time.time(), st)
+    return st
+
+
+def chat_status() -> dict:
+    return {"backends": [backend_status(b) for b in chat_backends()], "wake": bool(WOL_MAC)}
+
+
+def wake_pc() -> str:
+    mac = re.sub(r"[^0-9a-fA-F]", "", WOL_MAC)
+    if len(mac) != 12:
+        raise ApiError(400, "BRAIN_WOL_MAC is not set to a valid MAC address")
+    packet = b"\xff" * 6 + bytes.fromhex(mac) * 16
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for port in (9, 7):
+            sock.sendto(packet, (WOL_BROADCAST, port))
+    _health.pop("pc", None)
+    return "Wake signal sent. Give the PC a minute or two to boot and start its AI app."
+
+
+def read_snippet(path: str, limit: int) -> str:
+    try:
+        text = (VAULT / path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    text = re.sub(r"\A---\n.*?\n---\n", "", RELATED_RE.sub("\n", text), flags=re.S).strip()
+    return text if len(text) <= limit else text[:limit] + " …"
+
+
+def build_context(messages: list[dict], budget: int) -> tuple[str, list[dict]]:
+    """System prompt: who/when + the user's memories + notes relevant to the conversation."""
+    users = [m["content"] for m in messages if m.get("role") == "user"]
+    query = " ".join(users[-2:])[-500:]
+    sources, parts, used = [], [], 0
+    try:
+        hits = [h for h in search(query, 10) if not h["path"].startswith("notes/chats/")][:6] if query.strip() else []
+    except Exception:
+        hits = []
+    for h in hits:
+        snip = read_snippet(h["path"], min(2500, budget // 3))
+        if not snip or used + len(snip) > budget:
+            continue
+        used += len(snip)
+        sources.append({"path": h["path"], "title": h["title"]})
+        parts.append(f'### [[{h["path"][:-3]}|{h["title"]}]]\n{snip}')
+    mems = []
+    for p in do_recent(40, "memory"):
+        snip = read_snippet(p, 300).replace("\n", " ")
+        snip = re.sub(r"^#\s+\S.*?\s{2,}", "", snip)
+        if used + len(snip) > budget * 1.3:
+            break
+        used += len(snip)
+        mems.append(f"- {snip}")
+    system = (
+        f"You are the user's personal assistant, connected to their \"brain\": a private collection of "
+        f"their notes, memories and journal. Today is {now():%A %d %B %Y, %H:%M}.\n"
+        "Use the notes below when they help. When you use a note, cite it inline exactly like its heading, "
+        "e.g. [[notes/example|Example]]. If the notes don't contain the answer, say so and answer from "
+        "general knowledge. Be concise and friendly.\n"
+    )
+    if mems:
+        system += "\n## What you know about the user (memories)\n" + "\n".join(mems) + "\n"
+    if parts:
+        system += "\n## Notes that may be relevant\n" + "\n\n".join(parts) + "\n"
+    return system, sources
+
+
+def openai_tools() -> list[dict]:
+    return [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                              "parameters": t["inputSchema"]}}
+            for t in TOOLS if t["name"] in CHAT_TOOLS]
+
+
+def chat_stream(messages: list[dict], want: str = "auto"):
+    """Yield chat events (dicts). Picks the PC if it's up, otherwise the NAS."""
+    backends = chat_backends()
+    if not backends:
+        yield {"type": "error", "message": "No AI is set up yet. Set BRAIN_CHAT_PC_URL and/or BRAIN_CHAT_NAS_MODEL."}
+        return
+    if want in ("pc", "nas"):
+        backends = [b for b in backends if b["name"] == want] or backends
+    chosen = None
+    for b in backends:
+        st = backend_status(b, fresh=True)
+        if st["up"]:
+            chosen = dict(b, model=st["model"])
+            break
+    if not chosen:
+        why = "; ".join(f'{b["label"]}: {_health[b["name"]][1].get("note", "offline")}' for b in backends)
+        yield {"type": "error", "message": f"No AI is reachable right now ({why})."}
+        return
+    yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"]}
+
+    history = [{"role": m["role"], "content": str(m.get("content", ""))[:8000]}
+               for m in messages[-12:] if m.get("role") in ("user", "assistant")]
+    system, sources = build_context(history, chosen["budget"])
+    if sources:
+        yield {"type": "sources", "items": sources}
+    if chosen["no_think"] and history and history[-1]["role"] == "user":
+        history[-1] = {"role": "user", "content": history[-1]["content"] + " /no_think"}
+    convo = [{"role": "system", "content": system}] + history
+    use_tools = chosen["tools"]
+
+    for _round in range(5):  # model may call brain tools a few times before answering
+        payload = {"model": chosen["model"], "messages": convo, "stream": True, "temperature": 0.6}
+        if use_tools:
+            payload["tools"] = openai_tools()
+        try:
+            resp = http_json(chosen["url"] + "/chat/completions", payload, chosen["key"], timeout=300, stream=True)
+        except urllib.error.HTTPError as e:
+            if use_tools and e.code in (400, 422, 500):  # server/model doesn't do tools: retry without
+                use_tools = False
+                continue
+            yield {"type": "error", "message": f'{chosen["label"]} AI error {e.code}: {e.read()[:300].decode(errors="replace")}'}
+            return
+        except Exception as e:
+            _health.pop(chosen["name"], None)
+            yield {"type": "error", "message": f'Lost connection to the {chosen["label"]} AI: {e}'}
+            return
+        text, calls, finish = "", {}, None
+        with resp:
+            for raw in resp:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    ch = json.loads(data)["choices"][0]
+                except (ValueError, KeyError, IndexError):
+                    continue
+                d = ch.get("delta") or {}
+                think = d.get("reasoning_content") or d.get("reasoning")
+                if think:
+                    yield {"type": "think", "text": think}
+                if d.get("content"):
+                    text += d["content"]
+                    yield {"type": "text", "text": d["content"]}
+                for tc in d.get("tool_calls") or []:
+                    c = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
+                    c["id"] = tc.get("id") or c["id"]
+                    fn = tc.get("function") or {}
+                    c["name"] += fn.get("name") or ""
+                    c["args"] += fn.get("arguments") or ""
+                finish = ch.get("finish_reason") or finish
+        if not calls:
+            break
+        convo.append({"role": "assistant", "content": text or None, "tool_calls": [
+            {"id": c["id"] or f"call_{i}", "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
+            for i, c in sorted(calls.items())]})
+        for i, c in sorted(calls.items()):
+            try:
+                args = json.loads(c["args"] or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            yield {"type": "tool", "name": c["name"], "args": args}
+            if c["name"] not in CHAT_TOOLS:
+                result = f"Tool {c['name']} is not available here."
+            else:
+                try:
+                    with _lock:
+                        result = call_tool(c["name"], args)
+                except Exception as e:
+                    result = f"Error: {e}"
+            convo.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:6000]})
+    yield {"type": "done"}
+
+
+def save_chat(messages: list[dict], title: str | None = None) -> Path:
+    first = next((m["content"] for m in messages if m.get("role") == "user"), "Chat")
+    title = (title or first.strip().splitlines()[0])[:70]
+    body = "\n\n".join(f'**{"You" if m["role"] == "user" else "AI"}:** {m["content"].strip()}'
+                       for m in messages if m.get("role") in ("user", "assistant") and m.get("content"))
+    with _lock:
+        return write_new("notes/chats", title, body, ["chat"])
 
 
 def embed_worker(interval: int = 30) -> None:
@@ -590,6 +826,13 @@ def embed_worker(interval: int = 30) -> None:
                     ollama("/api/pull", {"model": EMBED_MODEL, "stream": False}, timeout=3600)
                 ready = True
                 log(f"meaning search ready ({EMBED_MODEL})")
+                if CHAT_NAS_MODEL and CHAT_NAS_URL.startswith(OLLAMA):
+                    try:
+                        ollama("/api/show", {"model": CHAT_NAS_MODEL}, timeout=30)
+                    except urllib.error.HTTPError:
+                        log(f"downloading NAS chat model {CHAT_NAS_MODEL} (one time, may take a while)...")
+                        ollama("/api/pull", {"model": CHAT_NAS_MODEL, "stream": False}, timeout=7200)
+                        log(f"NAS chat model {CHAT_NAS_MODEL} ready")
             changed = embed_pending(log=log)
             if AUTOLINK:
                 autolink(changed, log=log)
@@ -847,8 +1090,35 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 return self._api("DELETE")
             self._send(405)
 
+        def _chat(self):
+            if not self._authed():
+                return
+            try:
+                body = self._body()
+            except (ValueError, json.JSONDecodeError):
+                return self._send(400, {"error": "bad JSON"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            try:
+                for ev in chat_stream(body.get("messages", []), body.get("backend", "auto")):
+                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # user pressed Stop / closed the page
+            except Exception as e:
+                try:
+                    self.wfile.write(f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n".encode())
+                except OSError:
+                    pass
+            self.close_connection = True
+
         def do_POST(self):
             path = urlsplit(self.path).path
+            if path == "/api/chat":
+                return self._chat()
             if path.startswith("/api/"):
                 return self._api("POST")
             if path != "/mcp":

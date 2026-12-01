@@ -158,8 +158,49 @@ textarea.field { min-height: 130px; resize: vertical; }
 .login h2 { margin-top: 0; }
 .only-mobile { display: none; }
 
+/* chat */
+.chat { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.chat-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--border); background: var(--panel-2); white-space: nowrap; }
+.pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.pill.up i { background: var(--ok); }
+.pill.down { color: var(--muted); }
+.chat-top select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; }
+.msgs { flex: 1; overflow-y: auto; padding: 18px 16px 8px; }
+.msgs-inner { max-width: 760px; margin: 0 auto; }
+.msg { margin-bottom: 18px; display: flex; }
+.msg.user { justify-content: flex-end; }
+.msg.user .bubble { background: var(--accent); color: #fff; border-radius: 16px 16px 4px 16px; padding: 9px 14px; max-width: 85%; white-space: pre-wrap; word-wrap: break-word; }
+.msg.ai .bubble { width: 100%; }
+.msg.ai .md > :first-child { margin-top: 0; }
+.msg.ai .md p { margin: .45em 0; }
+.via { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.think { font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
+.think summary { cursor: pointer; }
+.think div { white-space: pre-wrap; border-left: 2px solid var(--border); padding-left: 10px; margin-top: 4px; max-height: 240px; overflow-y: auto; }
+.toolline { font-size: 13px; color: var(--muted); margin: 3px 0; }
+.srcs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.srcs a { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); text-decoration: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.err { color: var(--danger); font-size: 14px; }
+.cursor::after { content: "▍"; animation: blink 1s steps(2) infinite; color: var(--accent); }
+@keyframes blink { 50% { opacity: 0; } }
+.composer { border-top: 1px solid var(--border); background: var(--panel); padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+.composer-inner { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { flex: 1; resize: none; max-height: 40vh; min-height: 44px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel-2); outline: none; font-size: 16px; line-height: 1.4; }
+.composer textarea:focus { border-color: var(--accent); }
+.composer .btn { height: 44px; }
+.chat-empty { text-align: center; color: var(--muted); margin-top: 12vh; }
+.chat-empty h2 { color: var(--text); margin-bottom: 6px; }
+.suggest { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 18px; }
+.suggest button { border: 1px solid var(--border); background: var(--panel); border-radius: 12px; padding: 8px 12px; font-size: 14px; }
+.suggest button:hover { border-color: var(--accent); }
+
 /* mobile */
 @media (max-width: 900px) {
+  .chat-top { flex-wrap: nowrap; gap: 6px; padding: 8px 10px; overflow-x: auto; }
+  .chat-top .pill { font-size: 12px; padding: 3px 8px; }
+  .chat-top .pill .m { display: none; }
+  .chat-top .btn { padding: 6px 9px; }
   .main, .main.no-right { grid-template-columns: 1fr; }
   aside.left { position: fixed; top: 0; bottom: 0; left: 0; width: min(85vw, 320px); z-index: 40; transform: translateX(-100%); transition: transform .2s; box-shadow: var(--shadow); }
   aside.left.open { transform: none; }
@@ -207,6 +248,8 @@ const ICON = {
   graph: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.2 7.1 15.6 7.7M7 8.3l2.2 7.4M16.6 10.1l-4.8 6.1"/></svg>',
   plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>',
   bolt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+  chat: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg>',
+  send: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   home: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 11 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
 };
 
@@ -308,7 +351,8 @@ function shell() {
       <a class="logo" href="#" style="color:inherit;text-decoration:none">🧠 <span class="hide-mobile">Brain</span></a>
       <form class="search" id="searchForm" role="search">${ICON.search}<input id="searchBox" type="search" placeholder="Search your brain…" autocomplete="off"></form>
       <div class="spacer hide-mobile"></div>
-      <button class="btn ghost icon-btn" id="homeBtn" title="Home">${ICON.home}</button>
+      <button class="btn ghost icon-btn hide-mobile" id="homeBtn" title="Home">${ICON.home}</button>
+      <button class="btn ghost" id="chatBtn" title="Chat with your brain">${ICON.chat}<span class="hide-mobile">Chat</span></button>
       <button class="btn ghost" id="graphBtn" title="Graph">${ICON.graph}<span class="hide-mobile">Graph</span></button>
       <button class="btn primary" id="captureBtn" title="Quick capture (Ctrl+K)">${ICON.bolt}<span class="hide-mobile">Capture</span></button>
     </header>
@@ -322,6 +366,7 @@ function shell() {
   <div class="modal-bg" id="modal"></div>`;
   $("#searchForm").onsubmit = e => { e.preventDefault(); const v = $("#searchBox").value.trim(); if (v) go("#search=" + encodeURIComponent(v)); };
   $("#graphBtn").onclick = () => go("#graph");
+  $("#chatBtn").onclick = () => go("#chat");
   $("#homeBtn").onclick = () => go("#");
   $("#captureBtn").onclick = () => capture();
   $("#menuBtn").onclick = () => { $("#left").classList.toggle("open"); $("#scrim").classList.toggle("open"); };
@@ -688,6 +733,131 @@ function startGraph(data, focus) {
   S.graph = { stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); } };
 }
 
+/* ------------------------------------------------------------------ chat */
+const CHAT = { messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null };
+const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60)));
+
+function splitThink(text) {  // some models put their reasoning inside <think>…</think>
+  let think = "", answer = text;
+  answer = answer.replace(/<think>([\s\S]*?)(<\/think>|$)/g, (_, t) => { think += t; return ""; });
+  return { think: think.trim(), answer: answer.replace(/^\s+/, "") };
+}
+
+function renderMsg(m, live) {
+  if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>`;
+  const { think, answer } = splitThink(m.content || "");
+  const th = (m.think || "") + think;
+  return `<div class="msg ai"><div class="bubble">
+    ${m.via ? `<div class="via">${esc(m.via)}</div>` : ""}
+    ${(m.tools || []).map(t => `<div class="toolline">${t}</div>`).join("")}
+    ${th ? `<details class="think"><summary>Thinking…</summary><div>${esc(th)}</div></details>` : ""}
+    <div class="md ${live ? "cursor" : ""}">${answer ? md(answer) : (live ? "" : "")}</div>
+    ${m.error ? `<div class="err">${esc(m.error)}</div>` : ""}
+    ${m.sources?.length ? `<div class="srcs">${m.sources.map(s => `<a href="${noteHref(s.path)}" title="${esc(s.path)}">📄 ${esc(s.title)}</a>`).join("")}</div>` : ""}
+  </div></div>`;
+}
+
+function renderMsgs(scroll = true) {
+  const box = $("#msgs"); if (!box) return;
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1)).join("") :
+    `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
+     <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`;
+  $("#msgsInner").querySelectorAll(".suggest button").forEach(b => b.onclick = () => { $("#chatInput").value = b.textContent; sendChat(); });
+  if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
+}
+
+function renderChatTop() {
+  const st = CHAT.status, top = $("#chatTop"); if (!top) return;
+  const pills = st ? st.backends.map(b => `<span class="pill ${b.up ? "up" : "down"}" title="${esc(b.note || b.model || "")}"><i></i>${esc(b.label)}<span class="m">${b.up ? ` · ${esc(b.model.split("/").pop())}` : ` · ${esc(b.note || "offline")}`}</span></span>`).join("") : `<span class="pill">checking…</span>`;
+  const pcDown = st && st.backends.some(b => b.name === "pc" && !b.up);
+  top.innerHTML = `${pills}
+    ${st && st.backends.length > 1 ? `<select id="backendSel" title="Which AI to use">${[["auto", "Auto"], ["pc", "PC only"], ["nas", "NAS only"]].map(([v, l]) => `<option value="${v}" ${CHAT.backend === v ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
+    ${st?.wake && pcDown ? `<button class="btn" id="wakeBtn" title="Wake PC">⏻<span class="hide-mobile"> Wake PC</span></button>` : ""}
+    <span class="spacer"></span>
+    <button class="btn" id="saveChatBtn" title="Save this chat as a note" ${CHAT.messages.length ? "" : "disabled"}>💾<span class="hide-mobile"> Save to brain</span></button>
+    <button class="btn" id="newChatBtn" title="New chat">${ICON.plus}<span class="hide-mobile">New chat</span></button>`;
+  $("#backendSel")?.addEventListener("change", e => { CHAT.backend = e.target.value; store.set("brain.backend", CHAT.backend); });
+  $("#newChatBtn").onclick = () => { if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; saveChatLocal(); renderMsgs(); renderChatTop(); };
+  $("#saveChatBtn").onclick = async () => { try { const r = await api("POST", "chat/save", { messages: CHAT.messages }); toast("Saved to " + r.path); loadNotes(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
+  $("#wakeBtn") && ($("#wakeBtn").onclick = async () => {
+    try { const r = await api("POST", "wake"); toast(r.message); let n = 0; const t = setInterval(async () => { await refreshChatStatus(); if (++n > 24 || CHAT.status?.backends.find(b => b.name === "pc")?.up || S.view !== "chat") clearInterval(t); }, 10000); }
+    catch (e) { if (e.message !== "auth") toast(e.message); }
+  });
+}
+async function refreshChatStatus() { try { CHAT.status = await api("GET", "chat/status"); } catch { } renderChatTop(); }
+
+function showChat() {
+  S.view = "chat"; S.current = null; setRight(false); renderSidebar();
+  $("#content").innerHTML = `<div class="chat">
+    <div class="chat-top" id="chatTop"></div>
+    <div class="msgs" id="msgs"><div class="msgs-inner" id="msgsInner"></div></div>
+    <form class="composer" id="composer"><div class="composer-inner">
+      <textarea id="chatInput" rows="1" placeholder="Ask your brain…" enterkeyhint="send"></textarea>
+      <button class="btn primary" id="sendBtn" type="submit" aria-label="Send">${ICON.send}</button>
+    </div></form></div>`;
+  const inp = $("#chatInput");
+  const grow = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, innerHeight * 0.4) + "px"; };
+  inp.oninput = grow;
+  inp.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(hover: hover)").matches) { e.preventDefault(); sendChat(); } };
+  $("#composer").onsubmit = e => { e.preventDefault(); CHAT.busy ? CHAT.abort?.abort() : sendChat(); };
+  renderChatTop(); renderMsgs(); refreshChatStatus(); updateSendBtn();
+  if (matchMedia("(hover: hover)").matches) inp.focus();
+}
+function updateSendBtn() { const b = $("#sendBtn"); if (b) { b.innerHTML = CHAT.busy ? "■" : ICON.send; b.title = CHAT.busy ? "Stop" : "Send"; } }
+
+async function sendChat() {
+  const inp = $("#chatInput"), text = inp.value.trim();
+  if (!text || CHAT.busy) return;
+  inp.value = ""; inp.style.height = "auto";
+  CHAT.messages.push({ role: "user", content: text });
+  const ai = { role: "assistant", content: "", think: "", tools: [], sources: [] };
+  CHAT.messages.push(ai); CHAT.busy = true; updateSendBtn(); renderMsgs();
+  CHAT.abort = new AbortController();
+  let pending = false;
+  const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; renderMsgs(); }); } };
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (S.token) headers.Authorization = "Bearer " + S.token;
+    const history = CHAT.messages.slice(0, -1).map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content }));
+    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend }), signal: CHAT.abort.signal });
+    if (r.status === 401) { showLogin("Please unlock again."); return; }
+    if (!r.ok || !r.body) throw new Error("Server error " + r.status);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
+        if (!line.startsWith("data:")) continue;
+        let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+        if (ev.type === "backend") ai.via = `${ev.label} · ${ev.model.split("/").pop()}`;
+        else if (ev.type === "sources") ai.sources = ev.items;
+        else if (ev.type === "text") ai.content += ev.text;
+        else if (ev.type === "think") ai.think += ev.text;
+        else if (ev.type === "tool") {
+          const a = ev.args || {};
+          ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
+            remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
+          if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
+        }
+        else if (ev.type === "error") ai.error = ev.message;
+        paint();
+      }
+    }
+  } catch (e) {
+    if (e.name === "AbortError") ai.error = ai.content ? "" : "Stopped.";
+    else ai.error = "Connection problem: " + e.message;
+  } finally {
+    CHAT.busy = false; CHAT.abort = null;
+    if (!ai.content && !ai.error) ai.error = "No answer came back.";
+    saveChatLocal(); updateSendBtn(); renderMsgs(); refreshChatStatus();  // shows Wake PC if it fell back
+  }
+}
+
 /* ------------------------------------------------------------------ routing */
 async function route() {
   if (!$("#content")) return;  // still on the login screen
@@ -697,11 +867,13 @@ async function route() {
   if (k === "note" && v) return showNote(v);
   if (k === "search" && v) return showSearch(v);
   if (k === "graph") return showGraph(v || null);
+  if (k === "chat") return showChat();
   if (k === "new") { home(); return newNote(v); }
   home();
 }
 let lastHash = location.hash;
 window.addEventListener("hashchange", e => {
+  if (CHAT.busy && !location.hash.startsWith("#chat")) CHAT.abort?.abort();
   if (S.dirty && !confirm("You have unsaved changes. Leave anyway?")) { history.replaceState(null, "", e.oldURL); return; }
   S.dirty = false; lastHash = location.hash; route();
 });

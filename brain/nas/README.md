@@ -85,6 +85,54 @@ Open **`http://<nas-ip>:8765`** in any browser — Windows, Linux, phone — and
 
 On your phone, use the browser's **Add to Home Screen** to get an app icon.
 
+## Brain Chat
+
+Web app → **Chat**. Ask anything; it searches your notes first, answers word by word, and shows the notes it used as clickable chips. It works on your phones too (iPhone 11 and Android).
+
+```
+Phone / any browser ──▶ NAS ──▶ PC with 4070 Super   (when the PC is on: fast and smart)
+                             └─▶ small model on NAS   (when it's off: slower, always there)
+```
+
+- **Auto** uses the PC when it's reachable, else the NAS. You can force either one from the menu.
+- On the PC it can also *use* your brain: search more, open notes, and save memories when you say "remember that…".
+- **💾 Save** stores the conversation as a note in `notes/chats/`. Saved chats aren't fed back into new chats.
+- Each device keeps its current conversation until you press **+ New chat**.
+
+### Set up the PC (once per OS, since you dual-boot)
+
+**LM Studio:** load your model (e.g. Qwen3 14B) → **Developer** tab → turn on **Start server** and **Serve on Local Network**. It listens on port **1234**.
+**Or Ollama:** set `OLLAMA_HOST=0.0.0.0` and it listens on port **11434**.
+
+Then:
+1. Give the PC a **fixed IP** in your router (DHCP reservation). Both Windows and Linux use the same network card, so they usually get the same IP.
+2. Allow that port through the firewall: on Windows, accept the prompt or add an inbound rule; on Linux, e.g. `sudo ufw allow 1234/tcp`.
+3. Put the address in `docker-compose.yml`: `BRAIN_CHAT_PC_URL=http://<pc-ip>:1234/v1` (use `:11434/v1` for Ollama).
+
+The status pills at the top of the chat show 🟢 for whichever is reachable.
+
+### The NAS fallback
+
+`BRAIN_CHAT_NAS_MODEL=qwen3:1.7b` (about 1.4 GB) downloads automatically. On an Intel N100 expect very roughly 10 words per second; it's good for "what did I write about X" but not deep thinking. With 8 GB+ of RAM free you can try `qwen3:4b`, which is smarter and slower. Leave it empty to turn the fallback off.
+
+### Wake PC (optional)
+
+A **⏻** button appears when the PC is off.
+- Turn on **Wake-on-LAN** in your PC's BIOS.
+- **Windows:** Device Manager → network adapter → Power Management / Advanced → enable **Wake on Magic Packet**, and keep Fast Startup off.
+- **Linux:** `sudo ethtool -s <interface> wol g` (make it permanent with your distro's network settings).
+- It needs a **wired** (Ethernet) connection; Wi-Fi wake rarely works.
+- Set `BRAIN_WOL_MAC` to the PC's MAC address and `BRAIN_WOL_BROADCAST` to your network's broadcast address.
+- The PC boots whichever OS is the default in your boot menu, so make that the OS where your AI app starts automatically.
+- If the button does nothing: Docker's default networking can block the wake signal on some setups. Add `network_mode: host` to the `brain` service and remove its `ports:` lines.
+
+### On your phones
+
+- **iPhone 11 (Safari):** open `http://<nas-ip>:8765` → Share → **Add to Home Screen**.
+- **Android (Chrome):** ⋮ menu → **Add to Home screen**.
+- Away from home, use Tailscale (see below).
+- For AI with **no internet at all**, install **PocketPal AI** on either phone. On the iPhone 11 (4 GB RAM), stick to small models around 1–2B, like Qwen3 1.7B. That runs on the phone itself and doesn't use your brain.
+
 ## Meaning search
 
 The `ollama` service runs **nomic-embed-text**, a small embedding model (~300 MB, CPU only). On first start the brain server downloads it, then indexes every note in the background and re-checks for changes every 30 seconds, including notes synced in from your other devices.

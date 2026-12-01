@@ -39,6 +39,12 @@ services:
       - BRAIN_AUTOLINK=1        # add "Related" links to notes (0 = off)
       - BRAIN_LINK_MAX=5        # links per note
       - BRAIN_LINK_MIN=0.62     # how similar notes must be to link (higher = fewer, stronger links)
+      # Brain Chat (web app → Chat). The PC is used when it's on, otherwise the NAS model.
+      - BRAIN_CHAT_PC_URL=http://192.168.1.50:1234/v1   # CHANGE-ME: your PC's IP (LM Studio 1234, Ollama 11434); empty = no PC
+      - BRAIN_CHAT_PC_MODEL=                  # empty = whatever model is loaded on the PC
+      - BRAIN_CHAT_NAS_MODEL=qwen3:1.7b       # small fallback model on the NAS (downloaded automatically); empty = none
+      - BRAIN_WOL_MAC=                        # optional: PC's MAC address for the "Wake PC" button, e.g. AA:BB:CC:DD:EE:FF
+      - BRAIN_WOL_BROADCAST=192.168.1.255     # CHANGE-ME to match your network (usually your IP with .255 at the end)
       - PYTHONUSERBASE=/brain/.brain/py       # where numpy is installed (not synced)
       - PIP_NO_CACHE_DIR=1
       - PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -56,6 +62,7 @@ services:
     container_name: brain-ollama
     restart: unless-stopped
     environment:
-      - OLLAMA_KEEP_ALIVE=30m   # unload the model after 30 idle minutes to free RAM
+      - OLLAMA_KEEP_ALIVE=30m   # unload models after 30 idle minutes to free RAM
+      - OLLAMA_CONTEXT_LENGTH=8192  # room for your notes in Brain Chat
     volumes:
       - ./ollama:/root/.ollama  # model files (~300 MB)
