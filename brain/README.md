@@ -48,7 +48,7 @@ Fully-local option: LM Studio or any MCP-capable client running a local model (v
 
 ## Sync across devices
 
-**Have a NAS?** See [`nas/README.md`](nas/README.md) to run the brain on it (tested setup for UGREEN NAS).
+**Have a NAS?** See [`nas/README.md`](nas/README.md) to run the brain on it (written for UGREEN NAS).
 
 Pick one — the brain is just a folder, so they all work:
 
