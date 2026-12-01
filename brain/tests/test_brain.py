@@ -143,6 +143,8 @@ class TestNotes(VaultTest):
         b = self.brain
         write(self.vault, "brain.py", "# app")
         write(self.vault, "README.md", "# Brain docs")
+        write(self.vault, "OBSIDIAN.md", "# Obsidian guide")
+        write(self.vault, "obsidian/manifest.json", "{}")
         write(self.vault, "nas/install.sh", "")
         write(self.vault, "nas/README.md", "# NAS docs")
         write(self.vault, "web/index.html", "")
@@ -151,6 +153,7 @@ class TestNotes(VaultTest):
         found = sorted(b.rel(p) for p in b.all_notes())
         self.assertNotIn("README.md", found)
         self.assertNotIn("nas/README.md", found)
+        self.assertNotIn("OBSIDIAN.md", found)
         self.assertIn("notes/real.md", found)
         # a user folder that merely shares a name is kept when it isn't the app's
         (self.vault / "web/index.html").unlink()

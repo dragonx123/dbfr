@@ -204,7 +204,7 @@ def is_app_file(root: Path, name: str, is_dir: bool) -> bool:
         return False
     if is_dir:
         return name in APP_MARKERS and (VAULT / name / APP_MARKERS[name]).exists()
-    return name == "README.md"
+    return name in ("README.md", "OBSIDIAN.md")
 
 
 def all_notes():
@@ -1138,7 +1138,8 @@ def setup_obsidian() -> list[str]:
             p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
             changed.append(f".obsidian/{name}")
 
-    hide = ["templates/"] + (["nas/", "web/", "tests/", "README.md", "brain.py"] if (VAULT / "brain.py").exists() else [])
+    hide = ["templates/"] + (["nas/", "web/", "tests/", "obsidian/", "README.md", "OBSIDIAN.md", "brain.py"]
+                             if (VAULT / "brain.py").exists() else [])
     merge("app.json", {"newFileLocation": "folder", "newFileFolderPath": "inbox", "attachmentFolderPath": "attachments",
                        "alwaysUpdateLinks": True, "userIgnoreFilters": hide}, lists=("userIgnoreFilters",))
     merge("daily-notes.json", {"folder": "journal", "format": "YYYY-MM-DD", "template": "templates/Daily note"})
