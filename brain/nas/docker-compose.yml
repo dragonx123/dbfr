@@ -33,7 +33,22 @@ services:
     environment:
       - BRAIN_DIR=/brain
       - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN in .env}
+      - BRAIN_OLLAMA=http://ollama:11434      # meaning search (remove to turn it off)
+      - BRAIN_EMBED_MODEL=nomic-embed-text    # downloaded automatically on first start
+    depends_on:
+      - ollama
     volumes:
       - /volume1/brain:/brain
     ports:
       - "8765:8765"
+
+  # Runs the small embedding model that powers meaning search (CPU is enough).
+  # Only the brain server talks to it, so no port is opened on your network.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: brain-ollama
+    restart: unless-stopped
+    environment:
+      - OLLAMA_KEEP_ALIVE=30m   # unload the model after 30 idle minutes to free RAM
+    volumes:
+      - ./ollama:/root/.ollama  # model files (~300 MB)

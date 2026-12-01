@@ -1,6 +1,6 @@
 # Brain on a UGREEN NAS
 
-The NAS is the hub: it **stores** the brain, **syncs** it to your devices (Syncthing), and **serves** it to your AI apps over the network.
+The NAS is the hub: it **stores** the brain, **syncs** it to your devices (Syncthing), **understands** it (meaning search with a small Ollama model), and **serves** it to your AI apps over the network.
 
 ```
    PC / laptop ──┐                      ┌── AI apps on any device
@@ -71,6 +71,17 @@ Claude Desktop, LM Studio, and other apps that only start local servers can reac
 ```json
 { "mcpServers": { "brain": { "command": "python3", "args": ["/path/to/synced/brain/brain.py", "mcp"] } } }
 ```
+
+## Meaning search
+
+The `ollama` service runs **nomic-embed-text**, a small embedding model (~300 MB, CPU only). On first start the brain server downloads it, then indexes every note in the background and re-checks for changes every 30 seconds, including notes synced in from your other devices.
+
+- Searches combine **meaning** and **keywords**: "money stuff" finds your budget note, and exact words like a model number still match.
+- Watch progress: Docker → `brain-server` → Logs. Look for `meaning search ready` and `embedded N/N notes`.
+- First-time indexing on an N100 takes very roughly a few minutes per thousand notes. After that, only changed notes are re-done.
+- If Ollama is stopped, search quietly falls back to keywords.
+- RAM: about 0.5 GB while in use; the model unloads after 30 idle minutes.
+- Other languages: set `BRAIN_EMBED_MODEL=bge-m3` (bigger and slower, but multilingual). Everything is re-indexed automatically.
 
 ## Away from home
 

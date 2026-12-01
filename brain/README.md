@@ -19,11 +19,22 @@ python3 brain.py init
 python3 brain.py add "Idea: solar-powered bird feeder" --tags ideas
 python3 brain.py remember "I prefer short answers with code examples"
 python3 brain.py journal "Set up my brain today"
-python3 brain.py search bird
+python3 brain.py search bird              # keyword + meaning search (if Ollama is set up)
 python3 brain.py recent
 ```
 
 Tip: add an alias, e.g. `alias brain="python3 ~/brain/brain.py"`. To keep the vault somewhere else, set `BRAIN_DIR=~/path/to/vault`.
+
+## Meaning search
+
+Point the brain at any Ollama server and search works by meaning too, not just keywords:
+```bash
+export BRAIN_OLLAMA=http://localhost:11434   # or your NAS / PC
+python3 brain.py embed                       # index notes (only changed ones after the first run)
+python3 brain.py search money stuff          # finds your "budget" note
+python3 brain.py search budget -m keyword    # modes: auto (default), meaning, keyword
+```
+The NAS setup does all of this automatically; see `nas/README.md`.
 
 ## Connect your AI (MCP)
 
