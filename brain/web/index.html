@@ -185,6 +185,19 @@ textarea.field { min-height: 130px; resize: vertical; }
 .due.today { background: var(--accent-soft); color: var(--accent); }
 .group-h { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 4px; }
 .resurface { border-left: 3px solid var(--accent); }
+.side-links { display: flex; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.side-links a { font-size: 13px; color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: 7px; }
+.side-links a:hover, .side-links a.on { background: var(--panel-2); color: var(--text); }
+.check { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.check:last-child { border-bottom: 0; }
+.check .ic { font-size: 16px; line-height: 1.4; width: 20px; text-align: center; flex: none; }
+.check .nm { font-weight: 600; font-size: 14px; }
+.check .dt { font-size: 14px; color: var(--muted); word-break: break-word; }
+.check .fx { font-size: 13px; margin-top: 4px; padding: 6px 10px; border-radius: 8px; background: var(--panel-2); }
+.big { font-size: 28px; font-weight: 700; line-height: 1.1; }
+.dots { display: flex; gap: 5px; margin-top: 6px; }
+.dots i { width: 22px; height: 22px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); font-style: normal; font-size: 11px; display: grid; place-items: center; color: var(--muted); }
+.dots i.on { background: var(--f-journal); border-color: var(--f-journal); color: #fff; }
 .md input.task-cb { cursor: pointer; accent-color: var(--accent); }
 select.move { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; max-width: 150px; }
 
@@ -427,7 +440,8 @@ function renderSidebar() {
   S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
-  $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>` +
+  $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>
+    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a></div>` +
     order.filter(f => groups[f]).map(f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
         <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
@@ -883,6 +897,64 @@ function startGraph(data, focus) {
   S.graph = { stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); } };
 }
 
+/* ------------------------------------------------------------------ status + weekly review */
+async function showStatus() {
+  S.view = "status"; S.current = null; setRight(false); renderSidebar();
+  $("#content").innerHTML = `<div class="list"><h2>Status</h2><p class="sub">Checking every part of your brain…</p></div>`;
+  let checks; try { ({ checks } = await api("GET", "doctor")); } catch (e) { if (e.message !== "auth") $("#content .sub").textContent = e.message; return; }
+  if (S.view !== "status") return;
+  const icon = { ok: "✅", warn: "⚠️", fail: "❌" }, bad = checks.filter(c => c.status !== "ok").length;
+  $("#content").innerHTML = `<div class="list"><h2>Status</h2>
+    <p class="sub">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to look at` : "Everything is working 🎉"} · <a href="#status" id="recheck">check again</a></p>
+    <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
+      <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}</div></div>`).join("")}</div>
+    <p class="empty" style="margin-top:14px">Same check from the NAS: <code>sudo docker exec brain-server python3 /brain/brain.py doctor</code></p></div>`;
+  $("#recheck").onclick = e => { e.preventDefault(); showStatus(); };
+}
+
+async function showReview(offset = 0) {
+  S.view = "review"; S.current = null; setRight(false); renderSidebar();
+  let r; try { r = await api("GET", "review?" + q({ offset })); } catch { return; }
+  if (S.view !== "review") return;
+  const fmt = d => new Date(d + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const days = [...Array(7)].map((_, i) => { const d = new Date(r.start + "T12:00"); d.setDate(d.getDate() + i); return localISO(d.getTime()); });
+  $("#content").innerHTML = `<div class="today">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <h1 style="margin-right:auto">Week ${esc(r.week.split("-W")[1])}</h1>
+      <button class="btn" id="prevW">← Earlier</button>${offset < 0 ? `<button class="btn" id="nextW">Later →</button>` : ""}</div>
+    <p class="sub">${fmt(r.start)} – ${fmt(r.end)} ${offset === 0 ? "· this week so far" : ""}</p>
+    <div class="cards">
+      <div class="card"><h3>✅ Done</h3><div class="big">${r.done.length}</div><p class="empty">tasks ticked off</p></div>
+      <div class="card"><h3>📝 Written</h3><div class="big">${r.new.length}</div><p class="empty">new notes · ${r.edited} edited</p></div>
+      <div class="card"><h3>📓 Journal</h3><div class="big">${r.journal_days.length}/7</div>
+        <div class="dots">${days.map(d => `<i class="${r.journal_days.includes(d) ? "on" : ""}" title="${d}">${"MTWTFSS"[days.indexOf(d)]}</i>`).join("")}</div></div>
+      <div class="card"><h3>⏰ Overdue <span class="n">${r.open} open in total</span></h3>${r.overdue.length ? r.overdue.slice(0, 8).map(t => taskRow(t)).join("") : `<p class="empty">Nothing overdue 👍</p>`}</div>
+      <div class="card"><h3>✅ Finished this week</h3>${r.done.length ? r.done.map(t => taskRow(t)).join("") : `<p class="empty">Nothing ticked off yet</p>`}</div>
+      <div class="card"><h3>📝 New notes</h3>${r.new.length ? r.new.map(n => `<a class="row-link" href="${noteHref(n.path)}">${levelIcon(n.level)}${esc(n.title)} <small>${fmt(n.created)}</small></a>`).join("") : `<p class="empty">No new notes</p>`}
+        ${r.tags.length ? `<div class="meta" style="margin:8px 0 0">${r.tags.map(([t, c]) => `<span class="chip tag">#${esc(t)} ${c}</span>`).join("")}</div>` : ""}</div>
+    </div>
+    <div class="card" style="margin-top:14px"><h3>💭 Reflection</h3>
+      <textarea class="field" id="refl" placeholder="How did the week go? What's next?" style="min-height:90px"></textarea>
+      <div class="row"><span class="hint">Saved as a note in journal/ with everything above</span>
+        ${S.info.chat ? `<button class="btn" id="aiReview">🤖 Ask AI to review my week</button>` : ""}<button class="btn primary" id="saveReview">Save review</button></div></div>
+  </div>`;
+  const c = $("#content");
+  wireTasks(c, () => showReview(offset));
+  $("#prevW").onclick = () => showReview(offset - 1);
+  $("#nextW") && ($("#nextW").onclick = () => showReview(offset + 1));
+  $("#saveReview").onclick = async () => {
+    try { const x = await api("POST", "review/save", { offset, reflection: $("#refl").value }); toast("Saved to " + x.path); await loadNotes(); location.hash = noteHref(x.path); }
+    catch (e) { if (e.message !== "auth") toast(e.message); }
+  };
+  $("#aiReview") && ($("#aiReview").onclick = () => {
+    CHAT.pending = `Review my week (${r.start} to ${r.end}). I finished ${r.done.length} tasks: ${r.done.map(t => t.text).join("; ") || "none"}. ` +
+      `Overdue: ${r.overdue.map(t => t.text).join("; ") || "none"}. I journaled ${r.journal_days.length} of 7 days. ` +
+      `Give me a short, honest review and 3 priorities for next week.`;
+    go("#chat");
+  });
+  c.scrollTop = 0;
+}
+
 /* ------------------------------------------------------------------ chat */
 const CHAT = { messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null };
 const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60)));
@@ -1020,6 +1092,8 @@ async function route() {
   if (k === "graph") return showGraph(v || null);
   if (k === "chat") return showChat();
   if (k === "tasks") return showTasks();
+  if (k === "status") return showStatus();
+  if (k === "review") return showReview();
   if (k === "new") { home(); return newNote(v); }
   home();
 }

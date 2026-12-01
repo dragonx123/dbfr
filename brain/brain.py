@@ -20,6 +20,7 @@ import json
 import os
 import re
 import socket
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -34,7 +35,7 @@ VAULT = Path(os.environ.get("BRAIN_DIR", Path(__file__).resolve().parent)).expan
 FOLDERS = ["inbox", "notes", "memory", "journal"]
 INDEX = VAULT / ".brain" / "index.db"
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"}
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -156,12 +157,25 @@ def write_new(folder: str, title: str, body: str, tags=None, privacy=None) -> Pa
     return p
 
 
+# The brain's own files, when the app lives inside the vault (as on the NAS): not notes.
+APP_MARKERS = {"nas": "install.sh", "web": "index.html", "tests": "test_brain.py"}
+
+
+def is_app_file(root: Path, name: str, is_dir: bool) -> bool:
+    if root != VAULT or not (VAULT / "brain.py").exists():
+        return False
+    if is_dir:
+        return name in APP_MARKERS and (VAULT / name / APP_MARKERS[name]).exists()
+    return name == "README.md"
+
+
 def all_notes():
     for root, dirs, files in os.walk(VAULT):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        r = Path(root)
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".") and not is_app_file(r, d, True)]
         for f in files:
-            if f.endswith(".md") and ".sync-conflict-" not in f:
-                yield Path(root) / f
+            if f.endswith(".md") and ".sync-conflict-" not in f and not is_app_file(r, f, False):
+                yield r / f
 
 
 def rel(p: Path) -> str:
@@ -666,6 +680,13 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "tasks/add" and method == "POST":
         with _lock:
             return {"path": rel(add_task(body["text"], body.get("due") or None))}
+    if route == "doctor" and method == "GET":
+        return {"checks": doctor()}
+    if route == "review" and method == "GET":
+        return week_review(int(arg("offset", 0)))
+    if route == "review/save" and method == "POST":
+        with _lock:
+            return {"path": rel(save_review(int(body.get("offset", 0)), body.get("reflection", "")))}
     if route == "today" and method == "GET":
         return today_overview()
     if route == "move" and method == "POST":
@@ -916,32 +937,76 @@ def save_chat(messages: list[dict], title: str | None = None) -> Path:
         return write_new("notes/chats", title, body, ["chat"])
 
 
+STATUS_FILE = INDEX.parent / "worker.json"
+
+
+def worker_status(**kw) -> dict:
+    """Last state of the background worker, shared with `brain doctor` (a separate process)."""
+    try:
+        st = json.loads(STATUS_FILE.read_text())
+    except (OSError, ValueError):
+        st = {}
+    if kw:
+        st.update(kw, updated=now().isoformat(timespec="seconds"))
+        try:
+            STATUS_FILE.write_text(json.dumps(st))
+        except OSError:
+            pass
+    return st
+
+
+def pull_model(name: str, log) -> None:
+    """Download an Ollama model once, with a clear message if it fails."""
+    try:
+        ollama("/api/show", {"model": name}, timeout=30)
+        return
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    log(f"downloading model {name} (one time, may take a while)...")
+    worker_status(error="", downloading=name)
+    try:
+        ollama("/api/pull", {"model": name, "stream": False}, timeout=7200)
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.loads(e.read()).get("error", "")
+        except Exception:
+            why = ""
+        msg = (f"couldn't download model {name}: {why or e}. Check that the NAS can reach the internet "
+               f"(ollama.com), and that the model name is right.")
+        worker_status(error=msg, downloading="")
+        raise RuntimeError(msg) from None
+    worker_status(error="", downloading="")
+    log(f"model {name} ready")
+
+
 def embed_worker(interval: int = 30) -> None:
-    """Background loop for the NAS server: pull the model once, then keep embeddings fresh."""
+    """Background loop for the NAS server: download models once, then keep embeddings and links fresh."""
     log = lambda m: print(f"[brain] {m}", file=sys.stderr, flush=True)
-    ready = False
+    ready, last_err = False, ""
     while True:
         try:
             if not ready:
-                try:
-                    ollama("/api/show", {"model": EMBED_MODEL}, timeout=30)
-                except urllib.error.HTTPError:
-                    log(f"downloading embedding model {EMBED_MODEL} (one time)...")
-                    ollama("/api/pull", {"model": EMBED_MODEL, "stream": False}, timeout=3600)
+                pull_model(EMBED_MODEL, log)
                 ready = True
                 log(f"meaning search ready ({EMBED_MODEL})")
                 if CHAT_NAS_MODEL and CHAT_NAS_URL.startswith(OLLAMA):
                     try:
-                        ollama("/api/show", {"model": CHAT_NAS_MODEL}, timeout=30)
-                    except urllib.error.HTTPError:
-                        log(f"downloading NAS chat model {CHAT_NAS_MODEL} (one time, may take a while)...")
-                        ollama("/api/pull", {"model": CHAT_NAS_MODEL, "stream": False}, timeout=7200)
-                        log(f"NAS chat model {CHAT_NAS_MODEL} ready")
+                        pull_model(CHAT_NAS_MODEL, log)
+                    except Exception as e:  # chat fallback failing must not stop meaning search
+                        log(str(e))
             changed = embed_pending(log=log)
             if AUTOLINK:
                 autolink(changed, log=log)
+            if last_err:
+                worker_status(error="")
+                last_err = ""
         except Exception as e:
-            log(f"meaning search waiting for Ollama at {OLLAMA}: {e}")
+            msg = str(e)
+            if msg != last_err:  # don't repeat the same error every 30 s
+                log(msg if "couldn't download" in msg else f"meaning search waiting for Ollama at {OLLAMA}: {msg}")
+                worker_status(error=msg)
+                last_err = msg
         time.sleep(interval)
 
 
@@ -1217,6 +1282,154 @@ def do_import(src: str, dest: str | None = None) -> str:
         return f"imported {import_keep(folder, dest or 'notes/keep')} Google Keep notes into {dest or 'notes/keep'}/"
     d = dest or f"notes/imported/{slugify(folder.name, 40)}"
     return f"imported {import_folder(folder, d)} notes into {d}/"
+
+
+# ---------------------------------------------------------------- weekly review
+
+def week_review(offset: int = 0) -> dict:
+    """What happened in a Monday–Sunday week (offset 0 = this week, -1 = last week)."""
+    today = now().date()
+    start = today - dt.timedelta(days=today.weekday()) + dt.timedelta(weeks=offset)
+    end = start + dt.timedelta(days=6)
+    in_week = lambda d: d and start.isoformat() <= d <= end.isoformat()
+    con = reindex()
+    titles = dict(con.execute("SELECT path, title FROM docs"))
+    lv = levels(con)
+    tasks = list_tasks(include_done=True)
+    done = []
+    for t in tasks:
+        m = re.search(r"✅\s*(\d{4}-\d{2}-\d{2})", t["raw"])
+        if t["done"] and m and in_week(m.group(1)):
+            done.append(dict(t, completed=m.group(1)))
+    open_tasks = [t for t in tasks if not t["done"]]
+    overdue = [t for t in open_tasks if t["due"] and t["due"] < min(today, end).isoformat()]
+    new, edited, journal_days, tags = [], 0, [], {}
+    for p in all_notes():
+        r = rel(p)
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        mday = dt.date.fromtimestamp(p.stat().st_mtime).isoformat()
+        created = created_of(p, text).isoformat()
+        if r.startswith("journal/") and in_week(p.stem[:10]):
+            journal_days.append(p.stem[:10])
+        if in_week(created) and not r.startswith("journal/"):
+            new.append({"path": r, "title": titles.get(r, p.stem), "created": created, "level": lv.get(r, 0)})
+            for tg in re.findall(r"^tags:\s*\[?([^\]\n]*)", text, re.M)[:1]:
+                for t in re.split(r"[,\s]+", tg):
+                    if t.strip("#"):
+                        tags[t.strip("#")] = tags.get(t.strip("#"), 0) + 1
+        elif in_week(mday):
+            edited += 1
+    return {"start": start.isoformat(), "end": end.isoformat(), "week": f"{start:%G-W%V}", "offset": offset,
+            "done": sorted(done, key=lambda t: t["completed"]), "new": sorted(new, key=lambda n: n["created"]),
+            "edited": edited, "journal_days": sorted(journal_days), "overdue": overdue, "open": len(open_tasks),
+            "tags": sorted(tags.items(), key=lambda kv: -kv[1])[:8]}
+
+
+def save_review(offset: int = 0, reflection: str = "") -> Path:
+    r = week_review(offset)
+    link = lambda path, title: f"[[{path[:-3]}|{title}]]"
+    lines = [f"# Weekly review {r['week']}", "", f"{r['start']} → {r['end']}", ""]
+    if reflection.strip():
+        lines += ["## Reflection", "", reflection.strip(), ""]
+    lines += ["## Done", ""] + ([f"- ✔ {t['text']} ({link(t['path'], t['title'])})" for t in r["done"]] or ["- (nothing ticked off)"])
+    lines += ["", "## New notes", ""] + ([f"- {link(n['path'], n['title'])}" for n in r["new"] if n["level"] < PRIVATE] or ["- (none)"])
+    if r["overdue"]:
+        lines += ["", "## Still overdue", ""] + [f"- {t['text']} ({link(t['path'], t['title'])})" for t in r["overdue"]]
+    lines += ["", f"Journal: {len(r['journal_days'])}/7 days · {r['edited']} notes edited · {r['open']} tasks open", ""]
+    p = VAULT / "journal" / f"{r['week']}-review.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    head = frontmatter(title=f"Weekly review {r['week']}", created=now().isoformat(timespec="seconds"), tags=["review"])
+    p.write_text(head + "\n" + "\n".join(lines), encoding="utf-8")
+    return p
+
+
+# ---------------------------------------------------------------- doctor
+
+def http_get_json(url: str, timeout: float = 3):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def doctor() -> list[dict]:
+    """Health check: every part of the brain, with a plain-language fix for anything wrong."""
+    out = []
+    add = lambda name, status, detail, fix="": out.append({"name": name, "status": status, "detail": detail, "fix": fix})
+    # files
+    try:
+        INDEX.parent.mkdir(parents=True, exist_ok=True)
+        probe = INDEX.parent / ".write-test"
+        probe.write_text("ok"); probe.unlink()
+        add("Brain folder", "ok", str(VAULT))
+    except OSError as e:
+        add("Brain folder", "fail", f"can't write to {VAULT}: {e}",
+            "The brain runs as a user that doesn't own the folder. Re-run install.sh, or fix PUID/PGID.")
+        return out
+    con = reindex()
+    lv = levels(con)
+    n = len(lv)
+    priv = sum(1 for v in lv.values() if v == PRIVATE)
+    loc = sum(1 for v in lv.values() if v == LOCAL)
+    add("Notes", "ok", f"{n} notes ({priv} 🔒 private, {loc} 🏠 local-AI only)")
+    web = Path(__file__).resolve().parent / "web" / "index.html"
+    add("Web app files", "ok" if web.exists() else "fail", str(web) if web.exists() else "web/index.html is missing",
+        "" if web.exists() else "Copy the web folder next to brain.py.")
+    st = VAULT / ".stignore"
+    st_ok = st.exists() and ".brain" in st.read_text(errors="ignore")
+    add("Sync settings", "ok" if st_ok else "warn",
+        ".stignore keeps the search index off your devices" if st_ok else ".stignore is missing",
+        "" if st_ok else "Run `brain.py init` once, so Syncthing doesn't copy the search index to every device.")
+    free = shutil.disk_usage(VAULT).free / 2**30
+    add("Disk space", "ok" if free > 2 else "warn", f"{free:.1f} GB free", "" if free > 2 else "Free up space on the NAS.")
+    add("Login token", "ok" if os.environ.get("BRAIN_TOKEN") else "warn",
+        "set" if os.environ.get("BRAIN_TOKEN") else "not set: anyone on your network could open the brain",
+        "" if os.environ.get("BRAIN_TOKEN") else "Set BRAIN_TOKEN (install.sh does this for you).")
+    # meaning search
+    if not OLLAMA:
+        add("Meaning search", "warn", "off (keyword search only)", "Set BRAIN_OLLAMA to an Ollama server to search by meaning.")
+    else:
+        try:
+            ver = http_get_json(OLLAMA + "/api/version").get("version", "?")
+            add("Ollama", "ok", f"reachable at {OLLAMA} (version {ver})")
+            models = {m.get("name", "") for m in http_get_json(OLLAMA + "/api/tags").get("models", [])}
+            has = lambda name: any(m == name or m.split(":")[0] == name or m == name + ":latest" for m in models)
+            if has(EMBED_MODEL):
+                done = con.execute("SELECT COUNT(*) FROM emb_files WHERE model=?", (EMBED_MODEL,)).fetchone()[0]
+                status = "ok" if done >= n else "warn"
+                add("Meaning search", status, f"{EMBED_MODEL}: {done}/{n} notes indexed" + ("" if status == "ok" else " (catching up in the background)"))
+            elif worker_status().get("error"):
+                add("Meaning search", "fail", worker_status()["error"],
+                    "Restart the brain once the NAS is online: sudo docker restart brain-server")
+            else:
+                add("Meaning search", "warn", f"model {EMBED_MODEL} " + ("downloading now" if worker_status().get("downloading") == EMBED_MODEL else "not downloaded yet"),
+                    "It downloads automatically when the brain server starts; give it a few minutes. "
+                    "If it never finishes, check the NAS can reach the internet: sudo docker logs brain-server")
+            if CHAT_NAS_MODEL:
+                add("NAS chat model", "ok" if has(CHAT_NAS_MODEL) else "warn",
+                    CHAT_NAS_MODEL + (" ready" if has(CHAT_NAS_MODEL) else " not downloaded yet (it downloads after the search model)"))
+        except Exception as e:
+            add("Ollama", "fail", f"can't reach {OLLAMA}: {e}", "Is the brain-ollama container running? sudo docker ps")
+    if AUTOLINK and OLLAMA:
+        add("Automatic links", "ok" if np is not None or n < 2000 else "warn",
+            "on" + (" (fast mode)" if np is not None else ""),
+            "" if np is not None or n < 2000 else "numpy isn't installed, so linking is slow for big vaults.")
+    # chat
+    if CHAT_PC_URL:
+        b = next(x for x in chat_backends() if x["name"] == "pc")
+        stt = backend_status(b, fresh=True)
+        add("PC chat", "ok" if stt["up"] else "warn",
+            f"{CHAT_PC_URL} → {stt['model']}" if stt["up"] else f"{CHAT_PC_URL}: {stt.get('note', 'offline')}",
+            "" if stt["up"] else "Normal when the PC is off. If it's on: in LM Studio, Developer tab → Start server and "
+            "'Serve on Local Network'; allow the port through the PC's firewall; check the IP hasn't changed.")
+    else:
+        add("PC chat", "warn", "not set up", "Re-run install.sh and enter your PC's IP to use your graphics card for Brain Chat.")
+    if WOL_MAC:
+        valid = len(re.sub(r"[^0-9a-fA-F]", "", WOL_MAC)) == 12
+        add("Wake PC", "ok" if valid else "fail", f"{WOL_MAC} via {WOL_BROADCAST}", "" if valid else "BRAIN_WOL_MAC isn't a valid MAC address.")
+    add("Version", "ok", f"brain {VERSION}, Python {sys.version.split()[0]}")
+    return out
 
 
 def git(*args, check=True) -> subprocess.CompletedProcess:
@@ -1564,6 +1777,7 @@ def main() -> None:
     s.add_argument("--all", action="store_true", help="include finished tasks")
     s = sub.add_parser("task", help="add a task")
     s.add_argument("text", nargs="+"); s.add_argument("--due", help="YYYY-MM-DD")
+    sub.add_parser("doctor", help="check that every part of the brain works")
     sub.add_parser("where", help="print the vault path")
     a = ap.parse_args()
 
@@ -1624,6 +1838,14 @@ def main() -> None:
             print(f"[{'x' if t['done'] else ' '}] {t['text']}" + (f"  (due {t['due']})" if t["due"] and "📅" not in t["text"] else "") + f"   — {t['path']}")
     elif a.cmd == "task":
         print(rel(add_task(" ".join(a.text), a.due)))
+    elif a.cmd == "doctor":
+        icons = {"ok": "\033[32m✔\033[0m", "warn": "\033[33m!\033[0m", "fail": "\033[31m✘\033[0m"}
+        checks = doctor()
+        for c in checks:
+            print(f"{icons[c['status']]} {c['name']}: {c['detail']}")
+            if c["fix"]:
+                print(f"    → {c['fix']}")
+        sys.exit(1 if any(c["status"] == "fail" for c in checks) else 0)
     elif a.cmd == "where":
         print(VAULT)
 

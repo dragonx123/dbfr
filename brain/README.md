@@ -23,6 +23,7 @@ python3 brain.py remember "I prefer short answers with code examples"
 python3 brain.py journal "Set up my brain today"
 python3 brain.py search bird              # keyword + meaning search (if Ollama is set up)
 python3 brain.py recent
+python3 brain.py doctor                   # check that everything works
 ```
 
 Tip: add an alias, e.g. `alias brain="python3 ~/brain/brain.py"`. To keep the vault somewhere else, set `BRAIN_DIR=~/path/to/vault`.
@@ -92,7 +93,7 @@ Fully-local option: LM Studio or any MCP-capable client running a local model (v
 
 ## Sync across devices
 
-**Have a NAS?** See [`nas/README.md`](nas/README.md) to run the brain on it (written for UGREEN NAS).
+**Have a NAS?** Copy this folder to it and run `sudo sh nas/install.sh` over SSH. See [`nas/README.md`](nas/README.md) (written for UGREEN NAS).
 
 Pick one — the brain is just a folder, so they all work:
 

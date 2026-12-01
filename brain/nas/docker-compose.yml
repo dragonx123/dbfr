@@ -1,69 +1,77 @@
-# Brain on a UGREEN NAS (UGOS Pro → Docker → Project → Create → paste this).
-# Before deploying, edit the three CHANGE-ME values below.
+# Brain on a UGREEN NAS.
+#
+# Easiest: run the installer over SSH (it fills in .env for you):
+#     sudo sh /volume1/brain/nas/install.sh
+#
+# By hand: UGOS Pro → Docker → Project → Create → paste this file, and set at least
+# BRAIN_TOKEN, PUID/PGID and BRAIN_PATH as environment variables (see .env.example).
+#
+# Run it from a folder OUTSIDE your synced brain folder (e.g. /volume1/docker/brain):
+# that's where the AI models and Syncthing's settings are kept, and they must not sync.
+
 services:
 
-  # Keeps a copy of the brain on every device (PC, laptop, phone) and syncs
-  # changes through the NAS. Web UI: http://<nas-ip>:8384
+  # Keeps a copy of the brain on every device (PC, laptop, phone). Web UI: http://<nas-ip>:8384
   syncthing:
-    image: lscr.io/linuxserver/syncthing:latest
+    image: linuxserver/syncthing:latest   # same image as lscr.io/linuxserver/syncthing
     container_name: brain-syncthing
     restart: unless-stopped
     environment:
-      - PUID=1000            # CHANGE-ME: your NAS user's id (SSH in and run `id`)
-      - PGID=10              # CHANGE-ME: that user's group id
-      - TZ=Etc/UTC
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-10}
+      - TZ=${TZ:-Etc/UTC}
     volumes:
       - ./syncthing-config:/config
-      - /volume1/brain:/brain                  # CHANGE-ME if your shared folder differs
+      - ${BRAIN_PATH:-/volume1/brain}:/brain
     ports:
       - "8384:8384"          # web UI
       - "22000:22000/tcp"    # sync
       - "22000:22000/udp"
       - "21027:21027/udp"    # local discovery
 
-  # The brain's AI server: any AI app on your network connects to
-  # http://<nas-ip>:8765/mcp with the token from .env
+  # The brain: web app at http://<nas-ip>:8765 and AI connection (MCP) at /mcp
   brain:
     image: python:3.12-slim
     container_name: brain-server
     restart: unless-stopped
-    user: "1000:10"          # same ids as PUID/PGID above, so files stay yours
+    user: "${PUID:-1000}:${PGID:-10}"   # same ids as Syncthing, so files stay yours
     working_dir: /brain
     # numpy makes automatic linking fast for big vaults; if the install fails it still works, just slower.
-    command: ["sh", "-c", "pip install --quiet --user numpy || true; exec python3 /brain/brain.py serve --port 8765"]
+    command: ["sh", "-c", "pip install --quiet --user --retries 1 --timeout 15 numpy || true; exec python3 /brain/brain.py serve --port 8765"]
     environment:
       - BRAIN_DIR=/brain
-      - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN in .env}       # you (web app) + AI apps; AIs see normal notes only
-      - BRAIN_LOCAL_AI_TOKEN=${BRAIN_LOCAL_AI_TOKEN:-}           # optional: AI on your own PC also sees 🏠 local notes
-      - BRAIN_OLLAMA=http://ollama:11434      # meaning search (remove to turn it off)
-      - BRAIN_EMBED_MODEL=nomic-embed-text    # downloaded automatically on first start
-      - BRAIN_AUTOLINK=1        # add "Related" links to notes (0 = off)
-      - BRAIN_LINK_MAX=5        # links per note
-      - BRAIN_LINK_MIN=0.62     # how similar notes must be to link (higher = fewer, stronger links)
-      # Brain Chat (web app → Chat). The PC is used when it's on, otherwise the NAS model.
-      - BRAIN_CHAT_PC_URL=http://192.168.1.50:1234/v1   # CHANGE-ME: your PC's IP (LM Studio 1234, Ollama 11434); empty = no PC
-      - BRAIN_CHAT_PC_MODEL=                  # empty = whatever model is loaded on the PC
-      - BRAIN_CHAT_NAS_MODEL=qwen3:1.7b       # small fallback model on the NAS (downloaded automatically); empty = none
-      - BRAIN_WOL_MAC=                        # optional: PC's MAC address for the "Wake PC" button, e.g. AA:BB:CC:DD:EE:FF
-      - BRAIN_WOL_BROADCAST=192.168.1.255     # CHANGE-ME to match your network (usually your IP with .255 at the end)
-      - PYTHONUSERBASE=/brain/.brain/py       # where numpy is installed (not synced)
+      - TZ=${TZ:-Etc/UTC}
+      - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN (run install.sh, or see .env.example)}
+      - BRAIN_LOCAL_AI_TOKEN=${BRAIN_LOCAL_AI_TOKEN:-}   # optional: AI on your own PC also sees 🏠 local notes
+      - BRAIN_OLLAMA=http://ollama:11434                  # meaning search + NAS chat model
+      - BRAIN_EMBED_MODEL=${BRAIN_EMBED_MODEL:-nomic-embed-text}
+      - BRAIN_AUTOLINK=${BRAIN_AUTOLINK:-1}               # add "Related" links to notes (0 = off)
+      - BRAIN_LINK_MAX=${BRAIN_LINK_MAX:-5}
+      - BRAIN_LINK_MIN=${BRAIN_LINK_MIN:-0.62}            # higher = fewer, stronger links
+      - BRAIN_CHAT_PC_URL=${BRAIN_CHAT_PC_URL:-}          # e.g. http://192.168.1.50:1234/v1 (empty = no PC)
+      - BRAIN_CHAT_PC_MODEL=${BRAIN_CHAT_PC_MODEL:-}      # empty = whatever model is loaded on the PC
+      - BRAIN_CHAT_NAS_MODEL=${BRAIN_CHAT_NAS_MODEL-qwen3:1.7b}   # set to empty for no NAS fallback
+      - BRAIN_WOL_MAC=${BRAIN_WOL_MAC:-}                  # PC's MAC address for the "Wake PC" button
+      - BRAIN_WOL_BROADCAST=${BRAIN_WOL_BROADCAST:-255.255.255.255}
+      - PYTHONUSERBASE=/brain/.brain/py                   # where numpy is installed (never synced)
       - PIP_NO_CACHE_DIR=1
       - PIP_DISABLE_PIP_VERSION_CHECK=1
+      - HOME=/brain/.brain
     depends_on:
       - ollama
     volumes:
-      - /volume1/brain:/brain
+      - ${BRAIN_PATH:-/volume1/brain}:/brain
     ports:
-      - "8765:8765"
+      - "${BRAIN_PORT:-8765}:8765"
 
-  # Runs the small embedding model that powers meaning search (CPU is enough).
+  # Runs the small AI models for meaning search and the NAS chat fallback (CPU is enough).
   # Only the brain server talks to it, so no port is opened on your network.
   ollama:
     image: ollama/ollama:latest
     container_name: brain-ollama
     restart: unless-stopped
     environment:
-      - OLLAMA_KEEP_ALIVE=30m   # unload models after 30 idle minutes to free RAM
+      - OLLAMA_KEEP_ALIVE=30m       # unload models after 30 idle minutes to free RAM
       - OLLAMA_CONTEXT_LENGTH=8192  # room for your notes in Brain Chat
     volumes:
-      - ./ollama:/root/.ollama  # model files (~300 MB)
+      - ./ollama:/root/.ollama      # model files (~0.3–2 GB) — kept OUT of the synced folder

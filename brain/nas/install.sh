@@ -1,0 +1,196 @@
+#!/bin/sh
+# Brain installer for a UGREEN NAS (UGOS Pro), or any Linux machine with Docker.
+#
+#   1. Copy the whole `brain` folder into a shared folder on the NAS (e.g. /volume1/brain).
+#   2. SSH into the NAS and run:   sudo sh /volume1/brain/nas/install.sh
+#
+# Safe to run again: it keeps your token and settings, and only asks again if you want to.
+#   sudo sh install.sh --update      download newer versions of the containers and restart
+#   sudo sh install.sh --uninstall   stop and remove the containers (your notes are NOT touched)
+#   sudo sh install.sh --yes         no questions, use defaults / saved settings
+set -eu
+
+YES=0 ACTION=install DATA=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes|-y) YES=1 ;;
+    --update) ACTION=update ;;
+    --uninstall) ACTION=uninstall ;;
+    --data) shift; DATA=${1:-} ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
+  esac
+  shift
+done
+
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+die()  { printf '\n\033[31m✘ %s\033[0m\n' "$*"; exit 1; }
+ask() {  # ask VAR "Question" "default"
+  _var=$1 _q=$2 _def=${3-}
+  if [ "$YES" = 1 ] || [ ! -r /dev/tty ]; then eval "$_var=\$_def"; return; fi
+  if [ -n "$_def" ]; then printf '\n%s\n  [%s] > ' "$_q" "$_def"; else printf '\n%s\n  > ' "$_q"; fi
+  read -r _ans </dev/tty || _ans=""
+  [ -n "$_ans" ] || _ans=$_def
+  eval "$_var=\$_ans"
+}
+
+say ""
+say "🧠  Brain installer"
+say "------------------"
+
+[ "$(id -u)" = 0 ] || die "Please run it with sudo:   sudo sh $0"
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+BRAIN_PATH=$(cd "$SCRIPT_DIR/.." && pwd)
+[ -f "$BRAIN_PATH/brain.py" ] && [ -f "$BRAIN_PATH/web/index.html" ] || \
+  die "Can't find brain.py and web/ next to the nas/ folder. Copy the whole 'brain' folder to the NAS first."
+ok "Brain folder: $BRAIN_PATH"
+
+command -v docker >/dev/null 2>&1 || die "Docker isn't installed. Install 'Docker' from the UGOS App Center, then run this again."
+if docker compose version >/dev/null 2>&1; then DC="docker compose"
+elif command -v docker-compose >/dev/null 2>&1; then DC="docker-compose"
+else die "Docker Compose is missing. Update the Docker app in the UGOS App Center, then run this again."; fi
+docker info >/dev/null 2>&1 || die "Docker is installed but not running. Open the Docker app in UGOS once, then run this again."
+ok "Docker: $($DC version --short 2>/dev/null || echo ok)"
+
+# Where the AI models and Syncthing settings live: outside the synced brain folder.
+if [ -z "$DATA" ]; then
+  VOL=$(dirname "$BRAIN_PATH")
+  if [ -d "$VOL/docker" ]; then DATA="$VOL/docker/brain"; else DATA="$VOL/brain-data"; fi
+fi
+case "$DATA/" in "$BRAIN_PATH"/*) die "The data folder can't be inside the brain folder (it would sync AI models to your phone).";; esac
+mkdir -p "$DATA"
+ENV="$DATA/.env"
+
+dc() { (cd "$DATA" && $DC -p brain --env-file "$ENV" "$@"); }
+
+if [ "$ACTION" = uninstall ]; then
+  [ -f "$DATA/docker-compose.yml" ] || die "Nothing installed in $DATA."
+  dc down
+  say ""; ok "Stopped and removed the brain containers. Your notes in $BRAIN_PATH are untouched."
+  say "    AI models and settings are still in $DATA (delete that folder to remove them)."
+  exit 0
+fi
+
+# ------------------------------------------------------------------ settings
+NAS_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)
+[ -n "$NAS_IP" ] || NAS_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+[ -n "$NAS_IP" ] || NAS_IP="<nas-ip>"
+
+KEEP=no
+if [ -f "$ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$ENV"
+  if [ "$ACTION" = update ]; then KEEP=yes; else ask KEEP "Found your saved settings. Keep them? (yes/no)" "yes"; fi
+  case "$KEEP" in y|Y|yes|YES|Yes) KEEP=yes ;; *) KEEP=no ;; esac
+fi
+
+newtoken() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
+if [ "$KEEP" = no ]; then
+  OWNER_UID=$(stat -c %u "$BRAIN_PATH") OWNER_GID=$(stat -c %g "$BRAIN_PATH")
+  if [ "$OWNER_UID" = 0 ] && [ -n "${SUDO_UID:-}" ]; then OWNER_UID=$SUDO_UID OWNER_GID=${SUDO_GID:-$OWNER_GID}; fi
+  PUID=${PUID:-$OWNER_UID} PGID=${PGID:-$OWNER_GID}
+  BRAIN_TOKEN=${BRAIN_TOKEN:-$(newtoken)}
+  BRAIN_LOCAL_AI_TOKEN=${BRAIN_LOCAL_AI_TOKEN:-$(newtoken)}
+  TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || echo Etc/UTC)}
+  [ -n "$TZ" ] || TZ=Etc/UTC
+
+  say ""
+  say "A few questions (press Enter to accept the suggestion in [brackets]):"
+
+  PC_DEFAULT=$(printf '%s' "${BRAIN_CHAT_PC_URL:-}" | sed -n 's|^http://\([^:/]*\).*|\1|p')
+  ask PC_IP "Does a PC on your network run LM Studio or Ollama? Type its IP address (e.g. 192.168.1.50), or leave empty to skip." "$PC_DEFAULT"
+  BRAIN_CHAT_PC_URL=""
+  if [ -n "$PC_IP" ]; then
+    case "$PC_IP" in *[!0-9.]*) warn "That doesn't look like an IP address; using it anyway." ;; esac
+    ask PC_APP "Which app runs the AI on that PC?  1 = LM Studio   2 = Ollama" "1"
+    if [ "$PC_APP" = 2 ]; then BRAIN_CHAT_PC_URL="http://$PC_IP:11434/v1"; else BRAIN_CHAT_PC_URL="http://$PC_IP:1234/v1"; fi
+  fi
+
+  MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 0)
+  if [ "${MEM_GB:-0}" -ge 6 ] 2>/dev/null; then NAS_DEF=${BRAIN_CHAT_NAS_MODEL-qwen3:1.7b}; else NAS_DEF=none; fi
+  [ -n "$NAS_DEF" ] || NAS_DEF=none
+  ask NAS_MODEL "Backup AI on the NAS for when the PC is off (slower). Model name, or 'none'. Your NAS has about ${MEM_GB} GB RAM." "$NAS_DEF"
+  case "$NAS_MODEL" in none|no|NONE|"") BRAIN_CHAT_NAS_MODEL="" ;; *) BRAIN_CHAT_NAS_MODEL=$NAS_MODEL ;; esac
+
+  BRAIN_WOL_MAC=${BRAIN_WOL_MAC:-}
+  if [ -n "$PC_IP" ]; then
+    ask BRAIN_WOL_MAC "Optional: the PC's MAC address, for the 'Wake PC' button (e.g. AA:BB:CC:DD:EE:FF). Leave empty to skip." "$BRAIN_WOL_MAC"
+    if [ -n "$BRAIN_WOL_MAC" ] && ! printf '%s' "$BRAIN_WOL_MAC" | grep -Eq '^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$'; then
+      warn "That isn't a valid MAC address; Wake PC is turned off. Run the installer again to fix it."
+      BRAIN_WOL_MAC=""
+    fi
+  fi
+  case "$NAS_IP" in *.*.*.*) BRAIN_WOL_BROADCAST="${NAS_IP%.*}.255" ;; *) BRAIN_WOL_BROADCAST=255.255.255.255 ;; esac
+
+  umask 077
+  cat > "$ENV" <<EOF
+# Brain settings, written by install.sh on $(date). Run the installer again to change them.
+BRAIN_PATH=$BRAIN_PATH
+PUID=$PUID
+PGID=$PGID
+TZ=$TZ
+BRAIN_TOKEN=$BRAIN_TOKEN
+BRAIN_LOCAL_AI_TOKEN=$BRAIN_LOCAL_AI_TOKEN
+BRAIN_CHAT_PC_URL=$BRAIN_CHAT_PC_URL
+BRAIN_CHAT_NAS_MODEL=$BRAIN_CHAT_NAS_MODEL
+BRAIN_WOL_MAC=$BRAIN_WOL_MAC
+BRAIN_WOL_BROADCAST=$BRAIN_WOL_BROADCAST
+EOF
+  umask 022
+  ok "Settings saved to $ENV (only root can read it)"
+fi
+
+cp "$SCRIPT_DIR/docker-compose.yml" "$DATA/docker-compose.yml"
+# Make sure Syncthing never syncs the search index or caches.
+[ -f "$BRAIN_PATH/.stignore" ] || printf '.brain\n.git\n.DS_Store\n__pycache__\n.obsidian/workspace*\n' > "$BRAIN_PATH/.stignore"
+chown "$PUID:$PGID" "$BRAIN_PATH/.stignore" 2>/dev/null || true
+# The brain server writes its index into .brain/ as your user.
+mkdir -p "$BRAIN_PATH/.brain" && chown -R "$PUID:$PGID" "$BRAIN_PATH/.brain" 2>/dev/null || true
+
+# ------------------------------------------------------------------ start
+say ""
+say "Starting the brain (the first time downloads about 1–2 GB, so it can take a few minutes)…"
+if [ "$ACTION" = update ]; then dc pull; fi
+dc up -d --remove-orphans
+
+PORT=${BRAIN_PORT:-8765}
+printf '  Waiting for the brain to answer'
+UP=no i=0
+while [ $i -lt 90 ]; do
+  if { command -v curl >/dev/null 2>&1 && curl -fs "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; } || \
+     { command -v wget >/dev/null 2>&1 && wget -qO- "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }; then UP=yes; break; fi
+  printf '.'; sleep 2; i=$((i + 1))
+done
+say ""
+[ "$UP" = yes ] || die "The brain didn't start. See what went wrong with:   sudo docker logs brain-server"
+ok "Brain is running"
+
+# shellcheck disable=SC1090
+. "$ENV"
+say ""
+say "=================================================================="
+say " 🧠  Your brain is ready"
+say "=================================================================="
+say ""
+say " Open in any browser (PC, phone):   http://$NAS_IP:$PORT"
+say " Your token (to unlock it):         $BRAIN_TOKEN"
+say "   → Save the token in your password manager."
+say ""
+say " Sync to your devices (Syncthing):  http://$NAS_IP:8384"
+say "   → Add the folder path /brain, then share it with your PC and phones."
+say ""
+say " Connect Claude Code on your PC:"
+say "   claude mcp add --transport http brain http://$NAS_IP:$PORT/mcp --header \"Authorization: Bearer $BRAIN_TOKEN\""
+say " For AI apps running on your own PC (they may also see 🏠 local notes), use this key instead:"
+say "   $BRAIN_LOCAL_AI_TOKEN"
+say ""
+say " The AI models download in the background. Watch progress on the"
+say " Status page in the web app (side menu → ⚙ Status) or:  sudo docker logs -f brain-server"
+say ""
+say " Change settings:  sudo sh $SCRIPT_DIR/install.sh"
+say " Update later:     sudo sh $SCRIPT_DIR/install.sh --update"
+say "=================================================================="

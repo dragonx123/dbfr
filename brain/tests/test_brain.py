@@ -137,6 +137,23 @@ class TestNotes(VaultTest):
         write(self.vault, "notes/a.sync-conflict-20260101-123.md", "# dup")
         self.assertFalse(any("sync-conflict" in self.brain.rel(p) for p in self.brain.all_notes()))
 
+    def test_app_files_are_not_notes(self):
+        b = self.brain
+        write(self.vault, "brain.py", "# app")
+        write(self.vault, "README.md", "# Brain docs")
+        write(self.vault, "nas/install.sh", "")
+        write(self.vault, "nas/README.md", "# NAS docs")
+        write(self.vault, "web/index.html", "")
+        write(self.vault, "web/notes-about-websites.md", "# mine")   # not app: user's own note
+        write(self.vault, "notes/real.md", "# Real note")
+        found = sorted(b.rel(p) for p in b.all_notes())
+        self.assertNotIn("README.md", found)
+        self.assertNotIn("nas/README.md", found)
+        self.assertIn("notes/real.md", found)
+        # a user folder that merely shares a name is kept when it isn't the app's
+        (self.vault / "web/index.html").unlink()
+        self.assertIn("web/notes-about-websites.md", [b.rel(p) for p in b.all_notes()])
+
     def test_move(self):
         p = self.brain.write_new("inbox", "Sort me", "x")
         dest = self.brain.move_note(self.brain.rel(p), "notes/projects")
@@ -294,6 +311,27 @@ class TestTasks(VaultTest):
         self.assertEqual(len(o["tasks"]["overdue"]), 1)
         with self.assertRaises(ValueError):
             b.add_task("bad", "tomorrow")
+
+    def test_weekly_review(self):
+        b = self.brain
+        b.add_task("Finished thing")
+        t = next(x for x in b.list_tasks() if x["text"] == "Finished thing")
+        b.toggle_task(t["path"], t["index"], t["raw"])
+        b.do_journal("wrote today")
+        r = b.week_review()
+        self.assertEqual([x["text"] for x in r["done"]], ["Finished thing"])
+        self.assertEqual(len(r["journal_days"]), 1)
+        saved = b.save_review(0, "Good week").read_text()
+        self.assertIn("Good week", saved)
+        self.assertIn("✔ Finished thing", saved)
+        self.assertNotIn("- [x]", saved)  # the review must not create duplicate tasks
+        self.assertEqual(b.week_review(-1)["done"], [])
+
+    def test_doctor(self):
+        checks = {c["name"]: c for c in self.brain.doctor()}
+        self.assertEqual(checks["Brain folder"]["status"], "ok")
+        self.assertEqual(checks["Login token"]["status"], "warn")  # no token in this test
+        self.assertTrue(all(c["status"] in ("ok", "warn", "fail") for c in checks.values()))
 
     def test_import_keep_and_folder(self):
         b = self.brain

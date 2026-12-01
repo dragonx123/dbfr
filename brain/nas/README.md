@@ -10,29 +10,50 @@ The NAS is the hub: it **stores** the brain, **syncs** it to your devices (Synct
 
 Every device keeps its own copy, so notes still work offline and sync when you're back home.
 
-## 1. Make the shared folder
+## 1. Copy the brain to the NAS
 
-UGOS Pro → **Files** → create a shared folder named **`brain`** (it usually ends up at `/volume1/brain`).
-Copy `brain.py` **and the `web` folder** from this repo into it.
+1. Make sure **Docker** is installed (UGOS **App Center** → Docker) and opened once.
+2. UGOS **Files** → create a shared folder named **`brain`**. It usually ends up at `/volume1/brain`.
+3. Copy this whole `brain` folder into it (`brain.py`, `web/`, `nas/`, …), e.g. from your PC over the network share.
 
-## 2. Find your user ids
+## 2. Run the installer
 
-Enable SSH (Control Panel → Terminal), then:
+Turn on SSH (UGOS **Control Panel → Terminal → SSH**), then from your PC (PowerShell on Windows, Terminal on Linux):
+
 ```bash
 ssh youruser@<nas-ip>
-id            # e.g. uid=1000(you) gid=10(admin)
-ls -d /volume*/brain   # confirm the folder path
+sudo sh /volume1/brain/nas/install.sh
 ```
-Put those numbers in `docker-compose.yml` (`PUID`, `PGID`, and `user:`), and fix the `/volume1/brain` path if yours is different.
 
-## 3. Deploy
+It will:
+- work out your user ids and folders by itself
+- create a secure token
+- ask three plain questions: your PC's IP (for Brain Chat), the NAS backup AI, and Wake PC (optional)
+- download and start everything (1–2 GB the first time)
+- print the address to open, your token, and the command to connect Claude Code
 
-UGOS Pro → **Docker** → **Project** → **Create**:
-- Paste `docker-compose.yml`.
-- Add the env variable `BRAIN_TOKEN` with a long random value (see `.env.example`). Save it in your password manager.
-- Deploy.
+It keeps the AI models and its settings in `/volume1/docker/brain` (or `/volume1/brain-data`), **outside** the synced folder, so your phone never downloads AI models.
 
-Check it: open `http://<nas-ip>:8765/health`. You should see `{"ok": true, ...}`.
+Run it again any time to change answers. It remembers everything else, including your token.
+
+```bash
+sudo sh /volume1/brain/nas/install.sh --update      # get newer versions
+sudo sh /volume1/brain/nas/install.sh --uninstall   # remove the containers (notes are kept)
+```
+
+## 3. Check it works
+
+Open `http://<nas-ip>:8765`, unlock with your token, and open **⚙ Status** in the side menu. It checks every part and says how to fix anything that's wrong. The AI models download in the background after the first start, so ⚠️ "not downloaded yet" is normal for a few minutes.
+
+The same check from SSH: `sudo docker exec brain-server python3 /brain/brain.py doctor`
+
+<details><summary><b>Without the installer (UGOS Docker app, by hand)</b></summary>
+
+1. SSH in and run `id` to get your user id and group id, e.g. `uid=1000 gid=10`.
+2. UGOS **Docker** → **Project** → **Create**, with the project folder **outside** the brain share (e.g. `/volume1/docker/brain`).
+3. Paste `docker-compose.yml` and set these environment variables (see `.env.example`): `BRAIN_TOKEN` (a long random string), `PUID`, `PGID`, `BRAIN_PATH` (e.g. `/volume1/brain`), and optionally `BRAIN_CHAT_PC_URL`, `BRAIN_CHAT_NAS_MODEL`, `BRAIN_WOL_MAC`, `BRAIN_WOL_BROADCAST`.
+4. Deploy, then open `http://<nas-ip>:8765/health`. You should see `{"ok": true, ...}`.
+</details>
 
 ## 4. Sync your devices (Syncthing)
 
