@@ -40,7 +40,30 @@ Notes can also link themselves: `brain link` adds a **Related** section to each 
 
 ## Web app
 
-`python3 brain.py serve` also serves a web app with **Brain Chat** (talk to a local AI that reads your notes; see `nas/README.md`) at `http://localhost:8765` (or your NAS address): browse, edit, search, quick capture and an interactive graph of your notes, from any browser. Keep the `web/` folder next to `brain.py`.
+`python3 brain.py serve` also serves a web app: a **Today** page (due tasks, inbox to sort, what's new, on this day), tasks, notes, search, graph and **Brain Chat** (talk to a local AI that reads your notes; see `nas/README.md`) at `http://localhost:8765` (or your NAS address): browse, edit, search, quick capture and an interactive graph of your notes, from any browser. Keep the `web/` folder next to `brain.py`.
+
+## Tasks
+
+Any checkbox line in any note is a task: `- [ ] Call the vet 📅 2026-12-05` (`due:2026-12-05` works too). Tick them off in the web app, on the Today page, or in Obsidian.
+
+```bash
+python3 brain.py task "Renew NAS backup drive" --due 2026-12-20   # goes to inbox/tasks.md
+python3 brain.py tasks                                            # open tasks, soonest first
+```
+
+AI apps get `add_task` and `list_tasks` tools, so "remind me to…" in Brain Chat just works.
+
+## Import your old notes
+
+```bash
+python3 brain.py import ~/Downloads/Takeout          # Google Keep (from takeout.google.com) → notes/keep/
+python3 brain.py import ~/Documents/OldVault         # any folder of .md/.txt notes → notes/imported/OldVault/
+python3 brain.py import ~/Notes --into notes/work    # choose where it goes
+```
+
+- **Google Keep**: checklists become tasks, labels become tags, and dates are kept. Trashed notes are skipped.
+- **Obsidian / other Markdown**: subfolders and dates are kept, and `.obsidian` settings are skipped.
+- **Apple Notes**: export to Markdown first (e.g. with the free "Exporter" app on a Mac), then import that folder.
 
 ## Private notes
 
@@ -93,3 +116,11 @@ Auto-sync every 15 min (Linux/macOS cron):
 - Everything is plain text on your disk. The search index (`.brain/`) is local and git-ignored.
 - The MCP server can only read/write inside the vault folder.
 - If you use git, keep the repo **private** — it's your brain.
+
+## Tests
+
+```bash
+cd brain && python3 -m unittest discover -s tests -v
+```
+
+The tests use a fake AI server, so nothing else is needed. They cover the privacy rules, automatic links, tasks, import, the web API and Brain Chat. Run them after changing `brain.py`.

@@ -160,6 +160,34 @@ textarea.field { min-height: 130px; resize: vertical; }
 .login h2 { margin-top: 0; }
 .only-mobile { display: none; }
 
+/* today + tasks */
+.today { max-width: 1000px; margin: 0 auto; padding: 24px 24px 80px; }
+.today h1 { margin: 0; font-size: 26px; }
+.today .sub { margin-bottom: 18px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; min-width: 0; }
+.card h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.card h3 .n { margin-left: auto; font-weight: 500; color: var(--muted); font-size: 13px; }
+.card .empty { padding: 4px 0; }
+.card a.row-link { display: block; padding: 5px 0; text-decoration: none; color: var(--text); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card a.row-link:hover { color: var(--accent); }
+.card a.row-link small { color: var(--muted); }
+.quick { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.quick input[type=text] { flex: 1; min-width: 140px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); outline: none; }
+.quick input[type=date] { padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); }
+.task { display: flex; align-items: flex-start; gap: 9px; padding: 6px 0; font-size: 14px; }
+.task input { margin-top: 3px; width: 17px; height: 17px; accent-color: var(--accent); flex: none; cursor: pointer; }
+.task .tt { flex: 1; min-width: 0; }
+.task.done .tt { text-decoration: line-through; color: var(--muted); }
+.task .from { display: block; font-size: 12px; color: var(--muted); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.due { font-size: 12px; padding: 1px 7px; border-radius: 99px; background: var(--panel-2); color: var(--muted); white-space: nowrap; }
+.due.over { background: color-mix(in srgb, var(--danger) 16%, var(--panel)); color: var(--danger); }
+.due.today { background: var(--accent-soft); color: var(--accent); }
+.group-h { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 4px; }
+.resurface { border-left: 3px solid var(--accent); }
+.md input.task-cb { cursor: pointer; accent-color: var(--accent); }
+select.move { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; max-width: 150px; }
+
 /* chat */
 .chat { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .chat-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
@@ -314,7 +342,7 @@ function inline(s) {
   s = s.replace(/(^|\s)#([\p{L}\p{N}_\-/]+)/gu, '$1<span class="htag">#$2</span>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
 }
-function md(text) {
+function md(text, tasks) {  // tasks = {i: 0} numbers checkboxes so they can be ticked
   const lines = text.replace(/\r/g, "").split("\n"), out = [];
   let i = 0;
   const isBlockStart = l => /^(#{1,6}\s|```|>|\s*([-*+]|\d+\.)\s|\s*(---|\*\*\*)\s*$|\|)/.test(l);
@@ -343,10 +371,13 @@ function md(text) {
     if (/^\s*([-*+]|\d+\.)\s/.test(l)) {
       const ordered = /^\s*\d+\./.test(l), items = [];
       while (i < lines.length && /^\s*([-*+]|\d+\.)\s/.test(lines[i])) {
+        const src = lines[i];  // same rule as the server: "- [ ] text" on one line is a task
+        const isTask = /^\s*[-*+] \[[ xX]\] /.test(src);
         let it = lines[i++].replace(/^\s*([-*+]|\d+\.)\s+/, "");
         while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+\.)\s/.test(lines[i])) it += " " + lines[i++].trim();
-        const t = it.match(/^\[([ xX])\]\s+(.*)$/);
-        items.push(t ? `<li class="task"><input type="checkbox" disabled ${t[1] !== " " ? "checked" : ""}> ${inline(t[2])}</li>` : `<li>${inline(it)}</li>`);
+        const t = isTask ? it.match(/^\[([ xX])\]\s+(.*)$/) : null;
+        if (t && tasks) { const k = tasks.i++; items.push(`<li class="task"><input type="checkbox" class="task-cb" data-i="${k}" data-raw="${esc(src.replace(/^\s*[-*+] \[[ xX]\] /, ""))}" ${t[1] !== " " ? "checked" : ""}> ${inline(t[2])}</li>`); }
+        else items.push(t ? `<li class="task"><input type="checkbox" disabled ${t[1] !== " " ? "checked" : ""}> ${inline(t[2])}</li>` : `<li>${inline(it)}</li>`);
       }
       out.push(`<${ordered ? "ol" : "ul"}>${items.join("")}</${ordered ? "ol" : "ul"}>`); continue;
     }
@@ -396,7 +427,7 @@ function renderSidebar() {
   S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
-  $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button></div>` +
+  $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>` +
     order.filter(f => groups[f]).map(f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
         <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
@@ -424,20 +455,90 @@ async function loadNotes() {
 /* ------------------------------------------------------------------ views */
 function setRight(on) { $("#main").classList.toggle("no-right", !on); $("#right").style.display = on ? "" : "none"; }
 
-function home() {
+const localISO = (ms = Date.now()) => { const d = new Date(ms); return new Date(ms - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+function dueChip(d) {
+  if (!d) return "";
+  const t = localISO();
+  const label = d === t ? "today" : new Date(d + "T12:00").toLocaleDateString(undefined, d.slice(0, 4) === t.slice(0, 4) ? { weekday: "short", month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  return `<span class="due ${d < t ? "over" : d === t ? "today" : ""}">📅 ${esc(label)}</span>`;
+}
+function taskRow(t, showFrom = true) {
+  const text = t.text.replace(/\s*(📅|due:)\s*\d{4}-\d{2}-\d{2}/, "");
+  return `<label class="task ${t.done ? "done" : ""}"><input type="checkbox" ${t.done ? "checked" : ""} data-p="${esc(t.path)}" data-i="${t.index}" data-raw="${esc(t.raw)}">
+    <span class="tt">${inline(text)} ${dueChip(t.due)}${showFrom ? `<a class="from" href="${noteHref(t.path)}">${levelIcon(levelOf(t.path))}${esc(t.title)}</a>` : ""}</span></label>`;
+}
+function wireTasks(root, after) {
+  root.querySelectorAll(".task input[data-p]").forEach(cb => cb.onchange = async () => {
+    try { await api("POST", "tasks/toggle", { path: cb.dataset.p, index: +cb.dataset.i, text: cb.dataset.raw, done: cb.checked }); toast(cb.checked ? "Done ✓" : "Reopened"); after(); }
+    catch (e) { cb.checked = !cb.checked; if (e.message !== "auth") toast(e.message); }
+  });
+}
+function wireQuickTask(root, after) {
+  const f = root.querySelector(".quick-task"); if (!f) return;
+  f.onsubmit = async e => {
+    e.preventDefault(); const text = f.querySelector("[type=text]").value.trim(); if (!text) return;
+    try { await api("POST", "tasks/add", { text, due: f.querySelector("[type=date]").value || null }); toast("Task added"); after(); }
+    catch (err) { if (err.message !== "auth") toast(err.message); }
+  };
+}
+const quickTaskForm = () => `<form class="quick quick-task"><input type="text" placeholder="Add a task…" aria-label="New task"><input type="date" aria-label="Due date"><button class="btn primary" type="submit">Add</button></form>`;
+
+async function home() {
   S.view = "home"; S.current = null; setRight(false); renderSidebar();
-  const counts = {}; S.notes.forEach(n => counts[folderOf(n.path) || "other"] = (counts[folderOf(n.path) || "other"] || 0) + 1);
-  const recent = S.notes.slice(0, 12);
-  $("#content").innerHTML = `<div class="list">
-    <h2>Your brain</h2>
-    <p class="sub">${S.notes.length} notes · meaning search ${S.info.meaning ? "on" : "off"} · automatic links ${S.info.autolink ? "on" : "off"}</p>
-    <div class="stats">${S.info.folders.map(f => `<a class="stat" href="#" data-f="${f}" style="text-decoration:none;color:inherit"><div class="n" style="color:${folderColor(f)}">${counts[f] || 0}</div><div class="l">${f}</div></a>`).join("")}</div>
-    <h3 style="margin:0 0 10px">Recently changed</h3>
-    ${recent.length ? recent.map(n => `<a class="result" href="${noteHref(n.path)}"><div class="rt">${esc(n.title)}</div><div class="rp">${esc(n.path)} · ${ago(n.mtime)}</div></a>`).join("")
-      : `<p class="empty">No notes yet. Press <b>Capture</b> to add your first one.</p>`}
+  $("#content").innerHTML = `<div class="today"><p class="empty">Loading your day…</p></div>`;
+  let o; try { o = await api("GET", "today"); } catch { return; }
+  if (S.view !== "home") return;
+  const hr = new Date().getHours(), greet = hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+  const noteLinks = (list, extra) => list.length ? list.map(n => `<a class="row-link" href="${noteHref(n.path)}">${levelIcon(n.level)}${esc(n.title)} <small>${extra(n)}</small></a>`).join("") : `<p class="empty">Nothing here</p>`;
+  const T = o.tasks, due = [...T.overdue, ...T.today];
+  $("#content").innerHTML = `<div class="today">
+    <h1>${greet} 👋</h1>
+    <p class="sub">${esc(o.weekday)}, ${new Date(o.date + "T12:00").toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })} · ${S.notes.length} notes · ${T.open} open tasks</p>
+    <div class="cards">
+      <div class="card"><h3>☑ Due ${T.overdue.length ? `<span class="due over">${T.overdue.length} overdue</span>` : ""}<span class="n"><a href="#tasks">all tasks →</a></span></h3>
+        ${due.length ? due.map(t => taskRow(t)).join("") : `<p class="empty">Nothing due today 🎉</p>`}
+        ${T.soon.length ? `<div class="group-h">Next 7 days</div>${T.soon.slice(0, 6).map(t => taskRow(t)).join("")}` : ""}
+        ${quickTaskForm()}</div>
+      <div class="card"><h3>📥 Inbox to sort <span class="n">${o.inbox_count}</span></h3>
+        ${noteLinks(o.inbox.slice(0, 8), n => ago(n.mtime))}
+        ${o.inbox_count ? `<p class="empty" style="margin-top:6px">Open a note and use <b>📁 Move…</b> to file it.</p>` : ""}</div>
+      <div class="card"><h3>📓 Journal</h3>
+        <p class="empty">${o.journal_today ? "You've written today." : "Nothing written today yet."}</p>
+        <div class="quick"><button class="btn" id="jWrite">✍️ Add a journal line</button>
+          ${o.journal_today ? `<a class="btn" style="text-decoration:none" href="${noteHref("journal/" + o.date + ".md")}">Open today</a>` : ""}
+          ${S.info.chat ? `<button class="btn" id="askDay">🤖 Plan my day</button>` : ""}</div></div>
+      <div class="card"><h3>✨ New in the last day <span class="n">${o.new.length}</span></h3>${noteLinks(o.new, n => ago(n.mtime))}</div>
+      ${o.on_this_day.length ? `<div class="card"><h3>🕰 On this day</h3>${noteLinks(o.on_this_day, n => n.created.slice(0, 4))}</div>` : ""}
+      ${o.resurface ? `<div class="card resurface"><h3>💡 From the archive</h3><p class="empty" style="margin:0 0 6px">A note you haven't opened in a while:</p>
+        <a class="row-link" href="${noteHref(o.resurface.path)}"><b>${levelIcon(o.resurface.level)}${esc(o.resurface.title)}</b> <small>${esc(o.resurface.created)}</small></a></div>` : ""}
+    </div></div>`;
+  const c = $("#content");
+  wireTasks(c, home); wireQuickTask(c, home);
+  $("#jWrite").onclick = () => capture("journal");
+  $("#askDay") && ($("#askDay").onclick = () => { CHAT.pending = "Look at my open tasks and recent notes, and help me plan today. Keep it short."; go("#chat"); });
+  c.scrollTop = 0;
+}
+
+async function showTasks() {
+  S.view = "tasks"; S.current = null; setRight(false); renderSidebar();
+  const showDone = store.get("brain.showdone") === "1";
+  let ts; try { ({ tasks: ts } = await api("GET", "tasks?" + q({ done: showDone ? "1" : "0" }))); } catch { return; }
+  if (S.view !== "tasks") return;
+  const t = localISO(), week = localISO(Date.now() + 7 * 864e5);
+  const open = ts.filter(x => !x.done), groups = [
+    ["Overdue", open.filter(x => x.due && x.due < t)], ["Today", open.filter(x => x.due === t)],
+    ["Next 7 days", open.filter(x => x.due && x.due > t && x.due <= week)], ["Later", open.filter(x => x.due && x.due > week)],
+    ["No date", open.filter(x => !x.due)], ["Done", ts.filter(x => x.done)]];
+  $("#content").innerHTML = `<div class="list"><h2>Tasks</h2>
+    <p class="sub">${open.length} open · from checkboxes (<code>- [ ]</code>) in any note</p>
+    <div class="card">${quickTaskForm()}
+      <label class="empty" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="showDone" ${showDone ? "checked" : ""}> Show finished tasks</label></div>
+    ${groups.filter(([, l]) => l.length).map(([name, l]) => `<div class="group-h">${name} · ${l.length}</div><div class="card">${l.map(x => taskRow(x)).join("")}</div>`).join("")
+      || `<p class="empty" style="margin-top:16px">No tasks yet. Add one above, or write <code>- [ ] something</code> in any note.</p>`}
   </div>`;
-  $("#content").querySelectorAll(".stat").forEach(a => a.onclick = e => { e.preventDefault(); const d = $(`#left details[data-f="${a.dataset.f}"]`); if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth" }); } $("#left").classList.add("open"); $("#scrim").classList.add("open"); });
-  $("#content").scrollTop = 0;
+  const c = $("#content");
+  wireTasks(c, showTasks); wireQuickTask(c, showTasks);
+  $("#showDone").onchange = e => { store.set("brain.showdone", e.target.checked ? "1" : "0"); showTasks(); };
 }
 
 async function showSearch(query) {
@@ -480,11 +581,12 @@ function renderNote(conflict) {
       <span class="status" id="status"></span>
       ${S.editing ? `<button class="btn" id="cancelBtn">Done</button><button class="btn primary" id="saveBtn">Save</button>`
                   : `<select class="privacy" id="privSel" ${n.locked ? "disabled" : ""} title="${n.locked ? "Private because of its folder or a #private tag" : "Who can see this note"}">${LEVELS.map(([v, l], i) => `<option value="${v}" ${(n.level || 0) === i ? "selected" : ""}>${l}</option>`).join("")}</select>
+                     <select class="move" id="moveSel" title="Move to another folder"><option value="">📁 Move…</option></select>
                      <button class="btn" id="editBtn">Edit</button>`}
       <button class="btn ghost danger" id="delBtn" title="Move to trash">Delete</button>
     </div>
     ${S.editing ? `<textarea class="editor" id="editor" spellcheck="true"></textarea>`
-      : `${chips ? `<div class="meta">${chips}</div>` : ""}<div class="md">${md(body)}</div>
+      : `${chips ? `<div class="meta">${chips}</div>` : ""}<div class="md">${md(body, { i: 0 })}</div>
          ${related.length ? `<div class="related-box"><h4>Related (automatic)</h4><ul>${related.map(([t, l]) => { const p = resolveLink(t); return p ? `<li><a class="wikilink" href="${noteHref(p)}">${esc(l || titleOf(p))}</a></li>` : ""; }).join("")}</ul></div>` : ""}`}
     <div class="mobile-conn only-mobile" id="mobileConn"></div>
   </div>`;
@@ -501,6 +603,21 @@ function renderNote(conflict) {
     $("#cancelBtn").onclick = async () => { if (S.dirty && !confirm("Discard unsaved changes?")) return; S.editing = false; S.dirty = false; renderNote(); loadConnections(n.path); };
   } else {
     $("#editBtn").onclick = () => { S.editing = true; renderNote(); };
+    $("#content").querySelectorAll(".md input.task-cb").forEach(cb => cb.onchange = async () => {
+      try { await api("POST", "tasks/toggle", { path: n.path, index: +cb.dataset.i, text: cb.dataset.raw, done: cb.checked }); showNote(n.path); }
+      catch (e) { cb.checked = !cb.checked; if (e.message !== "auth") toast(e.message); }
+    });
+    api("GET", "folders").then(({ folders }) => {
+      const sel = $("#moveSel"); if (!sel) return;
+      const cur = n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : "";
+      sel.innerHTML = `<option value="">📁 Move…</option>` + folders.filter(f => f !== cur).map(f => `<option value="${esc(f)}">${f === "private" ? "🔒 " : ""}${esc(f)}</option>`).join("") + `<option value="__new">New folder…</option>`;
+      sel.onchange = async () => {
+        let f = sel.value; if (!f) return;
+        if (f === "__new") { f = (prompt("New folder name (e.g. notes/projects):") || "").trim(); if (!f) { sel.value = ""; return; } }
+        try { const r = await api("POST", "move", { path: n.path, folder: f }); toast("Moved to " + f); await loadNotes(); location.hash = noteHref(r.path); }
+        catch (e) { sel.value = ""; if (e.message !== "auth") toast(e.message); }
+      };
+    }).catch(() => {});
     $("#privSel").onchange = async e => {
       const text = setPrivacyText(n.text, e.target.value);
       try {
@@ -561,12 +678,13 @@ function modal(html, onOpen) {
 function closeModal() { $("#modal").classList.remove("open"); }
 
 function capture(kind = "note") {
-  const kinds = { note: "Note → inbox", memory: "Memory for AI", journal: "Journal entry" };
+  const kinds = { note: "Note → inbox", task: "Task", memory: "Memory for AI", journal: "Journal entry" };
   modal(`<h3>Quick capture</h3>
     <div class="seg">${Object.entries(kinds).map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-k="${k}">${l}</button>`).join("")}</div>
     ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
-    <textarea class="field" id="capText" placeholder="${{ note: "What's on your mind?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
-    ${kind !== "journal" ? `<input class="field" id="capTags" placeholder="Tags, comma separated (optional)">` : ""}
+    <textarea class="field" id="capText" placeholder="${{ note: "What's on your mind?", task: "What needs doing?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
+    ${kind === "task" ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:10px">Due <input type="date" class="field" id="capDue" style="margin:0;width:auto"></label>` : ""}
+    ${kind === "note" || kind === "memory" ? `<input class="field" id="capTags" placeholder="Tags, comma separated (optional)">` : ""}
     ${kind === "note" ? `<select class="field" id="capPriv">${LEVELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
     ${kind === "memory" ? `<select class="field" id="capPriv">${LEVELS.slice(0, 2).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
     <div class="row"><span class="hint">Ctrl+Enter to save</span><button class="btn" id="capCancel">Cancel</button><button class="btn primary" id="capSave">Save</button></div>`,
@@ -579,10 +697,11 @@ function capture(kind = "note") {
         try {
           let r;
           if (kind === "note") r = await api("POST", "new", { folder: "inbox", title: $("#capTitle").value.trim(), text, tags: $("#capTags").value, privacy: $("#capPriv").value });
+          else if (kind === "task") r = await api("POST", "tasks/add", { text, due: $("#capDue").value || null });
           else if (kind === "memory") r = await api("POST", "remember", { text, tags: $("#capTags").value, privacy: $("#capPriv").value });
           else r = await api("POST", "journal", { text });
           closeModal(); toast("Saved to " + r.path); await loadNotes();
-          if (S.view === "home") home();
+          if (S.view === "home") home(); else if (S.view === "tasks") showTasks();
         } catch (e) { $("#capSave").disabled = false; if (e.message !== "auth") toast("Not saved: " + e.message); }
       };
       $("#capSave").onclick = doSave; $("#capCancel").onclick = closeModal;
@@ -833,6 +952,7 @@ function showChat() {
   inp.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(hover: hover)").matches) { e.preventDefault(); sendChat(); } };
   $("#composer").onsubmit = e => { e.preventDefault(); CHAT.busy ? CHAT.abort?.abort() : sendChat(); };
   renderChatTop(); renderMsgs(); refreshChatStatus(); updateSendBtn();
+  if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); }
   if (matchMedia("(hover: hover)").matches) inp.focus();
 }
 function updateSendBtn() { const b = $("#sendBtn"); if (b) { b.innerHTML = CHAT.busy ? "■" : ICON.send; b.title = CHAT.busy ? "Stop" : "Send"; } }
@@ -899,6 +1019,7 @@ async function route() {
   if (k === "search" && v) return showSearch(v);
   if (k === "graph") return showGraph(v || null);
   if (k === "chat") return showChat();
+  if (k === "tasks") return showTasks();
   if (k === "new") { home(); return newNote(v); }
   home();
 }

@@ -1,0 +1,406 @@
+"""Tests for brain.py — standard library only.
+
+Run from the brain/ folder:   python3 -m unittest discover -s tests -v
+
+A tiny fake Ollama / OpenAI-compatible server runs inside the tests, so no real
+AI model, NAS or network is needed.
+"""
+import importlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+
+# ------------------------------------------------------------------ fake AI server
+
+CONCEPTS = [{"gpu", "graphics", "card", "4070", "nvidia"}, {"money", "budget", "savings", "spend"},
+            {"garden", "tomato", "tomatoes", "plants"}]
+CHAT_LOG: list[dict] = []
+
+
+def fake_vec(text):
+    words = [w.strip(".,!?").lower() for w in text.replace("search_query: ", "").replace("search_document: ", "").split()]
+    return [sum(w in c for w in words) + 0.01 for c in CONCEPTS] + [0.01, 0.01]
+
+
+class FakeAI(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _json(self, code, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            return self._json(200, {"data": [{"id": "fake-model"}]})
+        self._json(404, {})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/show":
+            return self._json(200, {})
+        if self.path == "/api/embed":
+            return self._json(200, {"embeddings": [fake_vec(t) for t in body["input"]]})
+        if self.path == "/v1/chat/completions":
+            CHAT_LOG.append(body)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for word in ["Hello", " from", " the", " fake", " AI."]:
+                self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"content": word}}]}) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        self._json(404, {})
+
+    def log_message(self, *a):
+        pass
+
+
+def start_server(handler):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+AI_SERVER, AI_URL = start_server(FakeAI)
+
+# ------------------------------------------------------------------ helpers
+
+
+def load_brain(vault: Path, **env):
+    """(Re)import brain.py with a fresh vault and settings (it reads env at import time)."""
+    for k in [k for k in os.environ if k.startswith("BRAIN_")]:
+        del os.environ[k]
+    os.environ.update({"BRAIN_DIR": str(vault), "BRAIN_LINK_QUIET": "0", **env})
+    import brain
+    brain = importlib.reload(brain)
+    brain.do_init()
+    return brain
+
+
+def write(vault: Path, path: str, text: str):
+    p = vault / path
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+class VaultTest(unittest.TestCase):
+    env: dict = {}
+
+    def setUp(self):
+        self.vault = Path(tempfile.mkdtemp(prefix="brain-test-"))
+        self.brain = load_brain(self.vault, **self.env)
+
+    def tearDown(self):
+        con = getattr(self.brain._db_local, "con", None)
+        if con is not None:
+            con.close()
+        shutil.rmtree(self.vault, ignore_errors=True)
+
+
+# ------------------------------------------------------------------ basics
+
+
+class TestNotes(VaultTest):
+    def test_add_search_recent(self):
+        b = self.brain
+        p = b.write_new("inbox", "Solar bird feeder", "A feeder with a solar panel", "ideas")
+        self.assertTrue(p.exists())
+        self.assertIn("tags: [ideas]", p.read_text())
+        hits = b.search("solar", mode="keyword")
+        self.assertEqual(hits[0]["path"], b.rel(p))
+        self.assertNotIn("created:", hits[0]["snippet"])  # frontmatter isn't shown in snippets
+        self.assertIn(b.rel(p), b.do_recent())
+
+    def test_paths_cannot_escape_vault(self):
+        for bad in ("../x", "../../etc/passwd", ".git/config", ".brain/index"):
+            with self.assertRaises(ValueError):
+                self.brain.safe_path(bad)
+
+    def test_sync_conflict_copies_ignored(self):
+        write(self.vault, "notes/a.sync-conflict-20260101-123.md", "# dup")
+        self.assertFalse(any("sync-conflict" in self.brain.rel(p) for p in self.brain.all_notes()))
+
+    def test_move(self):
+        p = self.brain.write_new("inbox", "Sort me", "x")
+        dest = self.brain.move_note(self.brain.rel(p), "notes/projects")
+        self.assertTrue(dest.exists() and not p.exists())
+        self.assertEqual(self.brain.rel(dest).split("/")[:2], ["notes", "projects"])
+
+
+# ------------------------------------------------------------------ privacy
+
+
+class TestPrivacy(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL}
+    SECRETS = {"zebra": 1, "flamingo": 2, "walrus": 2, "penguin": 2}  # word -> level of the note it's in
+
+    def setUp(self):
+        super().setUp()
+        write(self.vault, "notes/gpu.md", "# GPU\nMy graphics card. See [[Diary]] and [[Bank]].\n")
+        write(self.vault, "notes/gpu2.md", "# GPU temps\nGraphics card runs hot.\n")
+        write(self.vault, "notes/bank.md", "---\nprivate: local\n---\n# Bank\nGraphics card budget zebra\n")
+        write(self.vault, "notes/diary.md", "---\nprivate: true\n---\n# Diary\nGraphics card flamingo\n")
+        write(self.vault, "private/health.md", "# Health\nGraphics card walrus\n")
+        write(self.vault, "notes/tagged.md", "---\ntags: [ideas, private]\n---\n# Tagged\nGraphics card penguin\n")
+        # pretend the index is from an older version without privacy info: must not leak
+        con = self.brain.reindex()
+        con.execute("DELETE FROM privacy")
+        con.commit()
+
+    def leaked(self, text, level):
+        return [w for w, lv in self.SECRETS.items() if w in text and lv > level]
+
+    def test_levels(self):
+        b = self.brain
+        self.assertEqual(b.levels(b.reindex()), {"notes/gpu.md": 0, "notes/gpu2.md": 0, "notes/bank.md": 1,
+                                                 "notes/diary.md": 2, "private/health.md": 2, "notes/tagged.md": 2})
+
+    def test_ai_search_and_listing(self):
+        b = self.brain
+        q = "graphics card zebra flamingo walrus penguin"
+        for level in (b.PUBLIC, b.LOCAL):
+            for mode in ("keyword", "meaning", "auto"):
+                out = b.call_tool("search_brain", {"query": q, "mode": mode, "limit": 20}, level)
+                self.assertEqual(self.leaked(out, level), [], (level, mode))
+            out = b.call_tool("list_recent", {"limit": 50}, level)
+            self.assertNotIn("diary", out)
+            self.assertNotIn("health", out)
+            self.assertEqual("bank" in out, level == b.LOCAL)
+        # the owner (web app) sees everything
+        self.assertEqual(len(b.search(q, 20, mode="keyword")), 6)
+
+    def test_ai_cannot_read_or_change_hidden_notes(self):
+        b = self.brain
+        for level, paths in ((b.PUBLIC, ["notes/bank.md", "notes/diary.md", "private/health.md", "notes/tagged.md"]),
+                             (b.LOCAL, ["notes/diary.md", "private/health.md", "notes/tagged.md"])):
+            for path in paths:
+                before = (self.vault / path).read_text()
+                for tool, extra in (("read_note", {}), ("write_note", {"content": "pwned"}),
+                                    ("append_note", {"content": "pwned"}), ("connections", {})):
+                    with self.assertRaises(ValueError, msg=(level, tool, path)):
+                        b.call_tool(tool, {"path": path, **extra}, level)
+                self.assertEqual((self.vault / path).read_text(), before)
+            with self.assertRaises(ValueError):
+                b.call_tool("write_note", {"path": "private/new", "content": "x"}, level)
+
+    def test_links_to_hidden_notes_are_redacted(self):
+        b = self.brain
+        out = b.call_tool("read_note", {"path": "notes/gpu.md"}, b.PUBLIC)
+        self.assertNotIn("[[Diary]]", out)
+        self.assertNotIn("[[Bank]]", out)
+        self.assertIn("[[(private note)]]", out)
+        self.assertIn("[[Bank]]", b.call_tool("read_note", {"path": "notes/gpu.md"}, b.LOCAL))
+        con = json.dumps(b.connections("notes/gpu.md", max_level=b.PUBLIC))
+        self.assertFalse(any(x in con for x in ("diary", "bank", "health", "tagged")))
+
+    def test_autolinks_never_point_to_more_private_notes(self):
+        b = self.brain
+        b.embed_pending()
+        b.autolink()
+        con = b.reindex()
+        lv = b.levels(con)
+        pairs = [(p, t) for p, ts in con.execute("SELECT path, targets FROM related") for t in json.loads(ts)]
+        self.assertTrue(pairs, "expected some automatic links")
+        for p, t in pairs:
+            self.assertLessEqual(lv[t], lv[p], f"{p} links to more private {t}")
+        related = (self.vault / "notes/gpu2.md").read_text().split("brain:related")[-1]
+        self.assertFalse(any(x in related for x in ("Diary", "Health", "Tagged", "Bank")))
+
+
+# ------------------------------------------------------------------ links
+
+
+class TestAutolink(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL}
+
+    def test_links_both_ways_and_stable(self):
+        b = self.brain
+        write(self.vault, "notes/a.md", "# PC\nnvidia graphics card")
+        write(self.vault, "notes/b.md", "# GPU driver\ngraphics card driver")
+        write(self.vault, "notes/c.md", "# Budget\nmoney savings")
+        b.embed_pending()
+        b.autolink()
+        a, bb, c = ((self.vault / f"notes/{x}.md").read_text() for x in "abc")
+        self.assertIn("[[notes/b|GPU driver]]", a)
+        self.assertIn("[[notes/a|PC]]", bb)
+        self.assertNotIn("brain:related", c)
+        # a second pass must not re-embed or rewrite anything (no feedback loop)
+        self.assertEqual(b.embed_pending(), [])
+        self.assertEqual(b.autolink(), 0)
+        # opt-out removes the section
+        write(self.vault, "notes/a.md", "---\nautolink: false\n---\n# PC\nnvidia graphics card")
+        b.autolink(b.embed_pending())
+        self.assertNotIn("brain:related", (self.vault / "notes/a.md").read_text())
+
+    def test_quiet_period_skips_recently_edited(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_LINK_QUIET="600")
+        write(self.vault, "notes/a.md", "# PC\nnvidia graphics card")
+        write(self.vault, "notes/b.md", "# GPU driver\ngraphics card driver")
+        b.autolink(b.embed_pending())
+        self.assertNotIn("brain:related", (self.vault / "notes/a.md").read_text())
+
+
+# ------------------------------------------------------------------ tasks & import
+
+
+class TestTasks(VaultTest):
+    NOTE = ("# Weekend\n- [ ] Clean garage 📅 2030-01-02\n- [ ] Wash car\n  - [ ] nested\n1. numbered\n"
+            "- [x] Done thing\n\n```\n- [ ] in code\n```\n> - [ ] quoted\n- [ ] after code\n")
+
+    def test_parse_skips_code_and_quotes(self):
+        write(self.vault, "notes/w.md", self.NOTE)
+        ts = [t for t in self.brain.list_tasks(True) if t["path"] == "notes/w.md"]
+        self.assertEqual(sorted(t["raw"] for t in ts),
+                         sorted(["Clean garage 📅 2030-01-02", "Wash car", "nested", "Done thing", "after code"]))
+        self.assertEqual(next(t for t in ts if "garage" in t["raw"])["due"], "2030-01-02")
+
+    def test_toggle_right_line_and_refuse_stale(self):
+        b = self.brain
+        write(self.vault, "notes/w.md", self.NOTE)
+        t = next(t for t in b.list_tasks() if t["raw"] == "after code")
+        b.toggle_task("notes/w.md", t["index"], t["raw"])
+        text = (self.vault / "notes/w.md").read_text()
+        self.assertRegex(text, r"- \[x\] after code ✅ \d{4}-\d{2}-\d{2}")
+        self.assertIn("- [ ] in code", text)
+        with self.assertRaises(b.ApiError):
+            b.toggle_task("notes/w.md", t["index"], "something else")
+        b.toggle_task("notes/w.md", t["index"], "after code", done=False)
+        self.assertIn("- [ ] after code\n", (self.vault / "notes/w.md").read_text())
+
+    def test_add_task_and_today(self):
+        b = self.brain
+        today = b.now().date().isoformat()
+        b.add_task("Call the vet", today)
+        b.add_task("Old thing", "2020-01-01")
+        o = b.today_overview()
+        self.assertEqual([t["text"] for t in o["tasks"]["today"]], [f"Call the vet 📅 {today}"])
+        self.assertEqual(len(o["tasks"]["overdue"]), 1)
+        with self.assertRaises(ValueError):
+            b.add_task("bad", "tomorrow")
+
+    def test_import_keep_and_folder(self):
+        b = self.brain
+        src = Path(tempfile.mkdtemp())
+        try:
+            keep = src / "Takeout" / "Keep"
+            keep.mkdir(parents=True)
+            (keep / "a.json").write_text(json.dumps({"title": "Shopping", "listContent": [
+                {"text": "Milk", "isChecked": False}, {"text": "Eggs", "isChecked": True}],
+                "labels": [{"name": "Home"}], "createdTimestampUsec": 1700000000000000}))
+            (keep / "b.json").write_text(json.dumps({"title": "gone", "textContent": "x", "isTrashed": True}))
+            self.assertIn("1 Google Keep", b.do_import(str(src)))
+            note = next((self.vault / "notes/keep").glob("*shopping.md")).read_text()
+            self.assertIn("- [ ] Milk", note)
+            self.assertIn("- [x] Eggs", note)
+            self.assertIn("tags: [home]", note)
+            old = src / "vault"
+            (old / "Sub").mkdir(parents=True)
+            (old / "Note.md").write_text("# Note\n[[Other]]")
+            (old / "Sub" / "plain.txt").write_text("hello")
+            (old / ".obsidian").mkdir()
+            (old / ".obsidian" / "x.md").write_text("skip")
+            self.assertIn("imported 2 notes", b.do_import(str(old)))
+            self.assertTrue((self.vault / "notes/imported/vault/Sub/plain.md").read_text().startswith("# plain"))
+        finally:
+            shutil.rmtree(src, ignore_errors=True)
+
+
+# ------------------------------------------------------------------ HTTP server: auth, MCP, chat
+
+
+class TestServer(VaultTest):
+    env = {"BRAIN_TOKEN": "owner-token", "BRAIN_LOCAL_AI_TOKEN": "local-token",
+           "BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_NAS_MODEL": "fake-model", "BRAIN_QUIET_LOG": "1"}
+
+    def setUp(self):
+        super().setUp()
+        write(self.vault, "notes/pub.md", "# Public\ngraphics card")
+        write(self.vault, "notes/loc.md", "---\nprivate: local\n---\n# Local\ngraphics card zebra")
+        write(self.vault, "notes/sec.md", "---\nprivate: true\n---\n# Secret\ngraphics card flamingo")
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        threading.Thread(target=self.brain.mcp_http, args=("127.0.0.1", self.port, "owner-token"), daemon=True).start()
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+
+    def call(self, path, token=None, body=None, method=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Content-Type": "application/json",
+                                              **({"Authorization": f"Bearer {token}"} if token else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
+
+    def mcp_search(self, token):
+        return self.call("/mcp", token, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "search_brain", "arguments": {"query": "graphics card zebra flamingo", "mode": "keyword"}}})
+
+    def test_auth(self):
+        self.assertEqual(self.call("/api/notes")[0], 401)
+        self.assertEqual(self.call("/api/notes", "wrong")[0], 401)
+        self.assertEqual(self.call("/api/notes", "local-token")[0], 401)  # local-AI key can't open the web app
+        self.assertEqual(self.call("/api/notes", "owner-token")[0], 200)
+        self.assertEqual(self.mcp_search("wrong")[0], 401)
+        self.assertEqual(self.call("/api/note?path=../../etc/passwd", "owner-token")[0], 400)
+
+    def test_mcp_clearance_by_token(self):
+        _, cloud = self.mcp_search("owner-token")
+        _, local = self.mcp_search("local-token")
+        self.assertIn("pub.md", cloud)
+        self.assertNotIn("loc.md", cloud)
+        self.assertNotIn("sec.md", cloud)
+        self.assertIn("loc.md", local)
+        self.assertNotIn("sec.md", local)
+
+    def test_save_conflict(self):
+        _, note = self.call("/api/note?path=notes/pub.md", "owner-token")
+        mtime = json.loads(note)["mtime"]
+        self.assertEqual(self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# A", "mtime": mtime}, "PUT")[0], 200)
+        self.assertEqual(self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# B", "mtime": mtime}, "PUT")[0], 409)
+
+    def test_chat_streams_and_never_sends_private_notes(self):
+        CHAT_LOG.clear()
+        code, out = self.call("/api/chat", "owner-token",
+                              {"messages": [{"role": "user", "content": "graphics card zebra flamingo"}]})
+        self.assertEqual(code, 200)
+        events = [json.loads(l[5:]) for l in out.splitlines() if l.startswith("data:")]
+        self.assertEqual(events[0]["type"], "backend")
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "text"), "Hello from the fake AI.")
+        system = CHAT_LOG[-1]["messages"][0]["content"]
+        self.assertIn("zebra", system)          # local notes are fine for local AI
+        self.assertNotIn("flamingo", system)    # private notes never go to any AI
+
+    def test_chat_when_no_ai_reachable(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")
+        events = list(b.chat_stream([{"role": "user", "content": "hi"}]))
+        self.assertEqual(events[0]["type"], "error")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -34,7 +34,7 @@ VAULT = Path(os.environ.get("BRAIN_DIR", Path(__file__).resolve().parent)).expan
 FOLDERS = ["inbox", "notes", "memory", "journal"]
 INDEX = VAULT / ".brain" / "index.db"
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"}
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -170,9 +170,26 @@ def rel(p: Path) -> str:
 
 # ---------------------------------------------------------------- index
 
+_db_local = threading.local()
+
+
+@__import__("atexit").register
+def _close_db():
+    con = getattr(_db_local, "con", None)
+    if con is not None:
+        con.close()
+
+
 def db() -> sqlite3.Connection:
+    """One open connection per thread (the server handles requests on several threads)."""
+    con = getattr(_db_local, "con", None)
+    if con is not None and getattr(_db_local, "path", None) == INDEX and INDEX.exists():
+        return con
+    if con is not None:
+        con.close()
     INDEX.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(INDEX, timeout=30)
+    _db_local.con, _db_local.path = con, INDEX
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, mtime REAL)")
     cols = [r[1] for r in con.execute("PRAGMA table_info(emb_files)")]
@@ -641,6 +658,22 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "journal" and method == "POST":
         with _lock:
             return {"path": rel(do_journal(body["text"]))}
+    if route == "tasks" and method == "GET":
+        return {"tasks": list_tasks(arg("done", "0") == "1")}
+    if route == "tasks/toggle" and method == "POST":
+        with _lock:
+            return toggle_task(body["path"], int(body["index"]), body.get("text"), body.get("done"))
+    if route == "tasks/add" and method == "POST":
+        with _lock:
+            return {"path": rel(add_task(body["text"], body.get("due") or None))}
+    if route == "today" and method == "GET":
+        return today_overview()
+    if route == "move" and method == "POST":
+        with _lock:
+            return {"path": rel(move_note(body["path"], body.get("folder", "")))}
+    if route == "folders" and method == "GET":
+        found = {rel(p.parent) for p in all_notes() if p.parent != VAULT}
+        return {"folders": sorted(set(FOLDERS) | {f for f in found if f.split("/")[0] != "private"} | {"private"})}
     if route == "search" and method == "GET":
         query = arg("q", "")
         try:
@@ -662,7 +695,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
 
 # ---------------------------------------------------------------- brain chat
 
-CHAT_TOOLS = ["search_brain", "read_note", "connections", "remember", "journal"]
+CHAT_TOOLS = ["search_brain", "read_note", "connections", "remember", "journal", "add_task", "list_tasks"]
 _health: dict[str, tuple[float, dict]] = {}
 
 
@@ -953,6 +986,239 @@ def do_recent(limit: int = 10, folder: str | None = None, max_level: int = OWNER
     return [rel(p) for p in notes[:limit]]
 
 
+# ---------------------------------------------------------------- tasks
+
+TASK_RE = re.compile(r"^(\s*[-*+] \[)([ xX])(\] )(.*)$")
+DUE_RE = re.compile(r"(?:📅|due:)\s*(\d{4}-\d{2}-\d{2})")
+DONE_RE = re.compile(r"\s*✅\s*\d{4}-\d{2}-\d{2}")
+TASKS_FILE = "inbox/tasks.md"
+
+
+def task_lines(text: str):
+    """Yield (line_no, index, done, text) for checkbox lines, skipping frontmatter,
+    code blocks and the automatic Related section (same order the web app renders)."""
+    lines = text.split("\n")
+    start = 0
+    if lines and lines[0] == "---":
+        for j in range(1, len(lines)):
+            if lines[j] == "---":
+                start = j + 1
+                break
+    fence = in_related = False
+    idx = 0
+    for i in range(start, len(lines)):
+        ln = lines[i]
+        if ln.startswith("```"):
+            fence = not fence
+            continue
+        if "<!-- brain:related" in ln:
+            in_related = True
+        if "<!-- /brain:related -->" in ln:
+            in_related = False
+            continue
+        if fence or in_related:
+            continue
+        m = TASK_RE.match(ln)
+        if m:
+            yield i, idx, m.group(2) != " ", m.group(4)
+            idx += 1
+
+
+def list_tasks(include_done: bool = False, max_level: int = OWNER) -> list[dict]:
+    con = reindex()
+    hidden = hidden_from(con, max_level)
+    titles = dict(con.execute("SELECT path, title FROM docs"))
+    out = []
+    for p in all_notes():
+        r = rel(p)
+        if r in hidden:
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "[" not in text:
+            continue
+        for _, idx, done, t in task_lines(text):
+            if done and not include_done:
+                continue
+            due = DUE_RE.search(t)
+            out.append({"path": r, "title": titles.get(r, p.stem), "index": idx, "done": done,
+                        "text": DONE_RE.sub("", t).strip(), "raw": t, "due": due.group(1) if due else None,
+                        "mtime": p.stat().st_mtime})
+    out.sort(key=lambda x: (x["done"], x["due"] or "9999", -x["mtime"]))
+    return out
+
+
+def toggle_task(path: str, index: int, expect: str | None = None, done: bool | None = None) -> dict:
+    p = safe_path(path)
+    text = p.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    for line_no, idx, is_done, t in task_lines(text):
+        if idx != index:
+            continue
+        if expect is not None and DONE_RE.sub("", t).strip() != DONE_RE.sub("", expect).strip():
+            raise ApiError(409, "That task changed since the page loaded. Reload and try again.")
+        new_done = (not is_done) if done is None else done
+        m = TASK_RE.match(lines[line_no])
+        body = DONE_RE.sub("", m.group(4)).rstrip()
+        if new_done:
+            body += f" ✅ {now():%Y-%m-%d}"
+        lines[line_no] = m.group(1) + ("x" if new_done else " ") + m.group(3) + body
+        p.write_text("\n".join(lines), encoding="utf-8")
+        return {"path": rel(p), "index": index, "done": new_done, "mtime": p.stat().st_mtime}
+    raise ApiError(404, "task not found")
+
+
+def add_task(text: str, due: str | None = None) -> Path:
+    p = VAULT / TASKS_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if not p.exists():
+        p.write_text("---\ntitle: Tasks\n---\n\n# Tasks\n", encoding="utf-8")
+    text = re.sub(r"\s+", " ", text).strip()
+    if due and not DUE_RE.search(text):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+            raise ValueError("due must look like 2026-12-31")
+        text += f" 📅 {due}"
+    with p.open("a", encoding="utf-8") as fh:
+        fh.write(f"- [ ] {text}\n")
+    return p
+
+
+# ---------------------------------------------------------------- today
+
+def created_of(p: Path, text: str) -> dt.date:
+    m = re.search(r"^created:\s*(\d{4}-\d{2}-\d{2})", text, re.M) or re.match(r"(\d{4}-\d{2}-\d{2})", p.name)
+    try:
+        return dt.date.fromisoformat(m.group(1)) if m else dt.date.fromtimestamp(p.stat().st_mtime)
+    except ValueError:
+        return dt.date.fromtimestamp(p.stat().st_mtime)
+
+
+def today_overview() -> dict:
+    """Everything for the Today page in one call."""
+    con = reindex()
+    titles = dict(con.execute("SELECT path, title FROM docs"))
+    lv = levels(con)
+    today = now().date()
+    tasks = list_tasks()
+    week = (today + dt.timedelta(days=7)).isoformat()
+    t_over = [t for t in tasks if t["due"] and t["due"] < today.isoformat()]
+    t_today = [t for t in tasks if t["due"] == today.isoformat()]
+    t_soon = [t for t in tasks if t["due"] and today.isoformat() < t["due"] <= week]
+    notes = []
+    for p in all_notes():
+        r = rel(p)
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        notes.append({"path": r, "title": titles.get(r, p.stem), "created": created_of(p, text).isoformat(),
+                      "mtime": p.stat().st_mtime, "level": lv.get(r, 0)})
+    cutoff = time.time() - 86400
+    on_this_day = [n for n in notes if n["created"][5:] == today.isoformat()[5:] and n["created"][:4] < str(today.year)]
+    older = sorted((n for n in notes if n["mtime"] < time.time() - 30 * 86400
+                    and not n["path"].startswith(("journal/", "inbox/"))), key=lambda n: n["path"])
+    resurface = None
+    if older:  # same pick all day, a different one tomorrow
+        seed = int(hashlib.sha1(today.isoformat().encode()).hexdigest(), 16)
+        resurface = older[seed % len(older)]
+    inbox = sorted((n for n in notes if n["path"].startswith("inbox/") and n["path"] != TASKS_FILE),
+                   key=lambda n: n["mtime"], reverse=True)
+    return {"date": today.isoformat(), "weekday": f"{today:%A}",
+            "tasks": {"overdue": t_over, "today": t_today, "soon": t_soon, "open": len(tasks)},
+            "inbox": inbox[:15], "inbox_count": len(inbox),
+            "new": sorted((n for n in notes if n["mtime"] > cutoff), key=lambda n: n["mtime"], reverse=True)[:10],
+            "on_this_day": on_this_day[:10], "resurface": resurface,
+            "journal_today": (VAULT / "journal" / f"{today:%Y-%m-%d}.md").exists()}
+
+
+# ---------------------------------------------------------------- move & import
+
+def move_note(path: str, folder: str) -> Path:
+    src = safe_path(path)
+    if not src.exists():
+        raise ApiError(404, f"not found: {path}")
+    folder = folder.strip().strip("/")
+    dest = safe_path(f"{folder}/{src.name}") if folder else safe_path(src.name)
+    if dest == src:
+        return src
+    n = 2
+    while dest.exists():
+        dest = dest.with_name(f"{src.stem}-{n}.md"); n += 1
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    src.rename(dest)
+    return dest
+
+
+def import_keep(folder: Path, dest: str = "notes/keep") -> int:
+    """Google Keep from Google Takeout: the folder with Keep's .json files."""
+    count = 0
+    for f in sorted(folder.rglob("*.json")):
+        try:
+            n = json.loads(f.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            continue
+        if not isinstance(n, dict) or n.get("isTrashed") or not ("textContent" in n or "listContent" in n):
+            continue
+        title = (n.get("title") or "").strip() or (n.get("textContent") or "Keep note").strip().splitlines()[0][:70] or "Keep note"
+        body = (n.get("textContent") or "").strip()
+        items = n.get("listContent") or []
+        if items:
+            body += ("\n\n" if body else "") + "\n".join(f"- [{'x' if i.get('isChecked') else ' '}] {i.get('text', '').strip()}" for i in items)
+        tags = [l.get("name", "") for l in n.get("labels") or [] if l.get("name")]
+        if n.get("isArchived"):
+            tags.append("archived")
+        created = n.get("createdTimestampUsec")
+        when = dt.datetime.fromtimestamp(int(created) / 1e6).astimezone() if created else now()
+        p = VAULT / dest / f"{when:%Y-%m-%d}-{slugify(title)}.md"
+        k = 2
+        while p.exists():
+            p = p.with_name(f"{when:%Y-%m-%d}-{slugify(title)}-{k}.md"); k += 1
+        p.parent.mkdir(parents=True, exist_ok=True)
+        head = frontmatter(title=title.replace("\n", " "), created=when.isoformat(timespec="seconds"),
+                           source="google-keep", tags=[slugify(t, 30) for t in tags])
+        p.write_text(f"{head}\n# {title}\n\n{body}\n", encoding="utf-8")
+        count += 1
+    return count
+
+
+def import_folder(folder: Path, dest: str) -> int:
+    """Any folder of .md/.txt notes (an old Obsidian vault, Apple Notes export, ...). Keeps subfolders."""
+    count = 0
+    for f in sorted(folder.rglob("*")):
+        relp = f.relative_to(folder)
+        if not f.is_file() or f.suffix.lower() not in (".md", ".markdown", ".txt") \
+                or any(part.startswith(".") for part in relp.parts):
+            continue
+        target = safe_path(f"{dest}/{relp.with_suffix('.md').as_posix()}")
+        k = 2
+        while target.exists():
+            target = target.with_name(f"{relp.stem}-{k}.md"); k += 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = f.read_text(encoding="utf-8", errors="replace")
+        if f.suffix.lower() == ".txt" and not text.lstrip().startswith("#"):
+            text = f"# {f.stem}\n\n{text}"
+        target.write_text(text, encoding="utf-8")
+        os.utime(target, (f.stat().st_atime, f.stat().st_mtime))  # keep original dates
+        count += 1
+    return count
+
+
+def do_import(src: str, dest: str | None = None) -> str:
+    folder = Path(src).expanduser().resolve()
+    if not folder.is_dir():
+        raise SystemExit(f"brain: not a folder: {src}")
+    if VAULT == folder or VAULT in folder.parents:
+        raise SystemExit("brain: that folder is inside the brain already")
+    keep_json = [f for f in folder.rglob("*.json") if '"textContent"' in f.read_text(errors="ignore")[:20000]
+                 or '"listContent"' in f.read_text(errors="ignore")[:20000]]
+    if keep_json:
+        return f"imported {import_keep(folder, dest or 'notes/keep')} Google Keep notes into {dest or 'notes/keep'}/"
+    d = dest or f"notes/imported/{slugify(folder.name, 40)}"
+    return f"imported {import_folder(folder, d)} notes into {d}/"
+
+
 def git(*args, check=True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(VAULT), *args], capture_output=True, text=True, check=check)
 
@@ -1012,6 +1278,14 @@ TOOLS = [
     {"name": "connections",
      "description": "Show how a note connects to others: the notes it links to, notes linking to it (backlinks), and the most similar notes by meaning. Use it to explore related context.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
+    {"name": "add_task",
+     "description": "Add a to-do for the user (e.g. when they say 'remind me to…'). Optional due date YYYY-MM-DD.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string"},
+                                                       "due": {"type": "string", "description": "YYYY-MM-DD"}},
+                     "required": ["text"]}},
+    {"name": "list_tasks",
+     "description": "List the user's open to-dos from all notes, soonest due first.",
+     "inputSchema": {"type": "object", "properties": {"include_done": {"type": "boolean", "default": False}}}},
     {"name": "list_recent",
      "description": "List the most recently changed notes.",
      "inputSchema": {"type": "object", "properties": {
@@ -1057,6 +1331,12 @@ def call_tool(name: str, a: dict, level: int = PUBLIC) -> str:
         return json.dumps(connections(a["path"], max_level=level), indent=1)
     if name == "list_recent":
         return "\n".join(do_recent(int(a.get("limit", 10)), a.get("folder"), max_level=level)) or "(empty)"
+    if name == "add_task":
+        guard(VAULT / TASKS_FILE)
+        return f"Added task to {rel(add_task(a['text'], a.get('due')))}"
+    if name == "list_tasks":
+        ts = list_tasks(bool(a.get("include_done")), max_level=level)
+        return "\n".join(f"- [{'x' if t['done'] else ' '}] {t['text']}  ({t['path']})" for t in ts[:100]) or "No open tasks."
     if name == "journal":
         guard(VAULT / "journal" / f"{now():%Y-%m-%d}.md")
         return f"Logged -> {rel(do_journal(a['text']))}"
@@ -1278,6 +1558,12 @@ def main() -> None:
     s.add_argument("--host", default=os.environ.get("BRAIN_HOST", "0.0.0.0"))
     s.add_argument("--port", type=int, default=int(os.environ.get("BRAIN_PORT", 8765)))
     s.add_argument("--token", default=os.environ.get("BRAIN_TOKEN"), help="shared secret (or $BRAIN_TOKEN)")
+    s = sub.add_parser("import", help="import Google Keep (Takeout folder) or any folder of .md/.txt notes")
+    s.add_argument("folder"); s.add_argument("--into", help="destination folder inside the brain")
+    s = sub.add_parser("tasks", help="list open tasks")
+    s.add_argument("--all", action="store_true", help="include finished tasks")
+    s = sub.add_parser("task", help="add a task")
+    s.add_argument("text", nargs="+"); s.add_argument("--due", help="YYYY-MM-DD")
     sub.add_parser("where", help="print the vault path")
     a = ap.parse_args()
 
@@ -1331,6 +1617,13 @@ def main() -> None:
         for label, key in (("links to", "links_to"), ("linked from", "linked_from")):
             print(f"  {label}:"); [print(f"    {x}") for x in c[key] or ["-"]]
         print("  similar:"); [print(f"    {x['score']:.2f}  {x['path']}") for x in c["similar"] or [{"score": 0, "path": "- (needs meaning search)"}]]
+    elif a.cmd == "import":
+        print(do_import(a.folder, a.into))
+    elif a.cmd == "tasks":
+        for t in list_tasks(a.all):
+            print(f"[{'x' if t['done'] else ' '}] {t['text']}" + (f"  (due {t['due']})" if t["due"] and "📅" not in t["text"] else "") + f"   — {t['path']}")
+    elif a.cmd == "task":
+        print(rel(add_task(" ".join(a.text), a.due)))
     elif a.cmd == "where":
         print(VAULT)
 

@@ -86,6 +86,24 @@ Open **`http://<nas-ip>:8765`** in any browser — Windows, Linux, phone — and
 
 On your phone, use the browser's **Add to Home Screen** to get an app icon.
 
+## Today page and tasks
+
+The web app opens on **Today**:
+- **Due:** tasks due today or overdue, plus the next 7 days, with a box to add one
+- **Inbox to sort:** open a note and use **📁 Move…** to file it
+- **Journal:** add a line, or ask the AI to plan your day
+- **New in the last day**, **On this day** in past years, and a **forgotten note** from the archive
+
+**☑ Tasks** (in the note list) gathers every `- [ ]` checkbox from all your notes, grouped by due date. Checkboxes inside notes can be ticked directly too.
+
+## Importing old notes
+
+Copy the folder to the NAS's `brain` share (e.g. into an `import` folder next to your notes), then:
+```bash
+docker exec brain-server python3 /brain/brain.py import /brain/import/Takeout
+```
+See the main README for what's supported (Google Keep, Obsidian, any Markdown or text folder, Apple Notes via export). Delete the `import` folder afterwards.
+
 ## Brain Chat
 
 Web app → **Chat**. Ask anything; it searches your notes first, answers word by word, and shows the notes it used as clickable chips. It works on your phones too (iPhone 11 and Android).
