@@ -13,6 +13,7 @@ Vault location: $BRAIN_DIR, else the folder containing this script.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import datetime as dt
 import json
@@ -38,6 +39,18 @@ VERSION = "0.2.0"
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
 CHUNK_CHARS = 1500
+# Automatic "Related" links (written by the NAS server; see autolink()).
+AUTOLINK = os.environ.get("BRAIN_AUTOLINK", "1") not in ("0", "false", "no", "")
+LINK_MAX = int(os.environ.get("BRAIN_LINK_MAX", 5))         # links per note
+LINK_MIN = float(os.environ.get("BRAIN_LINK_MIN", 0.62))    # minimum similarity (0-1)
+LINK_QUIET = int(os.environ.get("BRAIN_LINK_QUIET", 120))   # don't touch notes edited this recently (s)
+RELATED_RE = re.compile(r"\n*<!-- brain:related.*?<!-- /brain:related -->\n?", re.S)
+WIKILINK_RE = re.compile(r"\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]")
+
+try:
+    import numpy as np  # optional: makes linking thousands of notes fast
+except ImportError:
+    np = None
 
 
 # ---------------------------------------------------------------- files
@@ -107,7 +120,7 @@ def all_notes():
     for root, dirs, files in os.walk(VAULT):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
         for f in files:
-            if f.endswith(".md"):
+            if f.endswith(".md") and ".sync-conflict-" not in f:
                 yield Path(root) / f
 
 
@@ -122,7 +135,14 @@ def db() -> sqlite3.Connection:
     con = sqlite3.connect(INDEX, timeout=30)
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, mtime REAL)")
-    con.execute("CREATE TABLE IF NOT EXISTS emb_files(path TEXT PRIMARY KEY, mtime REAL, model TEXT)")
+    cols = [r[1] for r in con.execute("PRAGMA table_info(emb_files)")]
+    if cols and "hash" not in cols:  # older index: rebuild embeddings
+        con.execute("DROP TABLE emb_files")
+    con.execute("CREATE TABLE IF NOT EXISTS emb_files(path TEXT PRIMARY KEY, mtime REAL, model TEXT, hash TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS notevecs(path TEXT PRIMARY KEY, vec BLOB)")
+    con.execute("CREATE TABLE IF NOT EXISTS related(path TEXT PRIMARY KEY, targets TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS links(src TEXT, dst TEXT)")
+    con.execute("CREATE INDEX IF NOT EXISTS links_src ON links(src)")
     con.execute("CREATE TABLE IF NOT EXISTS chunks(path TEXT, idx INTEGER, text TEXT, vec BLOB)")
     con.execute("CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path)")
     con.execute("CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5("
@@ -147,10 +167,15 @@ def reindex() -> sqlite3.Connection:
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         con.execute("DELETE FROM docs WHERE path=?", (r,))
-        con.execute("INSERT INTO docs(path,title,body) VALUES(?,?,?)", (r, title_of(text, p), text))
+        con.execute("INSERT INTO docs(path,title,body) VALUES(?,?,?)",
+                    (r, title_of(text, p), RELATED_RE.sub("\n", text)))
+        con.execute("DELETE FROM links WHERE src=?", (r,))
+        con.executemany("INSERT INTO links VALUES(?,?)",
+                        [(r, t.strip()) for t in set(WIKILINK_RE.findall(text))])
         con.execute("INSERT OR REPLACE INTO files VALUES(?,?)", (r, m))
     for r in set(known) - seen:
-        con.execute("DELETE FROM docs WHERE path=?", (r,))
+        for table in ("docs", "links"):
+            con.execute(f"DELETE FROM {table} WHERE {'src' if table == 'links' else 'path'}=?", (r,))
         con.execute("DELETE FROM files WHERE path=?", (r,))
     con.commit()
     return con
@@ -197,7 +222,7 @@ def embed(texts: list[str], kind: str) -> list[array]:
 
 def chunk(text: str) -> list[str]:
     """Split a note into ~CHUNK_CHARS pieces on paragraph boundaries."""
-    text = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)  # drop frontmatter
+    text = re.sub(r"\A---\n.*?\n---\n", "", RELATED_RE.sub("\n", text), flags=re.S)  # drop frontmatter + links
     parts, cur = [], ""
     for para in re.split(r"\n\s*\n", text):
         while len(para) > CHUNK_CHARS:
@@ -210,39 +235,56 @@ def chunk(text: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def embed_pending(batch: int = 16, log=None) -> int:
-    """Embed new/changed notes and drop deleted ones. Returns notes embedded."""
+def content_hash(text: str) -> str:
+    """Fingerprint of a note ignoring the automatic Related section."""
+    return hashlib.sha1(RELATED_RE.sub("\n", text).strip().encode()).hexdigest()
+
+
+def embed_pending(batch: int = 16, log=None) -> list[str]:
+    """Embed new/changed notes and drop deleted ones. Returns paths (re)embedded."""
     if not OLLAMA:
-        return 0
+        return []
     con = reindex()
     files = dict(con.execute("SELECT path, mtime FROM files"))
-    done = {p: (m, mod) for p, m, mod in con.execute("SELECT path, mtime, model FROM emb_files")}
+    done = {p: (m, mod, h) for p, m, mod, h in con.execute("SELECT path, mtime, model, hash FROM emb_files")}
     for gone in set(done) - set(files):
-        con.execute("DELETE FROM chunks WHERE path=?", (gone,))
-        con.execute("DELETE FROM emb_files WHERE path=?", (gone,))
+        for table in ("chunks", "emb_files", "notevecs"):
+            con.execute(f"DELETE FROM {table} WHERE path=?", (gone,))
+    todo = []
+    for p, m in files.items():
+        old = done.get(p)
+        if old and old[:2] == (m, EMBED_MODEL):
+            continue
+        try:
+            text = (VAULT / p).read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            continue
+        h = content_hash(text)
+        if old and old[1:] == (EMBED_MODEL, h):  # only the Related section/timestamp changed
+            con.execute("UPDATE emb_files SET mtime=? WHERE path=?", (m, p))
+            continue
+        todo.append((p, m, h, chunk(text) or [title_of(text, VAULT / p)]))
     con.commit()
-    todo = [p for p, m in files.items() if done.get(p) != (m, EMBED_MODEL)]
-    count = 0
+    changed = []
     for i in range(0, len(todo), batch):
-        group = []
-        for r in todo[i:i + batch]:
-            try:
-                text = (VAULT / r).read_text(encoding="utf-8", errors="replace")
-            except FileNotFoundError:
-                continue
-            group.append((r, files[r], chunk(text) or [title_of(text, VAULT / r)]))
-        texts = [c for _, _, cs in group for c in cs]
-        vecs = iter(embed(texts, "document")) if texts else iter(())  # slow part: outside any transaction
-        for r, m, cs in group:
-            con.execute("DELETE FROM chunks WHERE path=?", (r,))
+        group = todo[i:i + batch]
+        texts = [c for *_, cs in group for c in cs]
+        vecs = iter(embed(texts, "document"))  # slow part: outside any transaction
+        for p, m, h, cs in group:
+            vs = [next(vecs) for _ in cs]
+            con.execute("DELETE FROM chunks WHERE path=?", (p,))
             con.executemany("INSERT INTO chunks VALUES(?,?,?,?)",
-                            [(r, j, c, next(vecs).tobytes()) for j, c in enumerate(cs)])
-            con.execute("INSERT OR REPLACE INTO emb_files VALUES(?,?,?)", (r, m, EMBED_MODEL))
+                            [(p, j, c, v.tobytes()) for j, (c, v) in enumerate(zip(cs, vs))])
+            mean = [sum(col) / len(vs) for col in zip(*vs)]
+            n = sum(x * x for x in mean) ** 0.5 or 1.0
+            con.execute("INSERT OR REPLACE INTO notevecs VALUES(?,?)",
+                        (p, array("f", (x / n for x in mean)).tobytes()))
+            con.execute("INSERT OR REPLACE INTO emb_files VALUES(?,?,?,?)", (p, m, EMBED_MODEL, h))
+            changed.append(p)
         con.commit()
-        count += len(group)
         if log:
             log(f"embedded {min(i + batch, len(todo))}/{len(todo)} notes")
-    return count
+    return changed
 
 
 def semantic_search(con, query: str, limit: int, folder: str | None) -> list[dict]:
@@ -283,6 +325,159 @@ def search(query: str, limit: int = 10, folder: str | None = None, mode: str = "
     return [info[p] for p in sorted(scores, key=scores.get, reverse=True)[:limit]]
 
 
+# ---------------------------------------------------------------- links
+
+def load_vectors(con) -> dict[str, array]:
+    out = {}
+    for p, blob in con.execute("SELECT path, vec FROM notevecs"):
+        v = array("f"); v.frombytes(blob); out[p] = v
+    return out
+
+
+def neighbours(vecs: dict[str, array], paths: list[str], k: int, min_sim: float) -> dict[str, list]:
+    """Top-k most similar notes for each of `paths` -> {path: [(other, score), ...]}."""
+    names = list(vecs)
+    if not names or not paths:
+        return {}
+    dim = len(next(iter(vecs.values())))
+    names = [n for n in names if len(vecs[n]) == dim]
+    out = {}
+    if np is not None:
+        M = np.array([vecs[n] for n in names], dtype=np.float32)
+        idx = {n: i for i, n in enumerate(names)}
+        for start in range(0, len(paths), 256):
+            batch = [p for p in paths[start:start + 256] if p in idx]
+            if not batch:
+                continue
+            S = M[[idx[p] for p in batch]] @ M.T
+            for row, p in zip(S, batch):
+                row[idx[p]] = -np.inf  # never link a note to itself
+                top = np.argsort(-row)[:k]
+                out[p] = [(names[j], float(row[j])) for j in top if j != idx[p] and row[j] >= min_sim]
+        return out
+    for p in paths:
+        q = vecs.get(p)
+        if q is None:
+            continue
+        scored = [(n, sum(map(float.__mul__, q, vecs[n]))) for n in names if n != p]
+        scored.sort(key=lambda x: x[1], reverse=True)
+        out[p] = [(n, sc) for n, sc in scored[:k] if sc >= min_sim]
+    return out
+
+
+def related_block(con, targets: list[str]) -> str:
+    if not targets:
+        return ""
+    titles = dict(con.execute("SELECT path, title FROM docs"))
+    clean = lambda t: re.sub(r"[\[\]|]", "", t)
+    lines = [f"- [[{t[:-3] if t.endswith('.md') else t}|{clean(titles.get(t, Path(t).stem))}]]" for t in targets]
+    return ("\n\n<!-- brain:related (added automatically; edits here are replaced) -->\n"
+            "## Related\n" + "\n".join(lines) + "\n<!-- /brain:related -->\n")
+
+
+def write_related(con, path: str, targets: list[str], force: bool = False) -> str:
+    """Rewrite a note's Related section. Returns 'written', 'same', 'busy' or 'optout'."""
+    p = VAULT / path
+    st = p.stat()
+    if not force and time.time() - max(st.st_mtime, st.st_ctime) < LINK_QUIET:
+        return "busy"  # someone may be editing it right now; try again later
+    text = p.read_text(encoding="utf-8", errors="replace")
+    if re.search(r"^autolink:\s*(false|no|off)\s*$", text, re.M | re.I):
+        targets = []
+        status = "optout"
+    else:
+        status = "written"
+    body = RELATED_RE.sub("", text).rstrip("\n") + "\n"
+    new = body.rstrip("\n") + related_block(con, targets) if targets else body
+    if new == text:
+        return "same" if status == "written" else status
+    if p.stat().st_mtime != st.st_mtime:
+        return "busy"  # changed while we were working
+    p.write_text(new, encoding="utf-8")
+    return status
+
+
+def autolink(changed: list[str] | None = None, log=None, dry_run=False, force=False) -> int:
+    """Keep every note's Related section up to date. Only notes affected by
+    `changed` (plus any not yet linked) are recomputed. Returns notes rewritten."""
+    con = reindex()
+    vecs = load_vectors(con)
+    stored = {p: json.loads(t) for p, t in con.execute("SELECT path, targets FROM related")}
+    for gone in set(stored) - set(vecs):
+        con.execute("DELETE FROM related WHERE path=?", (gone,))
+    changed = set(changed or ())
+    affected = {p for p in vecs if p not in stored} | (changed & set(vecs))
+    affected |= {p for p, ts in stored.items() if p in vecs and (set(ts) & changed or set(ts) - set(vecs))}
+    if changed:  # notes that should now point at a changed note
+        for hits in neighbours(vecs, sorted(changed & set(vecs)), LINK_MAX, LINK_MIN).values():
+            affected |= {n for n, _ in hits}
+    result = neighbours(vecs, sorted(affected), LINK_MAX, LINK_MIN)
+    written = 0
+    for p in sorted(affected):
+        targets = [n for n, _ in result.get(p, [])]
+        if stored.get(p) == targets:
+            continue
+        if dry_run:
+            if log: log(f"{p} -> {', '.join(targets) or '(none)'}")
+            written += 1
+            continue
+        try:
+            status = write_related(con, p, targets, force)
+        except FileNotFoundError:
+            continue
+        if status == "busy":
+            continue  # not stored, so it's retried next pass
+        con.execute("INSERT OR REPLACE INTO related VALUES(?,?)", (p, json.dumps(targets)))
+        written += status == "written"
+    con.commit()
+    if log and written and not dry_run:
+        log(f"updated Related links in {written} notes")
+    return written
+
+
+def remove_all_related() -> int:
+    con = reindex()
+    n = 0
+    for p in all_notes():
+        text = p.read_text(encoding="utf-8", errors="replace")
+        new = RELATED_RE.sub("", text).rstrip("\n") + "\n"
+        if new != text:
+            p.write_text(new, encoding="utf-8"); n += 1
+    con.execute("DELETE FROM related"); con.commit()
+    return n
+
+
+def resolve(con, target: str) -> str | None:
+    """Map a [[wikilink]] target to a vault path (by path, file name or title)."""
+    t = target.strip().lower().removesuffix(".md")
+    for p, title in con.execute("SELECT path, title FROM docs"):
+        pl = p.lower()[:-3]
+        if pl == t or pl.rsplit("/", 1)[-1] == t or title.lower() == t:
+            return p
+    return None
+
+
+def connections(path: str) -> dict:
+    con = reindex()
+    p = rel(safe_path(path))
+    titles = dict(con.execute("SELECT path, title FROM docs"))
+    if p not in titles:
+        raise ValueError(f"not found: {path}")
+    out_links = sorted({resolve(con, d) or f"(missing) {d}" for (d,) in
+                        con.execute("SELECT dst FROM links WHERE src=?", (p,))})
+    back = set()
+    for src, dst in con.execute("SELECT src, dst FROM links WHERE src != ?", (p,)):
+        if resolve(con, dst) == p:
+            back.add(src)
+    similar = []
+    vecs = load_vectors(con)
+    if p in vecs:
+        similar = [{"path": n, "title": titles.get(n, n), "score": round(sc, 3)}
+                   for n, sc in neighbours(vecs, [p], 8, -1.0).get(p, [])]
+    return {"note": p, "title": titles[p], "links_to": out_links,
+            "linked_from": sorted(back), "similar": similar}
+
+
 def embed_worker(interval: int = 30) -> None:
     """Background loop for the NAS server: pull the model once, then keep embeddings fresh."""
     log = lambda m: print(f"[brain] {m}", file=sys.stderr, flush=True)
@@ -297,7 +492,9 @@ def embed_worker(interval: int = 30) -> None:
                     ollama("/api/pull", {"model": EMBED_MODEL, "stream": False}, timeout=3600)
                 ready = True
                 log(f"meaning search ready ({EMBED_MODEL})")
-            embed_pending(log=log)
+            changed = embed_pending(log=log)
+            if AUTOLINK:
+                autolink(changed, log=log)
         except Exception as e:
             log(f"meaning search waiting for Ollama at {OLLAMA}: {e}")
         time.sleep(interval)
@@ -386,7 +583,7 @@ TOOLS = [
      "description": "Read a note by its vault-relative path (as returned by search_brain or list_recent).",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
     {"name": "write_note",
-     "description": "Create or overwrite a note at a vault-relative path, e.g. notes/projects/garden.md.",
+     "description": "Create or overwrite a note at a vault-relative path, e.g. notes/projects/garden.md. Link to other notes with [[path/without-extension|Title]] where relevant. Keep any '<!-- brain:related -->' section as is; it is maintained automatically.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}},
     {"name": "append_note",
@@ -398,6 +595,9 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "fact": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}},
          "required": ["fact"]}},
+    {"name": "connections",
+     "description": "Show how a note connects to others: the notes it links to, notes linking to it (backlinks), and the most similar notes by meaning. Use it to explore related context.",
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
     {"name": "list_recent",
      "description": "List the most recently changed notes.",
      "inputSchema": {"type": "object", "properties": {
@@ -428,6 +628,8 @@ def call_tool(name: str, a: dict) -> str:
         return f"Appended to {rel(p)}"
     if name == "remember":
         return f"Remembered -> {rel(do_remember(a['fact'], a.get('tags')))}"
+    if name == "connections":
+        return json.dumps(connections(a["path"]), indent=1)
     if name == "list_recent":
         return "\n".join(do_recent(int(a.get("limit", 10)), a.get("folder"))) or "(empty)"
     if name == "journal":
@@ -559,6 +761,12 @@ def main() -> None:
     s.add_argument("query", nargs="+"); s.add_argument("-n", type=int, default=10); s.add_argument("-f", "--folder")
     s.add_argument("-m", "--mode", choices=["auto", "meaning", "keyword"], default="auto")
     sub.add_parser("embed", help="build meaning-search embeddings now (needs $BRAIN_OLLAMA)")
+    s = sub.add_parser("link", help="update automatic Related links now (run on ONE device, e.g. the NAS)")
+    s.add_argument("--dry-run", action="store_true", help="show links without changing notes")
+    s.add_argument("--remove", action="store_true", help="remove all automatic Related sections")
+    s.add_argument("--all", action="store_true", help="recompute every note and ignore the quiet period")
+    s = sub.add_parser("links", help="show a note's links, backlinks and similar notes")
+    s.add_argument("path")
     s = sub.add_parser("recent", help="recently changed notes")
     s.add_argument("-n", type=int, default=10); s.add_argument("-f", "--folder")
     s = sub.add_parser("sync", help="git commit + pull + push")
@@ -605,7 +813,22 @@ def main() -> None:
     elif a.cmd == "embed":
         if not OLLAMA:
             ap.error("set BRAIN_OLLAMA, e.g. BRAIN_OLLAMA=http://localhost:11434")
-        print(f"embedded {embed_pending(log=print)} notes")
+        print(f"embedded {len(embed_pending(log=print))} notes")
+    elif a.cmd == "link":
+        if a.remove:
+            print(f"removed Related sections from {remove_all_related()} notes")
+        else:
+            changed = embed_pending(log=print) if OLLAMA else []
+            if a.all and not a.dry_run:
+                con = db(); con.execute("DELETE FROM related"); con.commit()
+            n = autolink(changed, log=print, dry_run=a.dry_run, force=a.all)
+            print(f"{'would update' if a.dry_run else 'updated'} {n} notes")
+    elif a.cmd == "links":
+        c = connections(a.path)
+        print(f"{c['title']}  ({c['note']})")
+        for label, key in (("links to", "links_to"), ("linked from", "linked_from")):
+            print(f"  {label}:"); [print(f"    {x}") for x in c[key] or ["-"]]
+        print("  similar:"); [print(f"    {x['score']:.2f}  {x['path']}") for x in c["similar"] or [{"score": 0, "path": "- (needs meaning search)"}]]
     elif a.cmd == "where":
         print(VAULT)
 

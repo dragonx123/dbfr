@@ -34,7 +34,7 @@ python3 brain.py embed                       # index notes (only changed ones af
 python3 brain.py search money stuff          # finds your "budget" note
 python3 brain.py search budget -m keyword    # modes: auto (default), meaning, keyword
 ```
-The NAS setup does all of this automatically; see `nas/README.md`.
+Notes can also link themselves: `brain link` adds a **Related** section to each note pointing at its most similar notes, which fills Obsidian's graph view. `brain links <note>` shows a note's links, backlinks and similar notes. The NAS setup does all of this automatically; see `nas/README.md`.
 
 ## Connect your AI (MCP)
 

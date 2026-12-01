@@ -29,12 +29,19 @@ services:
     restart: unless-stopped
     user: "1000:10"          # same ids as PUID/PGID above, so files stay yours
     working_dir: /brain
-    command: ["python3", "/brain/brain.py", "serve", "--port", "8765"]
+    # numpy makes automatic linking fast for big vaults; if the install fails it still works, just slower.
+    command: ["sh", "-c", "pip install --quiet --user numpy || true; exec python3 /brain/brain.py serve --port 8765"]
     environment:
       - BRAIN_DIR=/brain
       - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN in .env}
       - BRAIN_OLLAMA=http://ollama:11434      # meaning search (remove to turn it off)
       - BRAIN_EMBED_MODEL=nomic-embed-text    # downloaded automatically on first start
+      - BRAIN_AUTOLINK=1        # add "Related" links to notes (0 = off)
+      - BRAIN_LINK_MAX=5        # links per note
+      - BRAIN_LINK_MIN=0.62     # how similar notes must be to link (higher = fewer, stronger links)
+      - PYTHONUSERBASE=/brain/.brain/py       # where numpy is installed (not synced)
+      - PIP_NO_CACHE_DIR=1
+      - PIP_DISABLE_PIP_VERSION_CHECK=1
     depends_on:
       - ollama
     volumes:

@@ -83,6 +83,30 @@ The `ollama` service runs **nomic-embed-text**, a small embedding model (~300 MB
 - RAM: about 0.5 GB while in use; the model unloads after 30 idle minutes.
 - Other languages: set `BRAIN_EMBED_MODEL=bge-m3` (bigger and slower, but multilingual). Everything is re-indexed automatically.
 
+## Automatic links (graph view)
+
+Once meaning search is running, the NAS adds a **Related** section to the end of each note, linking it to its most similar notes:
+
+```markdown
+<!-- brain:related (added automatically; edits here are replaced) -->
+## Related
+- [[notes/2026-12-01-pc-build|PC build]]
+- [[notes/2026-12-01-lm-studio-setup|LM Studio setup]]
+<!-- /brain:related -->
+```
+
+Open the vault in Obsidian → **Graph view** and you'll see clusters form around your topics on their own. Your own `[[links]]` show up too.
+
+- Only the section between the markers is touched; your writing never is.
+- Links update by themselves as notes are added, changed or deleted, in both directions.
+- A note edited in the last 2 minutes is skipped and done on a later pass, so it won't fight with you while you type.
+- Don't want links on a note? Add `autolink: false` to its frontmatter.
+- Too many weak links? Raise `BRAIN_LINK_MIN` (e.g. `0.7`). Too few? Lower it (e.g. `0.55`). Then run `python3 brain.py link --all` once inside the container, or just wait for new notes.
+- Undo everything: `docker exec brain-server python3 /brain/brain.py link --remove`, and set `BRAIN_AUTOLINK=0`.
+- **Only the NAS should add links.** Don't run `brain link` on your PCs, or two devices may write the same notes at once.
+
+Your AI gets a `connections` tool too: for any note it can see what it links to, what links back to it, and what's similar.
+
 ## Away from home
 
 Don't open port 8765 to the internet. Install **Tailscale** on the NAS (Docker or the UGOS app center) and on your devices, then use the NAS's Tailscale address in place of `<nas-ip>`. Syncthing also works through Tailscale.
