@@ -13,7 +13,7 @@ Every device keeps its own copy, so notes still work offline and sync when you'r
 ## 1. Make the shared folder
 
 UGOS Pro → **Files** → create a shared folder named **`brain`** (it usually ends up at `/volume1/brain`).
-Copy `brain.py` from this repo into it.
+Copy `brain.py` **and the `web` folder** from this repo into it.
 
 ## 2. Find your user ids
 
@@ -71,6 +71,19 @@ Claude Desktop, LM Studio, and other apps that only start local servers can reac
 ```json
 { "mcpServers": { "brain": { "command": "python3", "args": ["/path/to/synced/brain/brain.py", "mcp"] } } }
 ```
+
+## Web app
+
+Open **`http://<nas-ip>:8765`** in any browser — Windows, Linux, phone — and enter your `BRAIN_TOKEN` once per device.
+
+- **Browse and edit** notes (Markdown, with `[[links]]`, checklists, tables, code). Ctrl+S saves.
+- **Search** by meaning or exact words.
+- **Graph** of all your notes and how they connect. Drag to move, scroll or pinch to zoom, click a dot to open it. Dashed lines are automatic links; solid lines are ones you wrote.
+- **Quick capture** (⚡ button or Ctrl+K): a note to your inbox, a memory for your AI, or a journal line.
+- A **connections** panel on every note: links, backlinks and similar notes.
+- If a note changed on another device while you were editing, it tells you and lets you pick which version to keep. Deleted notes go to the `.trash` folder, so nothing is lost by accident.
+
+On your phone, use the browser's **Add to Home Screen** to get an app icon.
 
 ## Meaning search
 

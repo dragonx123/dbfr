@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161a">
+<title>Brain</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>">
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --panel-2: #f0f0ed; --text: #1d1f23; --muted: #6b6f76;
+  --border: #e3e3df; --accent: #6d5bd0; --accent-soft: #ece9fb; --danger: #c2413b; --ok: #2f8f5b;
+  --code: #f2f1ee; --shadow: 0 8px 30px rgba(0,0,0,.12);
+  --f-inbox: #d08b2c; --f-notes: #6d5bd0; --f-memory: #2f8f8a; --f-journal: #c25579; --f-other: #7b8088;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14161a; --panel: #1b1e23; --panel-2: #22262c; --text: #e6e7ea; --muted: #949aa3;
+    --border: #2c3037; --accent: #9d8df5; --accent-soft: #2b2745; --danger: #e5675f; --ok: #5cc28a;
+    --code: #23272e; --shadow: 0 8px 30px rgba(0,0,0,.5);
+    --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14161a; --panel: #1b1e23; --panel-2: #22262c; --text: #e6e7ea; --muted: #949aa3;
+  --border: #2c3037; --accent: #9d8df5; --accent-soft: #2b2745; --danger: #e5675f; --ok: #5cc28a;
+  --code: #23272e; --shadow: 0 8px 30px rgba(0,0,0,.5);
+  --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--accent); }
+
+/* layout */
+.app { display: grid; grid-template-rows: auto 1fr; height: 100dvh; }
+header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.logo { font-weight: 700; font-size: 17px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.search { flex: 1; max-width: 560px; position: relative; }
+.search input { width: 100%; padding: 8px 12px 8px 34px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); outline: none; }
+.search input:focus { border-color: var(--accent); }
+.search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.spacer { flex: 1; }
+.btn { border: 1px solid var(--border); background: var(--panel); padding: 7px 12px; border-radius: 9px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.btn:hover { background: var(--panel-2); }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.ghost:hover { background: var(--panel-2); }
+.btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.btn.danger { color: var(--danger); }
+.icon-btn { padding: 7px; }
+.main { display: grid; grid-template-columns: 270px 1fr 280px; min-height: 0; }
+.main.no-right { grid-template-columns: 270px 1fr; }
+aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; min-height: 0; }
+aside.right { border-right: 0; border-left: 1px solid var(--border); padding: 14px; }
+section.content { overflow-y: auto; min-height: 0; position: relative; }
+
+/* sidebar */
+.side-top { display: flex; gap: 6px; padding: 10px; position: sticky; top: 0; background: var(--panel); z-index: 1; border-bottom: 1px solid var(--border); }
+.side-top .btn { flex: 1; justify-content: center; }
+.folder { border-bottom: 1px solid var(--border); }
+.folder > summary { list-style: none; cursor: pointer; padding: 9px 12px; font-weight: 600; font-size: 13px; text-transform: capitalize; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.folder > summary::-webkit-details-marker { display: none; }
+.folder > summary .dot { width: 9px; height: 9px; border-radius: 50%; }
+.folder > summary .count { margin-left: auto; font-weight: 500; font-size: 12px; }
+.note-link { display: block; padding: 6px 12px 6px 29px; color: var(--text); text-decoration: none; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 3px solid transparent; }
+.note-link:hover { background: var(--panel-2); }
+.note-link.current { background: var(--accent-soft); border-left-color: var(--accent); }
+
+/* note */
+.note { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; }
+.note-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+.path { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 120px; }
+.status { font-size: 13px; color: var(--muted); }
+.status.dirty { color: var(--f-inbox); }
+.status.ok { color: var(--ok); }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.chip { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
+.chip.tag { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.md h1 { font-size: 1.9em; line-height: 1.25; margin: .2em 0 .6em; }
+.md h2 { font-size: 1.4em; margin: 1.4em 0 .5em; }
+.md h3 { font-size: 1.15em; margin: 1.2em 0 .4em; }
+.md p { margin: .6em 0; }
+.md code { background: var(--code); padding: 1px 5px; border-radius: 5px; font: 0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.md pre { background: var(--code); padding: 12px 14px; border-radius: 10px; overflow-x: auto; }
+.md pre code { background: none; padding: 0; }
+.md blockquote { margin: .8em 0; padding: 2px 14px; border-left: 3px solid var(--accent); color: var(--muted); }
+.md ul, .md ol { padding-left: 1.5em; }
+.md li.task { list-style: none; margin-left: -1.3em; }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 1.5em 0; }
+.md table { border-collapse: collapse; margin: .8em 0; display: block; overflow-x: auto; }
+.md th, .md td { border: 1px solid var(--border); padding: 6px 10px; }
+.md .wikilink { text-decoration: none; border-bottom: 1px dashed var(--accent); }
+.md .wikilink.missing { color: var(--muted); border-bottom-color: var(--muted); }
+.md .htag { color: var(--accent); background: var(--accent-soft); padding: 0 5px; border-radius: 5px; font-size: .92em; }
+.related-box { margin-top: 2em; padding: 12px 16px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); }
+.related-box h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.related-box ul { margin: 0; padding-left: 1.2em; }
+textarea.editor { width: 100%; min-height: 65vh; padding: 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); outline: none; resize: vertical; font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; }
+textarea.editor:focus { border-color: var(--accent); }
+.banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: color-mix(in srgb, var(--danger) 14%, var(--panel)); border: 1px solid var(--danger); }
+
+/* right panel */
+.right h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 0 6px; }
+.right h3:first-child { margin-top: 0; }
+.conn { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 7px; text-decoration: none; color: var(--text); font-size: 14px; }
+.conn:hover { background: var(--panel-2); }
+.conn .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn .s { font-size: 11px; color: var(--muted); }
+.empty { color: var(--muted); font-size: 13px; padding: 2px 6px; }
+
+/* search results / home */
+.list { max-width: 780px; margin: 0 auto; padding: 24px 32px 80px; }
+.list h2 { margin: 0 0 4px; }
+.sub { color: var(--muted); margin: 0 0 18px; font-size: 14px; }
+.result { display: block; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); margin-bottom: 10px; text-decoration: none; color: var(--text); }
+.result:hover { border-color: var(--accent); }
+.result .rt { font-weight: 600; }
+.result .rp { font-size: 12px; color: var(--muted); }
+.result .rs { font-size: 14px; color: var(--muted); margin-top: 4px; }
+.result .rs b, .result .rs strong { color: var(--text); background: var(--accent-soft); font-weight: 600; }
+.modes { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; margin-bottom: 16px; }
+.modes button { border: 0; background: var(--panel); padding: 5px 12px; font-size: 13px; }
+.modes button.on { background: var(--accent); color: #fff; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 22px; }
+.stat { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+.stat .n { font-size: 24px; font-weight: 700; }
+.stat .l { font-size: 13px; color: var(--muted); text-transform: capitalize; }
+
+/* graph */
+.graph-wrap { position: absolute; inset: 0; }
+canvas#graph { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.graph-ui { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; pointer-events: none; }
+.graph-ui > * { pointer-events: auto; }
+.legend { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; box-shadow: var(--shadow); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; text-transform: capitalize; }
+.legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.legend label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--border); padding: 4px 8px; border-radius: 7px; font-size: 13px; box-shadow: var(--shadow); display: none; white-space: nowrap; }
+
+/* modal */
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: flex-start; justify-content: center; padding: 10vh 16px 16px; z-index: 50; }
+.modal-bg.open { display: flex; }
+.modal { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; width: 100%; max-width: 560px; padding: 18px; box-shadow: var(--shadow); }
+.modal h3 { margin: 0 0 12px; }
+.seg { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.field { width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); outline: none; margin-bottom: 10px; }
+.field:focus { border-color: var(--accent); }
+textarea.field { min-height: 130px; resize: vertical; }
+.row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.hint { color: var(--muted); font-size: 13px; margin-right: auto; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 60; max-width: calc(100% - 32px); }
+.toast.show { opacity: 1; }
+.login { max-width: 420px; margin: 12vh auto; padding: 24px; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; }
+.login h2 { margin-top: 0; }
+.only-mobile { display: none; }
+
+/* mobile */
+@media (max-width: 900px) {
+  .main, .main.no-right { grid-template-columns: 1fr; }
+  aside.left { position: fixed; top: 0; bottom: 0; left: 0; width: min(85vw, 320px); z-index: 40; transform: translateX(-100%); transition: transform .2s; box-shadow: var(--shadow); }
+  aside.left.open { transform: none; }
+  aside.right { display: none; }
+  .only-mobile { display: block; }
+  .mobile-conn { margin-top: 28px; padding-top: 6px; border-top: 1px solid var(--border); }
+  .hide-mobile { display: none; }
+  .note, .list { padding: 18px 16px 80px; }
+  header { padding: 8px; gap: 6px; }
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 39; display: none; }
+  .scrim.open { display: block; }
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------ state */
+const store = {  // localStorage can be blocked (private mode); never let that break the app
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const S = {
+  token: store.get("brain.token") || "",
+  info: { meaning: false, autolink: false, folders: ["inbox", "notes", "memory", "journal"] },
+  notes: [], lookup: {}, current: null, editing: false, dirty: false,
+  mode: store.get("brain.mode") || "auto", graph: null, view: "home",
+};
+
+/* ------------------------------------------------------------------ helpers */
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const folderOf = p => p.includes("/") ? p.split("/")[0] : "";
+const folderColor = f => `var(--f-${["inbox", "notes", "memory", "journal"].includes(f) ? f : "other"})`;
+const titleOf = p => (S.notes.find(n => n.path === p) || {}).title || p.split("/").pop().replace(/\.md$/, "");
+const noteHref = p => "#note=" + encodeURIComponent(p);
+const ago = t => { const s = Date.now() / 1000 - t; if (s < 60) return "just now"; if (s < 3600) return Math.floor(s / 60) + " min ago"; if (s < 86400) return Math.floor(s / 3600) + " h ago"; return Math.floor(s / 86400) + " d ago"; };
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600); }
+const ICON = {
+  search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  menu: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
+  graph: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.2 7.1 15.6 7.7M7 8.3l2.2 7.4M16.6 10.1l-4.8 6.1"/></svg>',
+  plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>',
+  bolt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+  home: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 11 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
+};
+
+/* ------------------------------------------------------------------ API */
+async function api(method, route, body) {
+  const opt = { method, headers: {} };
+  if (S.token) opt.headers.Authorization = "Bearer " + S.token;
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch("api/" + route, opt);
+  if (r.status === 401) { showLogin(S.token ? "That token didn't work." : ""); throw new Error("auth"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error || r.statusText); e.status = r.status; e.data = data; throw e; }
+  return data;
+}
+const q = o => Object.entries(o).filter(([, v]) => v != null && v !== "").map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+
+/* ------------------------------------------------------------------ markdown */
+const RELATED_RE = /\n*<!-- brain:related[\s\S]*?<!-- \/brain:related -->\n?/;
+function splitNote(text) {
+  let fm = {}, body = text;
+  const m = body.match(/^---\n([\s\S]*?)\n---\n?/);
+  if (m) {
+    body = body.slice(m[0].length);
+    m[1].split("\n").forEach(l => { const i = l.indexOf(":"); if (i > 0) fm[l.slice(0, i).trim()] = l.slice(i + 1).trim(); });
+  }
+  let related = [];
+  const r = body.match(RELATED_RE);
+  if (r) { related = [...r[0].matchAll(/\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]/g)].map(x => [x[1], x[2]]); body = body.replace(RELATED_RE, "\n"); }
+  return { fm, body, related };
+}
+function resolveLink(target) { return S.lookup[target.trim().toLowerCase().replace(/\.md$/, "")] || null; }
+function inline(s) {
+  const codes = [];
+  s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  s = esc(s);
+  s = s.replace(/\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]/g, (_, t, label) => {
+    const raw = t.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+    const p = resolveLink(raw);
+    return p ? `<a class="wikilink" href="${noteHref(p)}">${label || esc(titleOf(p))}</a>` : `<a class="wikilink missing" href="#new=${encodeURIComponent(raw)}" title="Create this note">${label || t}</a>`;
+  });
+  s = s.replace(/!?\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => /^(https?:|mailto:|#)/i.test(url.replace(/&amp;/g, "&")) ? `<a href="${url}" target="_blank" rel="noopener">${label}</a>` : m);
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+  s = s.replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (_, a, b) => `<strong>${a || b}</strong>`);
+  s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)|(^|\W)_([^_\n]+)_(?!\w)/g, (_, p1, a, p2, b) => `${p1 ?? p2}<em>${a ?? b}</em>`);
+  s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  s = s.replace(/(^|\s)#([\p{L}\p{N}_\-/]+)/gu, '$1<span class="htag">#$2</span>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+}
+function md(text) {
+  const lines = text.replace(/\r/g, "").split("\n"), out = [];
+  let i = 0;
+  const isBlockStart = l => /^(#{1,6}\s|```|>|\s*([-*+]|\d+\.)\s|\s*(---|\*\*\*)\s*$|\|)/.test(l);
+  while (i < lines.length) {
+    let l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    if (/^<!--.*-->\s*$/.test(l)) { i++; continue; }
+    let m;
+    if ((m = l.match(/^```(.*)$/))) {
+      const buf = []; i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) buf.push(lines[i++]);
+      i++; out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue;
+    }
+    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { const n = m[1].length; out.push(`<h${n}>${inline(m[2])}</h${n}>`); i++; continue; }
+    if (/^\s*(---|\*\*\*|___)\s*$/.test(l)) { out.push("<hr>"); i++; continue; }
+    if (/^>/.test(l)) {
+      const buf = []; while (i < lines.length && /^>/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
+      out.push(`<blockquote>${md(buf.join("\n"))}</blockquote>`); continue;
+    }
+    if (/^\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\|?\s*:?-+/.test(lines[i + 1])) {
+      const cells = r => r.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()));
+      let h = `<table><thead><tr>${cells(l).map(c => `<th>${c}</th>`).join("")}</tr></thead><tbody>`; i += 2;
+      while (i < lines.length && /^\|/.test(lines[i])) h += `<tr>${cells(lines[i++]).map(c => `<td>${c}</td>`).join("")}</tr>`;
+      out.push(h + "</tbody></table>"); continue;
+    }
+    if (/^\s*([-*+]|\d+\.)\s/.test(l)) {
+      const ordered = /^\s*\d+\./.test(l), items = [];
+      while (i < lines.length && /^\s*([-*+]|\d+\.)\s/.test(lines[i])) {
+        let it = lines[i++].replace(/^\s*([-*+]|\d+\.)\s+/, "");
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+\.)\s/.test(lines[i])) it += " " + lines[i++].trim();
+        const t = it.match(/^\[([ xX])\]\s+(.*)$/);
+        items.push(t ? `<li class="task"><input type="checkbox" disabled ${t[1] !== " " ? "checked" : ""}> ${inline(t[2])}</li>` : `<li>${inline(it)}</li>`);
+      }
+      out.push(`<${ordered ? "ol" : "ul"}>${items.join("")}</${ordered ? "ol" : "ul"}>`); continue;
+    }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) buf.push(lines[i++]);
+    if (!buf.length) buf.push(lines[i++]);
+    out.push(`<p>${buf.map(inline).join("<br>")}</p>`);
+  }
+  return out.join("\n");
+}
+
+/* ------------------------------------------------------------------ shell */
+function shell() {
+  $("#root").innerHTML = `
+  <div class="app">
+    <header>
+      <button class="btn ghost icon-btn only-mobile" id="menuBtn" aria-label="Notes">${ICON.menu}</button>
+      <a class="logo" href="#" style="color:inherit;text-decoration:none">🧠 <span class="hide-mobile">Brain</span></a>
+      <form class="search" id="searchForm" role="search">${ICON.search}<input id="searchBox" type="search" placeholder="Search your brain…" autocomplete="off"></form>
+      <div class="spacer hide-mobile"></div>
+      <button class="btn ghost icon-btn" id="homeBtn" title="Home">${ICON.home}</button>
+      <button class="btn ghost" id="graphBtn" title="Graph">${ICON.graph}<span class="hide-mobile">Graph</span></button>
+      <button class="btn primary" id="captureBtn" title="Quick capture (Ctrl+K)">${ICON.bolt}<span class="hide-mobile">Capture</span></button>
+    </header>
+    <div class="main" id="main">
+      <aside class="left" id="left"></aside>
+      <section class="content" id="content"></section>
+      <aside class="right" id="right"></aside>
+    </div>
+  </div>
+  <div class="scrim" id="scrim"></div>
+  <div class="modal-bg" id="modal"></div>`;
+  $("#searchForm").onsubmit = e => { e.preventDefault(); const v = $("#searchBox").value.trim(); if (v) go("#search=" + encodeURIComponent(v)); };
+  $("#graphBtn").onclick = () => go("#graph");
+  $("#homeBtn").onclick = () => go("#");
+  $("#captureBtn").onclick = () => capture();
+  $("#menuBtn").onclick = () => { $("#left").classList.toggle("open"); $("#scrim").classList.toggle("open"); };
+  $("#scrim").onclick = closeDrawer;
+}
+function closeDrawer() { $("#left")?.classList.remove("open"); $("#scrim")?.classList.remove("open"); }
+function go(hash) { if (location.hash === hash || (hash === "#" && !location.hash)) route(); else location.hash = hash; }
+
+function renderSidebar() {
+  const groups = {};
+  S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
+  const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
+  const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
+  $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button></div>` +
+    order.filter(f => groups[f]).map(f => `
+      <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
+        <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
+        ${groups[f].slice().sort((a, b) => f === "journal" ? b.path.localeCompare(a.path) : b.mtime - a.mtime)
+          .map(n => `<a class="note-link ${S.current?.path === n.path ? "current" : ""}" href="${noteHref(n.path)}" title="${esc(n.path)}">${esc(n.title)}</a>`).join("")}
+      </details>`).join("");
+  $("#newBtn").onclick = () => newNote();
+  $("#left").querySelectorAll("details").forEach(d => d.addEventListener("toggle", () => {
+    const o = JSON.parse(store.get("brain.open") || "{}"); o[d.dataset.f] = d.open; store.set("brain.open", JSON.stringify(o));
+  }));
+}
+
+async function loadNotes() {
+  const { notes } = await api("GET", "notes");
+  S.notes = notes; S.lookup = {};
+  for (const n of notes) {
+    const stem = n.path.replace(/\.md$/, "").toLowerCase();
+    S.lookup[n.title.toLowerCase()] ||= n.path;
+    S.lookup[stem.split("/").pop()] ||= n.path;
+  }
+  for (const n of notes) S.lookup[n.path.replace(/\.md$/, "").toLowerCase()] = n.path;
+  renderSidebar();
+}
+
+/* ------------------------------------------------------------------ views */
+function setRight(on) { $("#main").classList.toggle("no-right", !on); $("#right").style.display = on ? "" : "none"; }
+
+function home() {
+  S.view = "home"; S.current = null; setRight(false); renderSidebar();
+  const counts = {}; S.notes.forEach(n => counts[folderOf(n.path) || "other"] = (counts[folderOf(n.path) || "other"] || 0) + 1);
+  const recent = S.notes.slice(0, 12);
+  $("#content").innerHTML = `<div class="list">
+    <h2>Your brain</h2>
+    <p class="sub">${S.notes.length} notes · meaning search ${S.info.meaning ? "on" : "off"} · automatic links ${S.info.autolink ? "on" : "off"}</p>
+    <div class="stats">${S.info.folders.map(f => `<a class="stat" href="#" data-f="${f}" style="text-decoration:none;color:inherit"><div class="n" style="color:${folderColor(f)}">${counts[f] || 0}</div><div class="l">${f}</div></a>`).join("")}</div>
+    <h3 style="margin:0 0 10px">Recently changed</h3>
+    ${recent.length ? recent.map(n => `<a class="result" href="${noteHref(n.path)}"><div class="rt">${esc(n.title)}</div><div class="rp">${esc(n.path)} · ${ago(n.mtime)}</div></a>`).join("")
+      : `<p class="empty">No notes yet. Press <b>Capture</b> to add your first one.</p>`}
+  </div>`;
+  $("#content").querySelectorAll(".stat").forEach(a => a.onclick = e => { e.preventDefault(); const d = $(`#left details[data-f="${a.dataset.f}"]`); if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth" }); } $("#left").classList.add("open"); $("#scrim").classList.add("open"); });
+  $("#content").scrollTop = 0;
+}
+
+async function showSearch(query) {
+  S.view = "search"; S.current = null; setRight(false); renderSidebar();
+  $("#searchBox").value = query;
+  const modes = S.info.meaning ? ["auto", "meaning", "keyword"] : ["keyword"];
+  const mode = modes.includes(S.mode) ? S.mode : modes[0];
+  $("#content").innerHTML = `<div class="list"><h2>Search</h2>
+    <p class="sub">“${esc(query)}”</p>
+    ${modes.length > 1 ? `<div class="modes">${modes.map(m => `<button data-m="${m}" class="${m === mode ? "on" : ""}">${{ auto: "Best match", meaning: "Meaning", keyword: "Exact words" }[m]}</button>`).join("")}</div>` : ""}
+    <div id="results"><p class="empty">Searching…</p></div></div>`;
+  $("#content").querySelectorAll(".modes button").forEach(b => b.onclick = () => { S.mode = b.dataset.m; store.set("brain.mode", S.mode); showSearch(query); });
+  try {
+    const { results } = await api("GET", "search?" + q({ q: query, mode, n: 30 }));
+    $("#results").innerHTML = results.length ? results.map(r => `
+      <a class="result" href="${noteHref(r.path)}"><div class="rt">${esc(r.title)}</div><div class="rp">${esc(r.path)}${r.score != null ? ` · ${Math.round(r.score * 100)}% match` : ""}</div>
+      <div class="rs">${esc(r.snippet).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</div></a>`).join("") : `<p class="empty">Nothing found.</p>`;
+  } catch (e) { if (e.message !== "auth") $("#results").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+}
+
+async function showNote(path, { edit = false } = {}) {
+  S.view = "note"; setRight(true);
+  let n;
+  try { n = await api("GET", "note?" + q({ path })); }
+  catch (e) { if (e.message === "auth") return; $("#content").innerHTML = `<div class="list"><h2>Not found</h2><p class="sub">${esc(path)}</p></div>`; $("#right").innerHTML = ""; return; }
+  S.current = n; S.editing = edit; S.dirty = false;
+  renderSidebar(); renderNote(); loadConnections(n.path);
+  $("#content").scrollTop = 0;
+}
+
+function renderNote(conflict) {
+  const n = S.current, { fm, body, related } = splitNote(n.text);
+  const tags = (fm.tags || "").replace(/^\[|\]$/g, "").split(/[,\s]+/).filter(Boolean);
+  const chips = [fm.created && `<span class="chip">${esc(fm.created.slice(0, 16).replace("T", " "))}</span>`, fm.device && `<span class="chip">📍 ${esc(fm.device)}</span>`, ...tags.map(t => `<span class="chip tag">#${esc(t)}</span>`)].filter(Boolean).join("");
+  $("#content").innerHTML = `<div class="note">
+    ${conflict ? `<div class="banner"><b>Changed on another device.</b><span style="flex:1">Your edits are still in the editor.</span>
+      <button class="btn" id="takeTheirs">Load their version</button><button class="btn danger" id="keepMine">Overwrite with mine</button></div>` : ""}
+    <div class="note-bar">
+      <span class="path" title="${esc(n.path)}">${esc(n.path)}</span>
+      <span class="status" id="status"></span>
+      ${S.editing ? `<button class="btn" id="cancelBtn">Done</button><button class="btn primary" id="saveBtn">Save</button>`
+                  : `<button class="btn" id="editBtn">Edit</button>`}
+      <button class="btn ghost danger" id="delBtn" title="Move to trash">Delete</button>
+    </div>
+    ${S.editing ? `<textarea class="editor" id="editor" spellcheck="true"></textarea>`
+      : `${chips ? `<div class="meta">${chips}</div>` : ""}<div class="md">${md(body)}</div>
+         ${related.length ? `<div class="related-box"><h4>Related (automatic)</h4><ul>${related.map(([t, l]) => { const p = resolveLink(t); return p ? `<li><a class="wikilink" href="${noteHref(p)}">${esc(l || titleOf(p))}</a></li>` : ""; }).join("")}</ul></div>` : ""}`}
+    <div class="mobile-conn only-mobile" id="mobileConn"></div>
+  </div>`;
+  if (S.editing) {
+    const ed = $("#editor");
+    ed.value = conflict?.mine ?? n.text;
+    ed.oninput = () => { S.dirty = true; setStatus("Unsaved", "dirty"); };
+    ed.onkeydown = e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); }
+      if (e.key === "Tab") { e.preventDefault(); ed.setRangeText("  ", ed.selectionStart, ed.selectionEnd, "end"); S.dirty = true; }
+    };
+    if (conflict) { S.dirty = true; setStatus("Unsaved", "dirty"); } else ed.focus();
+    $("#saveBtn").onclick = () => save();
+    $("#cancelBtn").onclick = async () => { if (S.dirty && !confirm("Discard unsaved changes?")) return; S.editing = false; S.dirty = false; renderNote(); loadConnections(n.path); };
+  } else {
+    $("#editBtn").onclick = () => { S.editing = true; renderNote(); };
+  }
+  if (conflict) {
+    $("#takeTheirs").onclick = () => { S.current = { ...n, text: conflict.text, mtime: conflict.mtime }; S.dirty = false; S.editing = false; renderNote(); };
+    $("#keepMine").onclick = () => { S.current = { ...n, mtime: conflict.mtime }; save(); };
+  }
+  $("#delBtn").onclick = async () => {
+    if (!confirm(`Move “${n.title}” to the trash?\n(It goes to the .trash folder and can be restored from there.)`)) return;
+    await api("DELETE", "note?" + q({ path: n.path })); S.dirty = false; toast("Moved to trash"); await loadNotes(); go("#");
+  };
+}
+function setStatus(t, cls = "") { const s = $("#status"); if (s) { s.textContent = t; s.className = "status " + cls; } }
+
+async function save() {
+  const n = S.current, text = $("#editor").value;
+  setStatus("Saving…");
+  try {
+    const r = await api("PUT", "note", { path: n.path, text, mtime: n.mtime });
+    S.current = { ...n, text, mtime: r.mtime }; S.dirty = false; setStatus("Saved", "ok");
+    loadNotes();
+  } catch (e) {
+    if (e.status === 409) { renderNote({ text: e.data.text, mtime: e.data.mtime, mine: text }); }
+    else if (e.message !== "auth") { setStatus("Not saved: " + e.message, "dirty"); }
+  }
+}
+
+async function loadConnections(path) {
+  const box = $("#right");
+  box.innerHTML = `<p class="empty">Loading connections…</p>`;
+  let c;
+  try { c = await api("GET", "connections?" + q({ path })); } catch { box.innerHTML = ""; return; }
+  if (S.current?.path !== path) return;
+  const list = (items, score) => items.length ? items.map(it => {
+    const p = typeof it === "string" ? it : it.path;
+    if (p.startsWith("(missing)")) return `<div class="conn" style="color:var(--muted)"><span class="t">${esc(p.slice(10))}</span><span class="s">missing</span></div>`;
+    return `<a class="conn" href="${noteHref(p)}"><span class="dot" style="width:8px;height:8px;border-radius:50%;background:${folderColor(folderOf(p))};flex:none"></span><span class="t">${esc(titleOf(p))}</span>${score && it.score != null ? `<span class="s">${Math.round(it.score * 100)}%</span>` : ""}</a>`;
+  }).join("") : `<div class="empty">None yet</div>`;
+  const html = `<h3>Links to</h3>${list(c.links_to)}<h3>Linked from</h3>${list(c.linked_from)}
+    <h3>Similar</h3>${S.info.meaning ? list(c.similar.slice(0, 6), true) : `<div class="empty">Turn on meaning search to see similar notes</div>`}
+    <h3>Graph</h3><a class="conn" href="#graph=${encodeURIComponent(path)}">${ICON.graph}<span class="t">Show in graph</span></a>`;
+  box.innerHTML = html;
+  const mc = $("#mobileConn"); if (mc) mc.innerHTML = html;
+}
+
+/* ------------------------------------------------------------------ capture / new */
+function modal(html, onOpen) {
+  const m = $("#modal"); m.innerHTML = `<div class="modal" role="dialog">${html}</div>`; m.classList.add("open");
+  m.onclick = e => { if (e.target === m) closeModal(); };
+  onOpen?.(m);
+}
+function closeModal() { $("#modal").classList.remove("open"); }
+
+function capture(kind = "note") {
+  const kinds = { note: "Note → inbox", memory: "Memory for AI", journal: "Journal entry" };
+  modal(`<h3>Quick capture</h3>
+    <div class="seg">${Object.entries(kinds).map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-k="${k}">${l}</button>`).join("")}</div>
+    ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
+    <textarea class="field" id="capText" placeholder="${{ note: "What's on your mind?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
+    ${kind !== "journal" ? `<input class="field" id="capTags" placeholder="Tags, comma separated (optional)">` : ""}
+    <div class="row"><span class="hint">Ctrl+Enter to save</span><button class="btn" id="capCancel">Cancel</button><button class="btn primary" id="capSave">Save</button></div>`,
+    m => {
+      m.querySelectorAll("[data-k]").forEach(b => b.onclick = () => capture(b.dataset.k));
+      const txt = $("#capText"); txt.focus();
+      const doSave = async () => {
+        const text = txt.value.trim(); if (!text) return txt.focus();
+        $("#capSave").disabled = true;
+        try {
+          let r;
+          if (kind === "note") r = await api("POST", "new", { folder: "inbox", title: $("#capTitle").value.trim(), text, tags: $("#capTags").value });
+          else if (kind === "memory") r = await api("POST", "remember", { text, tags: $("#capTags").value });
+          else r = await api("POST", "journal", { text });
+          closeModal(); toast("Saved to " + r.path); await loadNotes();
+          if (S.view === "home") home();
+        } catch (e) { $("#capSave").disabled = false; if (e.message !== "auth") toast("Not saved: " + e.message); }
+      };
+      $("#capSave").onclick = doSave; $("#capCancel").onclick = closeModal;
+      m.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") doSave(); if (e.key === "Escape") closeModal(); };
+    });
+}
+
+function newNote(title = "") {
+  const folders = [...new Set([...S.info.folders, ...S.notes.map(n => folderOf(n.path)).filter(Boolean)])];
+  modal(`<h3>New note</h3>
+    <input class="field" id="nTitle" placeholder="Title" value="${esc(title)}">
+    <select class="field" id="nFolder">${folders.map(f => `<option ${f === (title ? "notes" : "notes") ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
+    <div class="row"><button class="btn" id="nCancel">Cancel</button><button class="btn primary" id="nCreate">Create</button></div>`,
+    m => {
+      const t = $("#nTitle"); t.focus(); t.select();
+      const create = async () => {
+        const title = t.value.trim(); if (!title) return t.focus();
+        try { const r = await api("POST", "new", { folder: $("#nFolder").value, title, text: "" }); closeModal(); await loadNotes(); location.hash = noteHref(r.path); setTimeout(() => showNote(r.path, { edit: true }), 0); }
+        catch (e) { if (e.message !== "auth") toast(e.message); }
+      };
+      $("#nCreate").onclick = create; $("#nCancel").onclick = closeModal;
+      m.onkeydown = e => { if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") create(); if (e.key === "Escape") closeModal(); };
+    });
+}
+
+/* ------------------------------------------------------------------ graph */
+async function showGraph(focus) {
+  S.view = "graph"; S.current = null; setRight(false); renderSidebar();
+  $("#content").innerHTML = `<div class="graph-wrap"><canvas id="graph"></canvas>
+    <div class="graph-ui">
+      <div class="legend">${S.info.folders.map(f => `<span><i style="background:${folderColor(f)}"></i>${f}</span>`).join("")}
+        <label><input type="checkbox" id="gAuto" ${store.get("brain.gauto") !== "0" ? "checked" : ""}> automatic links</label>
+        <label><input type="checkbox" id="gOrphans" ${store.get("brain.gorph") !== "0" ? "checked" : ""}> unlinked notes</label></div>
+      <button class="btn" id="gFit">Fit</button>
+    </div><div class="tip" id="tip"></div></div>`;
+  let data;
+  try { data = await api("GET", "graph"); } catch { return; }
+  if (S.view !== "graph") return;
+  startGraph(data, focus);
+}
+
+function startGraph(data, focus) {
+  if (S.graph) S.graph.stop();
+  const cv = $("#graph"), ctx = cv.getContext("2d"), tip = $("#tip");
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  let W = 0, H = 0, dpr = 1;
+  const showAuto = () => $("#gAuto").checked, showOrphans = () => $("#gOrphans").checked;
+  const byId = new Map();
+  const nodes = data.nodes.map((n, i) => { const a = i * 2.39996, r = 12 * Math.sqrt(i + 1); const o = { ...n, x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, deg: 0 }; byId.set(n.id, o); return o; });
+  const allEdges = data.edges.map(e => ({ s: byId.get(e.s), t: byId.get(e.t), auto: e.auto })).filter(e => e.s && e.t);
+  let edges = [], visible = [], adj = new Map();
+  function rebuild() {
+    edges = allEdges.filter(e => showAuto() || !e.auto);
+    nodes.forEach(n => n.deg = 0); adj = new Map();
+    edges.forEach(e => { e.s.deg++; e.t.deg++; (adj.get(e.s) || adj.set(e.s, new Set()).get(e.s)).add(e.t); (adj.get(e.t) || adj.set(e.t, new Set()).get(e.t)).add(e.s); });
+    visible = nodes.filter(n => showOrphans() || n.deg > 0 || n.id === focus);
+    alpha = 1;
+  }
+  const view = { x: 0, y: 0, k: 1 };
+  let alpha = 1, raf = 0, hover = null, selected = focus ? byId.get(focus) : null, drag = null, running = true;
+  const radius = n => 4 + Math.min(10, Math.sqrt(n.deg) * 2.2);
+
+  function resize() {
+    const r = cv.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
+    W = r.width; H = r.height; cv.width = W * dpr; cv.height = H * dpr; draw();
+  }
+  function tick() {
+    const N = visible.length, rep = 900, cell = 120;
+    // repulsion with a grid so big vaults stay smooth
+    const grid = new Map();
+    for (const n of visible) { const k = Math.floor(n.x / cell) + "," + Math.floor(n.y / cell); (grid.get(k) || grid.set(k, []).get(k)).push(n); }
+    for (const n of visible) {
+      const gx = Math.floor(n.x / cell), gy = Math.floor(n.y / cell);
+      for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
+        const b = grid.get((gx + dx) + "," + (gy + dy)); if (!b) continue;
+        for (const m of b) { if (m === n) continue; let x = n.x - m.x, y = n.y - m.y, d2 = x * x + y * y + 0.01; if (d2 > 90000) continue; const f = rep / d2 * alpha; n.vx += x * f / Math.sqrt(d2); n.vy += y * f / Math.sqrt(d2); }
+      }
+    }
+    for (const e of edges) {
+      const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.sqrt(x * x + y * y) || 1, f = (d - (e.auto ? 70 : 55)) * 0.04 * alpha;
+      e.s.vx += x / d * f; e.s.vy += y / d * f; e.t.vx -= x / d * f; e.t.vy -= y / d * f;
+    }
+    for (const n of visible) {
+      n.vx -= n.x * 0.004 * alpha; n.vy -= n.y * 0.004 * alpha;
+      if (n === drag?.node) { n.vx = n.vy = 0; continue; }
+      n.vx *= 0.6; n.vy *= 0.6; n.x += n.vx; n.y += n.vy;
+    }
+    alpha = Math.max(0, alpha * 0.985 - 0.0005);
+    if (N > 1500 && alpha < 0.05) alpha = 0;
+  }
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    ctx.translate(W / 2 + view.x, H / 2 + view.y); ctx.scale(view.k, view.k);
+    const focusN = hover || selected, near = focusN ? adj.get(focusN) || new Set() : null;
+    const visSet = new Set(visible);
+    const cText = css("--text"), cMuted = css("--muted"), cAccent = css("--accent");
+    for (const e of edges) {
+      if (!visSet.has(e.s) || !visSet.has(e.t)) continue;
+      const hot = focusN && (e.s === focusN || e.t === focusN);
+      ctx.strokeStyle = hot ? cAccent : cMuted; ctx.globalAlpha = focusN && !hot ? 0.12 : (hot ? 1 : 0.45);
+      ctx.lineWidth = (hot ? 1.8 : 1) / Math.sqrt(view.k); ctx.setLineDash(e.auto ? [4 / view.k, 3 / view.k] : []);
+      ctx.beginPath(); ctx.moveTo(e.s.x, e.s.y); ctx.lineTo(e.t.x, e.t.y); ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    for (const n of visible) {
+      const dim = focusN && n !== focusN && !near.has(n);
+      ctx.globalAlpha = dim ? 0.25 : 1; ctx.fillStyle = css("--f-" + (["inbox", "notes", "memory", "journal"].includes(n.folder) ? n.folder : "other"));
+      ctx.beginPath(); ctx.arc(n.x, n.y, radius(n), 0, Math.PI * 2); ctx.fill();
+      if (n === selected) { ctx.strokeStyle = cText; ctx.lineWidth = 2 / view.k; ctx.stroke(); }
+    }
+    const fs = 12 / view.k; ctx.font = `${fs}px system-ui, sans-serif`; ctx.textAlign = "center";
+    for (const n of visible) {
+      const dim = focusN && n !== focusN && !near.has(n);
+      const show = n === focusN || (near && near.has(n)) || view.k > 1.3 || (n.deg >= 4 && view.k > 0.7);
+      if (!show || dim) continue;
+      ctx.globalAlpha = 1; ctx.fillStyle = n === focusN ? cText : cMuted;
+      const t = n.title.length > 32 ? n.title.slice(0, 30) + "…" : n.title;
+      ctx.fillText(t, n.x, n.y + radius(n) + fs + 1);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function loop() { if (!running) return; if (alpha > 0) tick(); draw(); raf = requestAnimationFrame(loop); }
+  const toWorld = (cx, cy) => ({ x: (cx - W / 2 - view.x) / view.k, y: (cy - H / 2 - view.y) / view.k });
+  function hit(cx, cy) {
+    const p = toWorld(cx, cy); let best = null, bd = Infinity;
+    for (const n of visible) { const d = Math.hypot(n.x - p.x, n.y - p.y); if (d < radius(n) + 6 / view.k && d < bd) { bd = d; best = n; } }
+    return best;
+  }
+  function fit() {
+    if (!visible.length) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of visible) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+    view.k = Math.min(2.5, 0.85 * Math.min(W / (x1 - x0 + 80), H / (y1 - y0 + 80)));
+    view.x = -(x0 + x1) / 2 * view.k; view.y = -(y0 + y1) / 2 * view.k;
+  }
+  const pts = new Map(); let pinch = null, moved = false;
+  cv.onpointerdown = e => {
+    cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); moved = false;
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: view.k }; drag = null; return; }
+    const n = hit(e.offsetX, e.offsetY);
+    drag = n ? { node: n } : { pan: true, x: e.offsetX - view.x, y: e.offsetY - view.y };
+    cv.style.cursor = "grabbing";
+  };
+  cv.onpointermove = e => {
+    if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; view.k = Math.max(0.1, Math.min(6, pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)); moved = true; return; }
+    if (drag?.node) { const p = toWorld(e.offsetX, e.offsetY); drag.node.x = p.x; drag.node.y = p.y; alpha = Math.max(alpha, 0.3); moved = true; return; }
+    if (drag?.pan) { view.x = e.offsetX - drag.x; view.y = e.offsetY - drag.y; moved = true; return; }
+    const n = hit(e.offsetX, e.offsetY);
+    if (n !== hover) { hover = n; cv.style.cursor = n ? "pointer" : "grab"; }
+    if (n) { tip.style.display = "block"; tip.textContent = n.title; tip.style.left = e.offsetX + 14 + "px"; tip.style.top = e.offsetY + 10 + "px"; } else tip.style.display = "none";
+  };
+  cv.onpointerup = e => {
+    pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
+    if (drag?.node && !moved) { location.hash = noteHref(drag.node.id); }
+    else if (drag?.pan && !moved) { selected = null; }
+    drag = null; cv.style.cursor = hover ? "pointer" : "grab";
+  };
+  cv.onpointerleave = () => { hover = null; tip.style.display = "none"; };
+  cv.onwheel = e => {
+    e.preventDefault();
+    const k2 = Math.max(0.1, Math.min(6, view.k * Math.exp(-e.deltaY * 0.0015)));
+    const cx = e.offsetX - W / 2, cy = e.offsetY - H / 2;
+    view.x = cx - (cx - view.x) * k2 / view.k; view.y = cy - (cy - view.y) * k2 / view.k; view.k = k2;
+  };
+  $("#gFit").onclick = fit;
+  $("#gAuto").onchange = () => { store.set("brain.gauto", $("#gAuto").checked ? "1" : "0"); rebuild(); };
+  $("#gOrphans").onchange = () => { store.set("brain.gorph", $("#gOrphans").checked ? "1" : "0"); rebuild(); };
+  const ro = new ResizeObserver(resize); ro.observe(cv);
+  rebuild(); resize();
+  for (let i = 0; i < 220 && visible.length < 3000; i++) tick();  // settle before first paint
+  fit();
+  if (selected) { view.k = Math.max(view.k, 1.2); view.x = -selected.x * view.k; view.y = -selected.y * view.k; }
+  loop();
+  S.graph = { stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); } };
+}
+
+/* ------------------------------------------------------------------ routing */
+async function route() {
+  if (!$("#content")) return;  // still on the login screen
+  closeDrawer(); closeModal();
+  if (S.graph && !location.hash.startsWith("#graph")) { S.graph.stop(); S.graph = null; }
+  const h = location.hash.slice(1), [k, ...rest] = h.split("="), v = decodeURIComponent(rest.join("="));
+  if (k === "note" && v) return showNote(v);
+  if (k === "search" && v) return showSearch(v);
+  if (k === "graph") return showGraph(v || null);
+  if (k === "new") { home(); return newNote(v); }
+  home();
+}
+let lastHash = location.hash;
+window.addEventListener("hashchange", e => {
+  if (S.dirty && !confirm("You have unsaved changes. Leave anyway?")) { history.replaceState(null, "", e.oldURL); return; }
+  S.dirty = false; lastHash = location.hash; route();
+});
+window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); capture(); }
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#searchBox")?.focus(); }
+});
+
+/* ------------------------------------------------------------------ login + start */
+function showLogin(msg = "") {
+  if (S.graph) { S.graph.stop(); S.graph = null; }
+  $("#root").innerHTML = `<form class="login" id="loginForm">
+    <h2>🧠 Unlock your brain</h2>
+    <p class="sub">Enter the <b>BRAIN_TOKEN</b> you set on your NAS. It's remembered on this device.</p>
+    ${msg ? `<p style="color:var(--danger)">${esc(msg)}</p>` : ""}
+    <input class="field" id="tok" type="password" placeholder="Token" autocomplete="current-password" required>
+    <div class="row"><button class="btn primary" type="submit">Unlock</button></div></form>`;
+  $("#tok").focus();
+  $("#loginForm").onsubmit = e => { e.preventDefault(); S.token = $("#tok").value.trim(); store.set("brain.token", S.token); start(); };
+}
+async function start() {
+  try {
+    S.info = await api("GET", "info");
+    shell(); await loadNotes(); route();
+  } catch (e) {
+    if (e.message !== "auth") $("#root").innerHTML = `<div class="login"><h2>Can't reach your brain</h2><p class="sub">${esc(e.message)}</p><button class="btn" onclick="start()">Try again</button></div>`;
+  }
+}
+start();
+</script>
+</body>
+</html>

@@ -9,6 +9,7 @@ brain/
   memory/    short facts the AI should always know about you
   journal/   one file per day, timestamped lines
   brain.py   the tool (Python 3.9+, zero dependencies)
+  web/       the web app served by `brain.py serve`
 ```
 
 ## Quick start
@@ -35,6 +36,10 @@ python3 brain.py search money stuff          # finds your "budget" note
 python3 brain.py search budget -m keyword    # modes: auto (default), meaning, keyword
 ```
 Notes can also link themselves: `brain link` adds a **Related** section to each note pointing at its most similar notes, which fills Obsidian's graph view. `brain links <note>` shows a note's links, backlinks and similar notes. The NAS setup does all of this automatically; see `nas/README.md`.
+
+## Web app
+
+`python3 brain.py serve` also serves a web app at `http://localhost:8765` (or your NAS address): browse, edit, search, quick capture and an interactive graph of your notes, from any browser. Keep the `web/` folder next to `brain.py`.
 
 ## Connect your AI (MCP)
 

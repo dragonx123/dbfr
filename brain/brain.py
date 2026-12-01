@@ -39,6 +39,7 @@ VERSION = "0.2.0"
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
 CHUNK_CHARS = 1500
+SEM_SPREAD = float(os.environ.get("BRAIN_SEM_SPREAD", 0.15))  # "best match": keep meaning hits within this of the top
 # Automatic "Related" links (written by the NAS server; see autolink()).
 AUTOLINK = os.environ.get("BRAIN_AUTOLINK", "1") not in ("0", "false", "no", "")
 LINK_MAX = int(os.environ.get("BRAIN_LINK_MAX", 5))         # links per note
@@ -167,8 +168,11 @@ def reindex() -> sqlite3.Connection:
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         con.execute("DELETE FROM docs WHERE path=?", (r,))
+        fm = re.match(r"\A---\n(.*?)\n---\n", text, re.S)
+        tags = re.search(r"^tags:\s*(.+)$", fm.group(1), re.M) if fm else None
+        body = RELATED_RE.sub("\n", text[fm.end():] if fm else text)
         con.execute("INSERT INTO docs(path,title,body) VALUES(?,?,?)",
-                    (r, title_of(text, p), RELATED_RE.sub("\n", text)))
+                    (r, title_of(text, p), (tags.group(1) + "\n" if tags else "") + body))
         con.execute("DELETE FROM links WHERE src=?", (r,))
         con.executemany("INSERT INTO links VALUES(?,?)",
                         [(r, t.strip()) for t in set(WIKILINK_RE.findall(text))])
@@ -315,6 +319,10 @@ def search(query: str, limit: int = 10, folder: str | None = None, mode: str = "
         return keyword_search(con, query, limit, folder)
     if mode == "meaning":
         return sem[:limit]
+    # Keep only meaning hits close to the best one, so weak matches don't pad the list.
+    if sem:
+        top = sem[0]["score"]
+        sem = [h for h in sem if h["score"] >= top - SEM_SPREAD]
     # Reciprocal rank fusion: notes that rank well in either list rise to the top.
     kw = keyword_search(con, query, limit * 2, folder)
     scores, info = {}, {}
@@ -447,14 +455,34 @@ def remove_all_related() -> int:
     return n
 
 
-def resolve(con, target: str) -> str | None:
-    """Map a [[wikilink]] target to a vault path (by path, file name or title)."""
-    t = target.strip().lower().removesuffix(".md")
+def link_map(con) -> dict[str, str]:
+    """Lookup table for [[wikilink]] targets: path, file name or title -> vault path."""
+    m = {}
     for p, title in con.execute("SELECT path, title FROM docs"):
-        pl = p.lower()[:-3]
-        if pl == t or pl.rsplit("/", 1)[-1] == t or title.lower() == t:
-            return p
-    return None
+        stem = p[:-3].lower()
+        m.setdefault(title.lower(), p)
+        m.setdefault(stem.rsplit("/", 1)[-1], p)
+        m[stem] = p  # full path always wins
+    return m
+
+
+def resolve(lm: dict, target: str) -> str | None:
+    return lm.get(target.strip().lower().removesuffix(".md"))
+
+
+def graph(con) -> dict:
+    """All notes and the links between them (for the web graph view)."""
+    lm = link_map(con)
+    auto = {p: set(json.loads(t)) for p, t in con.execute("SELECT path, targets FROM related")}
+    nodes = [{"id": p, "title": t, "folder": p.split("/")[0] if "/" in p else ""}
+             for p, t in con.execute("SELECT path, title FROM docs")]
+    edges, seen = [], set()
+    for src, dst in con.execute("SELECT src, dst FROM links"):
+        d = resolve(lm, dst)
+        if d and d != src and (src, d) not in seen:
+            seen.add((src, d))
+            edges.append({"s": src, "t": d, "auto": d in auto.get(src, ())})
+    return {"nodes": nodes, "edges": edges}
 
 
 def connections(path: str) -> dict:
@@ -463,19 +491,89 @@ def connections(path: str) -> dict:
     titles = dict(con.execute("SELECT path, title FROM docs"))
     if p not in titles:
         raise ValueError(f"not found: {path}")
-    out_links = sorted({resolve(con, d) or f"(missing) {d}" for (d,) in
+    lm = link_map(con)
+    out_links = sorted({resolve(lm, d) or f"(missing) {d}" for (d,) in
                         con.execute("SELECT dst FROM links WHERE src=?", (p,))})
-    back = set()
-    for src, dst in con.execute("SELECT src, dst FROM links WHERE src != ?", (p,)):
-        if resolve(con, dst) == p:
-            back.add(src)
+    back = sorted({src for src, dst in con.execute("SELECT src, dst FROM links WHERE src != ?", (p,))
+                   if resolve(lm, dst) == p})
     similar = []
     vecs = load_vectors(con)
     if p in vecs:
         similar = [{"path": n, "title": titles.get(n, n), "score": round(sc, 3)}
                    for n, sc in neighbours(vecs, [p], 8, -1.0).get(p, [])]
     return {"note": p, "title": titles[p], "links_to": out_links,
-            "linked_from": sorted(back), "similar": similar}
+            "linked_from": back, "similar": similar}
+
+
+# ---------------------------------------------------------------- web app API
+
+class ApiError(Exception):
+    def __init__(self, code: int, msg: str, extra: dict | None = None):
+        super().__init__(msg); self.code, self.extra = code, extra or {}
+
+
+def web_api(method: str, route: str, q: dict, body: dict) -> dict:
+    """JSON API behind the web app. q = query params, body = JSON body."""
+    arg = lambda k, d=None: (q.get(k) or [d])[0] if k in q else body.get(k, d)
+    if route == "info" and method == "GET":
+        return {"version": VERSION, "meaning": bool(OLLAMA), "autolink": AUTOLINK and bool(OLLAMA),
+                "folders": FOLDERS}
+    if route == "notes" and method == "GET":
+        con = reindex()
+        mt = dict(con.execute("SELECT path, mtime FROM files"))
+        return {"notes": sorted(({"path": p, "title": t, "mtime": mt.get(p, 0)}
+                                 for p, t in con.execute("SELECT path, title FROM docs")),
+                                key=lambda n: n["mtime"], reverse=True)}
+    if route == "note":
+        path = arg("path") or ""
+        p = safe_path(path)
+        if method == "GET":
+            if not p.exists():
+                raise ApiError(404, f"not found: {path}")
+            text = p.read_text(encoding="utf-8", errors="replace")
+            return {"path": rel(p), "title": title_of(text, p), "text": text, "mtime": p.stat().st_mtime}
+        if method == "PUT":  # save; refuses if the file changed since it was opened
+            with _lock:
+                base = body.get("mtime")
+                if p.exists() and base is not None and abs(p.stat().st_mtime - float(base)) > 1e-6:
+                    raise ApiError(409, "This note changed on another device since you opened it.",
+                                   {"text": p.read_text(encoding="utf-8", errors="replace"),
+                                    "mtime": p.stat().st_mtime})
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body.get("text", ""), encoding="utf-8")
+            return {"path": rel(p), "mtime": p.stat().st_mtime}
+        if method == "DELETE":  # move to .trash (same as Obsidian), never hard-delete
+            if not p.exists():
+                raise ApiError(404, f"not found: {path}")
+            dest = VAULT / ".trash" / f"{now():%Y%m%d-%H%M%S}-{p.name}"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with _lock:
+                p.rename(dest)
+            return {"trashed": rel(p)}
+    if route == "new" and method == "POST":
+        folder = (body.get("folder") or "inbox").strip("/")
+        safe_path(folder + "/x")  # validates the folder
+        title = (body.get("title") or "").strip() or (body.get("text") or "Untitled").strip().splitlines()[0][:80]
+        with _lock:
+            p = write_new(folder, title, body.get("text", ""), body.get("tags"))
+        return {"path": rel(p)}
+    if route == "remember" and method == "POST":
+        with _lock:
+            return {"path": rel(do_remember(body["text"], body.get("tags")))}
+    if route == "journal" and method == "POST":
+        with _lock:
+            return {"path": rel(do_journal(body["text"]))}
+    if route == "search" and method == "GET":
+        query = arg("q", "")
+        try:
+            return {"results": search(query, int(arg("n", 20)), arg("folder"), arg("mode", "auto"))}
+        except RuntimeError as e:
+            raise ApiError(503, str(e))
+    if route == "graph" and method == "GET":
+        return graph(reindex())
+    if route == "connections" and method == "GET":
+        return connections(arg("path", ""))
+    raise ApiError(404, f"no such API: {method} /api/{route}")
 
 
 def embed_worker(interval: int = 30) -> None:
@@ -688,6 +786,9 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
     """MCP over HTTP (Streamable HTTP, JSON responses) at /mcp, e.g. on a NAS."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+    from urllib.parse import parse_qs, urlsplit
+    web_dir = Path(__file__).resolve().parent / "web"
+
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body=None, ctype="application/json"):
             data = b"" if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
@@ -695,6 +796,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             if data:
                 self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(data)
 
@@ -706,16 +808,50 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             self._send(401, {"error": "missing or wrong token"})
             return False
 
+        def _body(self):
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            return json.loads(self.rfile.read(n)) if n else {}
+
+        def _api(self, method):
+            u = urlsplit(self.path)
+            if not self._authed():
+                return
+            try:
+                body = self._body() if method in ("POST", "PUT") else {}
+                self._send(200, web_api(method, u.path[len("/api/"):], parse_qs(u.query), body))
+            except ApiError as e:
+                self._send(e.code, {"error": str(e), **e.extra})
+            except (ValueError, KeyError, json.JSONDecodeError) as e:
+                self._send(400, {"error": str(e)})
+
         def do_GET(self):
-            if self.path == "/health":
+            path = urlsplit(self.path).path
+            if path == "/health":
                 return self._send(200, {"ok": True, "vault": str(VAULT)})
-            self._send(405)  # no server-initiated stream; clients fall back to POST only
+            if path.startswith("/api/"):
+                return self._api("GET")
+            if path in ("/", "/index.html"):
+                page = web_dir / "index.html"
+                if page.exists():
+                    return self._send(200, page.read_bytes(), "text/html; charset=utf-8")
+                return self._send(404, b"web/index.html is missing next to brain.py", "text/plain")
+            self._send(404 if path != "/mcp" else 405)  # /mcp: no server-initiated stream
+
+        def do_PUT(self):
+            if urlsplit(self.path).path.startswith("/api/"):
+                return self._api("PUT")
+            self._send(405)
 
         def do_DELETE(self):
+            if urlsplit(self.path).path.startswith("/api/"):
+                return self._api("DELETE")
             self._send(405)
 
         def do_POST(self):
-            if self.path.split("?")[0] != "/mcp":
+            path = urlsplit(self.path).path
+            if path.startswith("/api/"):
+                return self._api("POST")
+            if path != "/mcp":
                 return self._send(404)
             if not self._authed():
                 return
@@ -731,7 +867,8 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             self._send(200, resp) if resp is not None else self._send(202)
 
         def log_message(self, fmt, *args):
-            sys.stderr.write(f"[brain] {self.address_string()} {fmt % args}\n")
+            if os.environ.get("BRAIN_QUIET_LOG") != "1":
+                sys.stderr.write(f"[brain] {self.address_string()} {fmt % args}\n")
 
     if not token and host not in ("127.0.0.1", "localhost"):
         print("WARNING: no --token set; anyone on your network can read and write this brain.", file=sys.stderr)
@@ -740,7 +877,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
         threading.Thread(target=embed_worker, daemon=True).start()
     else:
         print("[brain] BRAIN_OLLAMA not set: keyword search only", file=sys.stderr)
-    print(f"brain MCP server on http://{host}:{port}/mcp  (vault: {VAULT})", file=sys.stderr)
+    print(f"brain web app on http://{host}:{port}/  and MCP on /mcp  (vault: {VAULT})", file=sys.stderr)
     ThreadingHTTPServer((host, port), H).serve_forever()
 
 
