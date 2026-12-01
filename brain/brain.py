@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from array import array
 from pathlib import Path
@@ -54,7 +55,7 @@ AUTOLINK = os.environ.get("BRAIN_AUTOLINK", "1") not in ("0", "false", "no", "")
 LINK_MAX = int(os.environ.get("BRAIN_LINK_MAX", 5))         # links per note
 LINK_MIN = float(os.environ.get("BRAIN_LINK_MIN", 0.62))    # minimum similarity (0-1)
 LINK_QUIET = int(os.environ.get("BRAIN_LINK_QUIET", 120))   # don't touch notes edited this recently (s)
-RELATED_RE = re.compile(r"\n*<!-- brain:related.*?<!-- /brain:related -->\n?", re.S)
+RELATED_RE = re.compile(r"(?:\r?\n)*<!-- brain:related.*?<!-- /brain:related -->\r?\n?", re.S)
 WIKILINK_RE = re.compile(r"\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]")
 
 # Privacy levels. A note's level comes from `private: local|true` in its frontmatter or a private/ folder.
@@ -122,6 +123,17 @@ def parse_tags(tags) -> list[str]:
     if isinstance(tags, str):
         tags = re.split(r"[,\s]+", tags)
     return [t.strip().lstrip("#") for t in tags if t.strip()]
+
+
+def read_raw(p: Path) -> str:
+    """Read a note exactly as stored (keeps Windows \\r\\n line endings)."""
+    with open(p, encoding="utf-8", newline="") as fh:
+        return fh.read()
+
+
+def write_raw(p: Path, text: str) -> None:
+    with open(p, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
 
 
 def text_level(text: str, path: str = "") -> int:
@@ -267,12 +279,21 @@ def hidden_from(con, max_level: int) -> set[str]:
     return {p for p, lv in con.execute("SELECT path, level FROM privacy WHERE level > ?", (max_level,))}
 
 
+MDLINK_RE = re.compile(r"\[([^\]\n]*)\]\(<?([^)>\n]+?\.md)>?(?:#[^)\n]*)?\)")
+
+
 def redact_links(text: str, hidden: set[str], con) -> str:
-    """Hide [[links]] that point at notes the reader isn't allowed to see."""
+    """Hide [[links]] and [text](note.md) links that point at notes the reader isn't allowed to see."""
     if not hidden:
         return text
     lm = link_map(con)
-    return WIKILINK_RE.sub(lambda m: "[[(private note)]]" if resolve(lm, m.group(1)) in hidden else m.group(0), text)
+    text = WIKILINK_RE.sub(lambda m: "[[(private note)]]" if resolve(lm, m.group(1)) in hidden else m.group(0), text)
+
+    def md(m):
+        target = urllib.parse.unquote(m.group(2)).strip().lstrip("./")
+        path = target if target in hidden else resolve(lm, target)
+        return "[(private note)]()" if path in hidden or target in hidden else m.group(0)
+    return MDLINK_RE.sub(md, text)
 
 
 def keyword_search(con, query: str, limit: int, folder: str | None) -> list[dict]:
@@ -362,10 +383,28 @@ def embed_pending(batch: int = 16, log=None) -> list[str]:
     changed = []
     for i in range(0, len(todo), batch):
         group = todo[i:i + batch]
-        texts = [c for *_, cs in group for c in cs]
-        vecs = iter(embed(texts, "document"))  # slow part: outside any transaction
+        try:
+            vecs = iter(embed([c for *_, cs in group for c in cs], "document"))  # slow: outside any transaction
+            per_note = None
+        except urllib.error.HTTPError:
+            # Is it Ollama/the model, or one bad note? If a tiny test works, embed notes one by one
+            # and skip the ones that fail, so a single odd note can't block everything after it.
+            embed(["test"], "document")  # raises if Ollama or the model itself is the problem
+            vecs, per_note = None, {}
+            for p, *_, cs in group:
+                try:
+                    per_note[p] = embed(cs, "document")
+                except urllib.error.HTTPError as e:
+                    per_note[p] = None
+                    if log:
+                        log(f"skipped {p}: Ollama couldn't process it ({e.code}); it's retried when the note changes")
         for p, m, h, cs in group:
-            vs = [next(vecs) for _ in cs]
+            if per_note is not None and per_note.get(p) is None:
+                con.execute("DELETE FROM chunks WHERE path=?", (p,))
+                con.execute("DELETE FROM notevecs WHERE path=?", (p,))
+                con.execute("INSERT OR REPLACE INTO emb_files VALUES(?,?,?,?)", (p, m, EMBED_MODEL, h))
+                continue
+            vs = per_note[p] if per_note is not None else [next(vecs) for _ in cs]
             con.execute("DELETE FROM chunks WHERE path=?", (p,))
             con.executemany("INSERT INTO chunks VALUES(?,?,?,?)",
                             [(p, j, c, v.tobytes()) for j, (c, v) in enumerate(zip(cs, vs))])
@@ -484,19 +523,20 @@ def write_related(con, path: str, targets: list[str], force: bool = False) -> st
     st = p.stat()
     if not force and time.time() - max(st.st_mtime, st.st_ctime) < LINK_QUIET:
         return "busy"  # someone may be editing it right now; try again later
-    text = p.read_text(encoding="utf-8", errors="replace")
-    if re.search(r"^autolink:\s*(false|no|off)\s*$", text, re.M | re.I):
+    text = read_raw(p)
+    nl = "\r\n" if "\r\n" in text else "\n"   # write the Related section in the note's own line endings
+    if re.search(r"^autolink:\s*(false|no|off)\s*\r?$", text, re.M | re.I):
         targets = []
         status = "optout"
     else:
         status = "written"
-    body = RELATED_RE.sub("", text).rstrip("\n") + "\n"
-    new = body.rstrip("\n") + related_block(con, targets) if targets else body
+    body = RELATED_RE.sub("", text).rstrip("\r\n") + nl
+    new = body.rstrip("\r\n") + related_block(con, targets).replace("\n", nl) if targets else body
     if new == text:
         return "same" if status == "written" else status
     if p.stat().st_mtime != st.st_mtime:
         return "busy"  # changed while we were working
-    p.write_text(new, encoding="utf-8")
+    write_raw(p, new)
     return status
 
 
@@ -640,17 +680,21 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             # "locked" = privacy comes from the private/ folder or a private tag, not the menu
             locked = lvl == PRIVATE and text_level(re.sub(r"^private:.*$", "", text, flags=re.M), rel(p)) == PRIVATE
             return {"path": rel(p), "title": title_of(text, p), "text": text, "mtime": p.stat().st_mtime,
-                    "level": lvl, "locked": locked}
+                    "level": lvl, "locked": locked, "hash": content_hash(text)}
         if method == "PUT":  # save; refuses if the file changed since it was opened
             with _lock:
                 base = body.get("mtime")
-                if p.exists() and base is not None and abs(p.stat().st_mtime - float(base)) > 1e-6:
+                changed = p.exists() and base is not None and abs(p.stat().st_mtime - float(base)) > 1e-6
+                if changed and body.get("hash"):
+                    # If only the automatic Related section changed since it was opened, it's not a real conflict.
+                    changed = content_hash(p.read_text(encoding="utf-8", errors="replace")) != body["hash"]
+                if changed:
                     raise ApiError(409, "This note changed on another device since you opened it.",
                                    {"text": p.read_text(encoding="utf-8", errors="replace"),
                                     "mtime": p.stat().st_mtime})
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(body.get("text", ""), encoding="utf-8")
-            return {"path": rel(p), "mtime": p.stat().st_mtime}
+            return {"path": rel(p), "mtime": p.stat().st_mtime, "hash": content_hash(body.get("text", ""))}
         if method == "DELETE":  # move to .trash (same as Obsidian), never hard-delete
             if not p.exists():
                 raise ApiError(404, f"not found: {path}")
@@ -842,7 +886,9 @@ def chat_stream(messages: list[dict], want: str = "auto"):
         backends = [b for b in backends if b["name"] == want] or backends
     chosen = None
     for b in backends:
-        st = backend_status(b, fresh=True)
+        hit = _health.get(b["name"])
+        recently_down = hit and not hit[1]["up"] and time.time() - hit[0] < 10
+        st = hit[1] if recently_down else backend_status(b, fresh=True)  # skip a 2 s wait on a PC we know is off
         if st["up"]:
             chosen = dict(b, model=st["model"])
             break
@@ -853,11 +899,11 @@ def chat_stream(messages: list[dict], want: str = "auto"):
     yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"]}
 
     history = [{"role": m["role"], "content": str(m.get("content", ""))[:8000]}
-               for m in messages[-12:] if m.get("role") in ("user", "assistant")]
+               for m in messages[-12:] if m.get("role") in ("user", "assistant") and str(m.get("content", "")).strip()]
     system, sources = build_context(history, chosen["budget"])
     if sources:
         yield {"type": "sources", "items": sources}
-    if chosen["no_think"] and history and history[-1]["role"] == "user":
+    if chosen["no_think"] and "qwen3" in chosen["model"].lower() and history and history[-1]["role"] == "user":
         history[-1] = {"role": "user", "content": history[-1]["content"] + " /no_think"}
     convo = [{"role": "system", "content": system}] + history
     use_tools = chosen["tools"]
@@ -933,8 +979,9 @@ def save_chat(messages: list[dict], title: str | None = None) -> Path:
     title = (title or first.strip().splitlines()[0])[:70]
     body = "\n\n".join(f'**{"You" if m["role"] == "user" else "AI"}:** {m["content"].strip()}'
                        for m in messages if m.get("role") in ("user", "assistant") and m.get("content"))
+    # The chat may quote 🏠 local notes, so a saved chat is local-AI-only too (never shown to cloud AI).
     with _lock:
-        return write_new("notes/chats", title, body, ["chat"])
+        return write_new("notes/chats", title, body, ["chat"], "local" if CHAT_LEVEL >= LOCAL else None)
 
 
 STATUS_FILE = INDEX.parent / "worker.json"
@@ -1064,9 +1111,9 @@ def task_lines(text: str):
     code blocks and the automatic Related section (same order the web app renders)."""
     lines = text.split("\n")
     start = 0
-    if lines and lines[0] == "---":
+    if lines and lines[0].rstrip("\r") == "---":
         for j in range(1, len(lines)):
-            if lines[j] == "---":
+            if lines[j].rstrip("\r") == "---":
                 start = j + 1
                 break
     fence = in_related = False
@@ -1083,7 +1130,7 @@ def task_lines(text: str):
             continue
         if fence or in_related:
             continue
-        m = TASK_RE.match(ln)
+        m = TASK_RE.match(ln.rstrip("\r"))
         if m:
             yield i, idx, m.group(2) != " ", m.group(4)
             idx += 1
@@ -1117,7 +1164,7 @@ def list_tasks(include_done: bool = False, max_level: int = OWNER) -> list[dict]
 
 def toggle_task(path: str, index: int, expect: str | None = None, done: bool | None = None) -> dict:
     p = safe_path(path)
-    text = p.read_text(encoding="utf-8")
+    text = read_raw(p)
     lines = text.split("\n")
     for line_no, idx, is_done, t in task_lines(text):
         if idx != index:
@@ -1125,12 +1172,13 @@ def toggle_task(path: str, index: int, expect: str | None = None, done: bool | N
         if expect is not None and DONE_RE.sub("", t).strip() != DONE_RE.sub("", expect).strip():
             raise ApiError(409, "That task changed since the page loaded. Reload and try again.")
         new_done = (not is_done) if done is None else done
-        m = TASK_RE.match(lines[line_no])
+        cr = "\r" if lines[line_no].endswith("\r") else ""  # keep Windows line endings
+        m = TASK_RE.match(lines[line_no].rstrip("\r"))
         body = DONE_RE.sub("", m.group(4)).rstrip()
         if new_done:
             body += f" ✅ {now():%Y-%m-%d}"
-        lines[line_no] = m.group(1) + ("x" if new_done else " ") + m.group(3) + body
-        p.write_text("\n".join(lines), encoding="utf-8")
+        lines[line_no] = m.group(1) + ("x" if new_done else " ") + m.group(3) + body + cr
+        write_raw(p, "\n".join(lines))
         return {"path": rel(p), "index": index, "done": new_done, "mtime": p.stat().st_mtime}
     raise ApiError(404, "task not found")
 
@@ -1330,18 +1378,26 @@ def week_review(offset: int = 0) -> dict:
 
 def save_review(offset: int = 0, reflection: str = "") -> Path:
     r = week_review(offset)
+    lv = levels(reindex())
+    # Leave out anything from 🔒 private notes; if 🏠 local notes are mentioned, the review is local-only too.
+    r["done"] = [t for t in r["done"] if lv.get(t["path"], 0) < PRIVATE]
+    r["overdue"] = [t for t in r["overdue"] if lv.get(t["path"], 0) < PRIVATE]
+    r["new"] = [n for n in r["new"] if n["level"] < PRIVATE]
+    used = [lv.get(t["path"], 0) for t in r["done"] + r["overdue"]] + [n["level"] for n in r["new"]]
+    privacy = "local" if LOCAL in used else None
     link = lambda path, title: f"[[{path[:-3]}|{title}]]"
     lines = [f"# Weekly review {r['week']}", "", f"{r['start']} → {r['end']}", ""]
     if reflection.strip():
         lines += ["## Reflection", "", reflection.strip(), ""]
     lines += ["## Done", ""] + ([f"- ✔ {t['text']} ({link(t['path'], t['title'])})" for t in r["done"]] or ["- (nothing ticked off)"])
-    lines += ["", "## New notes", ""] + ([f"- {link(n['path'], n['title'])}" for n in r["new"] if n["level"] < PRIVATE] or ["- (none)"])
+    lines += ["", "## New notes", ""] + ([f"- {link(n['path'], n['title'])}" for n in r["new"]] or ["- (none)"])
     if r["overdue"]:
         lines += ["", "## Still overdue", ""] + [f"- {t['text']} ({link(t['path'], t['title'])})" for t in r["overdue"]]
     lines += ["", f"Journal: {len(r['journal_days'])}/7 days · {r['edited']} notes edited · {r['open']} tasks open", ""]
     p = VAULT / "journal" / f"{r['week']}-review.md"
     p.parent.mkdir(parents=True, exist_ok=True)
-    head = frontmatter(title=f"Weekly review {r['week']}", created=now().isoformat(timespec="seconds"), tags=["review"])
+    head = frontmatter(title=f"Weekly review {r['week']}", created=now().isoformat(timespec="seconds"), tags=["review"],
+                       private=privacy)
     p.write_text(head + "\n" + "\n".join(lines), encoding="utf-8")
     return p
 
@@ -1611,6 +1667,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     from urllib.parse import parse_qs, urlsplit
+    MAX_BODY = 20 * 2**20  # 20 MB is far more than any note
     web_dir = Path(__file__).resolve().parent / "web"
 
     class H(BaseHTTPRequestHandler):
@@ -1634,6 +1691,8 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
 
         def _body(self):
             n = int(self.headers.get("Content-Length", 0) or 0)
+            if n > MAX_BODY:
+                raise ValueError(f"request too large (over {MAX_BODY // 2**20} MB)")
             return json.loads(self.rfile.read(n)) if n else {}
 
         def _api(self, method):
@@ -1712,7 +1771,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             else:
                 return
             try:
-                msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                msg = self._body()
             except (ValueError, json.JSONDecodeError):
                 return self._send(400, {"jsonrpc": "2.0", "id": None,
                                         "error": {"code": -32700, "message": "parse error"}})

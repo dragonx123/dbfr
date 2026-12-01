@@ -55,6 +55,8 @@ class FakeAI(BaseHTTPRequestHandler):
         if self.path == "/api/show":
             return self._json(200, {})
         if self.path == "/api/embed":
+            if any("POISON" in t for t in body["input"]):  # imitate a note Ollama can't process
+                return self._json(500, {"error": "can't embed this"})
             return self._json(200, {"embeddings": [fake_vec(t) for t in body["input"]]})
         if self.path == "/v1/chat/completions":
             CHAT_LOG.append(body)
@@ -227,6 +229,31 @@ class TestPrivacy(VaultTest):
         con = json.dumps(b.connections("notes/gpu.md", max_level=b.PUBLIC))
         self.assertFalse(any(x in con for x in ("diary", "bank", "health", "tagged")))
 
+    def test_markdown_links_to_hidden_notes_are_redacted(self):
+        b = self.brain
+        write(self.vault, "notes/md.md", "# MD\nsee [my diary](notes/diary.md) and [gpu](notes/gpu.md) and [h](./private/health.md)")
+        out = b.call_tool("read_note", {"path": "notes/md.md"}, b.PUBLIC)
+        self.assertNotIn("diary.md", out)
+        self.assertNotIn("health.md", out)
+        self.assertIn("[gpu](notes/gpu.md)", out)
+
+    def test_saved_chat_and_review_dont_leak(self):
+        b = self.brain
+        chat = b.save_chat([{"role": "user", "content": "what's my PIN hint"}, {"role": "assistant", "content": "zebra"}])
+        self.assertEqual(b.text_level(chat.read_text(), b.rel(chat)), b.LOCAL)  # cloud AI can't see it
+        write(self.vault, "notes/diary.md", "---\nprivate: true\n---\n# Diary\n- [ ] secret flamingo errand\n")
+        write(self.vault, "notes/pub2.md", "# Chores\n- [ ] wash car\n")
+        for path in ("notes/diary.md", "notes/pub2.md"):
+            t = b.list_tasks(max_level=b.OWNER)
+            t = next(x for x in t if x["path"] == path)
+            b.toggle_task(path, t["index"], t["raw"])
+        review = b.save_review(0)
+        text = review.read_text()
+        self.assertNotIn("flamingo", text)   # tasks from 🔒 private notes are left out
+        self.assertIn("wash car", text)
+        # the review mentions 🏠 local notes (bank.md is new this week), so it's local-only itself
+        self.assertEqual(b.text_level(text, b.rel(review)), b.LOCAL)
+
     def test_autolinks_never_point_to_more_private_notes(self):
         b = self.brain
         b.embed_pending()
@@ -266,6 +293,28 @@ class TestAutolink(VaultTest):
         b.autolink(b.embed_pending())
         self.assertNotIn("brain:related", (self.vault / "notes/a.md").read_text())
 
+    def test_automatic_links_keep_windows_line_endings(self):
+        b = self.brain
+        (self.vault / "notes").mkdir(exist_ok=True)
+        (self.vault / "notes/a.md").write_bytes(b"# PC\r\nnvidia graphics card\r\n")
+        write(self.vault, "notes/b.md", "# GPU driver\ngraphics card driver")
+        b.autolink(b.embed_pending())
+        data = (self.vault / "notes/a.md").read_bytes()
+        self.assertIn(b"brain:related", data)
+        self.assertEqual(data.count(b"\r\n"), data.count(b"\n"))
+        self.assertEqual(b.autolink(b.embed_pending()), 0)  # still stable, no rewrite loop
+
+    def test_one_bad_note_does_not_block_the_rest(self):
+        b = self.brain
+        write(self.vault, "notes/a.md", "# PC\nnvidia graphics card")
+        write(self.vault, "notes/bad.md", "# Bad\nPOISON")
+        write(self.vault, "notes/b.md", "# GPU driver\ngraphics card driver")
+        changed = b.embed_pending()
+        self.assertEqual(sorted(changed), ["notes/a.md", "notes/b.md"])
+        self.assertEqual(b.embed_pending(), [])  # the bad note isn't retried forever
+        write(self.vault, "notes/bad.md", "# Bad\nfixed now")
+        self.assertEqual(b.embed_pending(), ["notes/bad.md"])  # but it is when it changes
+
     def test_quiet_period_skips_recently_edited(self):
         b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_LINK_QUIET="600")
         write(self.vault, "notes/a.md", "# PC\nnvidia graphics card")
@@ -300,6 +349,16 @@ class TestTasks(VaultTest):
             b.toggle_task("notes/w.md", t["index"], "something else")
         b.toggle_task("notes/w.md", t["index"], "after code", done=False)
         self.assertIn("- [ ] after code\n", (self.vault / "notes/w.md").read_text())
+
+    def test_toggle_keeps_windows_line_endings(self):
+        b = self.brain
+        (self.vault / "notes").mkdir(exist_ok=True)
+        (self.vault / "notes/win.md").write_bytes(b"---\r\ntitle: Win\r\n---\r\n# Win\r\n- [ ] one\r\n- [ ] two\r\n")
+        t = next(x for x in b.list_tasks() if x["raw"] == "two")
+        b.toggle_task("notes/win.md", t["index"], t["raw"])
+        data = (self.vault / "notes/win.md").read_bytes()
+        self.assertIn(b"- [x] two \xe2\x9c\x85", data)
+        self.assertEqual(data.count(b"\r\n"), data.count(b"\n"))  # every line still ends in \r\n
 
     def test_add_task_and_today(self):
         b = self.brain
@@ -422,10 +481,33 @@ class TestServer(VaultTest):
         self.assertEqual(self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# A", "mtime": mtime}, "PUT")[0], 200)
         self.assertEqual(self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# B", "mtime": mtime}, "PUT")[0], 409)
 
+    def test_save_after_only_automatic_links_changed(self):
+        _, note = self.call("/api/note?path=notes/pub.md", "owner-token")
+        n = json.loads(note)
+        time.sleep(0.01)
+        # the NAS adds its Related section while the note is open in the browser
+        p = self.vault / "notes/pub.md"
+        p.write_text(p.read_text() + "\n<!-- brain:related -->\n## Related\n- [[x]]\n<!-- /brain:related -->\n")
+        ok = self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# Public\nedited", "mtime": n["mtime"], "hash": n["hash"]}, "PUT")
+        self.assertEqual(ok[0], 200)
+        # a real edit from elsewhere is still a conflict
+        p.write_text("# Public\nchanged on phone")
+        bad = self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# mine", "mtime": n["mtime"], "hash": json.loads(ok[1])["hash"]}, "PUT")
+        self.assertEqual(bad[0], 409)
+
+    def test_huge_request_refused(self):
+        try:
+            code, _ = self.call("/api/new", "owner-token", {"text": "x" * (21 * 2**20)}, "POST")
+        except urllib.error.URLError:
+            code = "connection closed"  # the server refused without reading the whole upload: also fine
+        self.assertIn(code, (400, "connection closed"))
+        self.assertEqual(list((self.vault / "inbox").glob("*.md")), [])  # nothing was saved
+
     def test_chat_streams_and_never_sends_private_notes(self):
         CHAT_LOG.clear()
         code, out = self.call("/api/chat", "owner-token",
-                              {"messages": [{"role": "user", "content": "graphics card zebra flamingo"}]})
+                              {"messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": ""},
+                                            {"role": "user", "content": "graphics card zebra flamingo"}]})
         self.assertEqual(code, 200)
         events = [json.loads(l[5:]) for l in out.splitlines() if l.startswith("data:")]
         self.assertEqual(events[0]["type"], "backend")
@@ -433,6 +515,7 @@ class TestServer(VaultTest):
         system = CHAT_LOG[-1]["messages"][0]["content"]
         self.assertIn("zebra", system)          # local notes are fine for local AI
         self.assertNotIn("flamingo", system)    # private notes never go to any AI
+        self.assertTrue(all(m["content"] for m in CHAT_LOG[-1]["messages"]))  # no empty messages sent
 
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")

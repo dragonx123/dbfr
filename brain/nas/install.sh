@@ -129,16 +129,17 @@ if [ "$KEEP" = no ]; then
   umask 077
   cat > "$ENV" <<EOF
 # Brain settings, written by install.sh on $(date). Run the installer again to change them.
-BRAIN_PATH=$BRAIN_PATH
-PUID=$PUID
-PGID=$PGID
-TZ=$TZ
-BRAIN_TOKEN=$BRAIN_TOKEN
-BRAIN_LOCAL_AI_TOKEN=$BRAIN_LOCAL_AI_TOKEN
-BRAIN_CHAT_PC_URL=$BRAIN_CHAT_PC_URL
-BRAIN_CHAT_NAS_MODEL=$BRAIN_CHAT_NAS_MODEL
-BRAIN_WOL_MAC=$BRAIN_WOL_MAC
-BRAIN_WOL_BROADCAST=$BRAIN_WOL_BROADCAST
+BRAIN_PATH="$BRAIN_PATH"
+PUID="$PUID"
+PGID="$PGID"
+TZ="$TZ"
+BRAIN_TOKEN="$BRAIN_TOKEN"
+BRAIN_LOCAL_AI_TOKEN="$BRAIN_LOCAL_AI_TOKEN"
+BRAIN_CHAT_PC_URL="$BRAIN_CHAT_PC_URL"
+BRAIN_CHAT_NAS_MODEL="$BRAIN_CHAT_NAS_MODEL"
+BRAIN_WOL_MAC="$BRAIN_WOL_MAC"
+BRAIN_WOL_BROADCAST="$BRAIN_WOL_BROADCAST"
+BRAIN_PORT="${BRAIN_PORT:-8765}"
 EOF
   umask 022
   ok "Settings saved to $ENV (only root can read it)"
@@ -150,6 +151,28 @@ cp "$SCRIPT_DIR/docker-compose.yml" "$DATA/docker-compose.yml"
 chown "$PUID:$PGID" "$BRAIN_PATH/.stignore" 2>/dev/null || true
 # The brain server writes its index into .brain/ as your user.
 mkdir -p "$BRAIN_PATH/.brain" && chown -R "$PUID:$PGID" "$BRAIN_PATH/.brain" 2>/dev/null || true
+
+# ------------------------------------------------------------------ ports
+# Is something other than the brain already using a port we need?
+port_user() {  # prints "brain" if one of our containers has it, "other" if something else, nothing if free
+  _who=$(docker ps --filter "publish=$1" --format '{{.Names}}' 2>/dev/null | head -n1)
+  case "$_who" in brain-*) echo brain; return ;; "") ;; *) echo other; return ;; esac
+  # Read the kernel's own port tables (always there, unlike ss/netstat): TCP listening = state 0A.
+  _hex=$(printf '%04X' "$1")
+  if cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v p="$_hex" 'NR>0 && $4=="0A" {split($2,a,":"); if (a[2]==p) f=1} END {exit !f}' \
+     || cat /proc/net/udp /proc/net/udp6 2>/dev/null | awk -v p="$_hex" '$2 ~ ":" {split($2,a,":"); if (a[2]==p) f=1} END {exit !f}'; then
+    echo other
+  fi
+}
+for P in "${BRAIN_PORT:-8765}" 8384 22000; do
+  [ "$(port_user "$P")" = other ] || continue
+  case "$P" in
+    8384|22000) die "Port $P is already used on the NAS, probably by another Syncthing (e.g. from the App Center).
+  Stop or uninstall that one first (the brain brings its own), then run this again." ;;
+    *) die "Port $P is already used by another app on the NAS.
+  Pick another port: add  BRAIN_PORT=\"8766\"  to $ENV  and run this again." ;;
+  esac
+done
 
 # ------------------------------------------------------------------ start
 say ""

@@ -635,15 +635,15 @@ function renderNote(conflict) {
     $("#privSel").onchange = async e => {
       const text = setPrivacyText(n.text, e.target.value);
       try {
-        await api("PUT", "note", { path: n.path, text, mtime: n.mtime });
+        await api("PUT", "note", { path: n.path, text, mtime: n.mtime, hash: n.hash });
         toast({ normal: "Visible to AI again", local: "Now only local AI can see this", private: "Now private: no AI can see this" }[e.target.value]);
         await loadNotes(); showNote(n.path);
       } catch (err) { if (err.status === 409) toast("Changed on another device; reloaded."), showNote(n.path); else if (err.message !== "auth") toast(err.message); }
     };
   }
   if (conflict) {
-    $("#takeTheirs").onclick = () => { S.current = { ...n, text: conflict.text, mtime: conflict.mtime }; S.dirty = false; S.editing = false; renderNote(); };
-    $("#keepMine").onclick = () => { S.current = { ...n, mtime: conflict.mtime }; save(); };
+    $("#takeTheirs").onclick = () => showNote(n.path);
+    $("#keepMine").onclick = () => { S.current = { ...n, mtime: conflict.mtime, hash: null }; save(); };
   }
   $("#delBtn").onclick = async () => {
     if (!confirm(`Move “${n.title}” to the trash?\n(It goes to the .trash folder and can be restored from there.)`)) return;
@@ -656,8 +656,8 @@ async function save() {
   const n = S.current, text = $("#editor").value;
   setStatus("Saving…");
   try {
-    const r = await api("PUT", "note", { path: n.path, text, mtime: n.mtime });
-    S.current = { ...n, text, mtime: r.mtime }; S.dirty = false; setStatus("Saved", "ok");
+    const r = await api("PUT", "note", { path: n.path, text, mtime: n.mtime, hash: n.hash });
+    S.current = { ...n, text, mtime: r.mtime, hash: r.hash }; S.dirty = false; setStatus("Saved", "ok");
     loadNotes();
   } catch (e) {
     if (e.status === 409) { renderNote({ text: e.data.text, mtime: e.data.mtime, mine: text }); }
@@ -947,8 +947,10 @@ async function showReview(offset = 0) {
     catch (e) { if (e.message !== "auth") toast(e.message); }
   };
   $("#aiReview") && ($("#aiReview").onclick = () => {
-    CHAT.pending = `Review my week (${r.start} to ${r.end}). I finished ${r.done.length} tasks: ${r.done.map(t => t.text).join("; ") || "none"}. ` +
-      `Overdue: ${r.overdue.map(t => t.text).join("; ") || "none"}. I journaled ${r.journal_days.length} of 7 days. ` +
+    const shareable = l => l.filter(t => levelOf(t.path) < 2);  // 🔒 private notes never go to any AI
+    const done = shareable(r.done), over = shareable(r.overdue);
+    CHAT.pending = `Review my week (${r.start} to ${r.end}). I finished ${done.length} tasks: ${done.map(t => t.text).join("; ") || "none"}. ` +
+      `Overdue: ${over.map(t => t.text).join("; ") || "none"}. I journaled ${r.journal_days.length} of 7 days. ` +
       `Give me a short, honest review and 3 priorities for next week.`;
     go("#chat");
   });
