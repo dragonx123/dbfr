@@ -1,0 +1,72 @@
+# 🧠 Brain
+
+A local-first second brain for you **and** your AI. Plain Markdown files in a folder — no server, no account, no lock-in. Sync it to any device, open it in any editor, and plug it into AI apps over MCP.
+
+```
+brain/
+  inbox/     quick captures, sort later
+  notes/     your real notes (make any subfolders you like)
+  memory/    short facts the AI should always know about you
+  journal/   one file per day, timestamped lines
+  brain.py   the tool (Python 3.9+, zero dependencies)
+```
+
+## Quick start
+
+```bash
+cd brain
+python3 brain.py init
+python3 brain.py add "Idea: solar-powered bird feeder" --tags ideas
+python3 brain.py remember "I prefer short answers with code examples"
+python3 brain.py journal "Set up my brain today"
+python3 brain.py search bird
+python3 brain.py recent
+```
+
+Tip: add an alias, e.g. `alias brain="python3 ~/brain/brain.py"`. To keep the vault somewhere else, set `BRAIN_DIR=~/path/to/vault`.
+
+## Connect your AI (MCP)
+
+`brain.py mcp` is an MCP server. The AI gets these tools: `search_brain`, `read_note`, `write_note`, `append_note`, `remember`, `list_recent`, `journal`.
+
+**Claude Code**
+```bash
+claude mcp add brain -- python3 /full/path/to/brain/brain.py mcp
+```
+
+**Claude Desktop / LM Studio / other MCP apps** — add to the app's MCP config (`claude_desktop_config.json`, `mcp.json`, …):
+```json
+{
+  "mcpServers": {
+    "brain": { "command": "python3", "args": ["/full/path/to/brain/brain.py", "mcp"] }
+  }
+}
+```
+(On Windows use `"python"` and a path like `C:\\Users\\you\\brain\\brain.py`.)
+
+Fully-local option: LM Studio or any MCP-capable client running a local model (via Ollama, llama.cpp, etc.) can use the same config, so nothing ever leaves your machine.
+
+## Sync across devices
+
+Pick one — the brain is just a folder, so they all work:
+
+| Method | Good for | Setup |
+|---|---|---|
+| **Git** (built in) | PCs/laptops, full history | Make a **private** repo, then `git init && git remote add origin <url>` in the vault; run `brain sync` whenever (or on a timer). |
+| **Syncthing** | Fully local, no cloud, phone ↔ PC | Share the folder between devices in Syncthing. |
+| **iCloud / Dropbox / OneDrive** | Easiest | Put the vault inside the synced folder and set `BRAIN_DIR`. |
+
+On your phone, open the folder with **Obsidian** (or any Markdown app) to read and write notes; the search index rebuilds automatically on each device.
+
+`brain sync` commits, pulls (rebase), and pushes. If two devices edit the same line it stops and leaves everything intact instead of guessing. Memories and notes are one-file-each to keep conflicts rare.
+
+Auto-sync every 15 min (Linux/macOS cron):
+```
+*/15 * * * * python3 /full/path/to/brain/brain.py sync >/dev/null 2>&1
+```
+
+## Privacy
+
+- Everything is plain text on your disk. The search index (`.brain/`) is local and git-ignored.
+- The MCP server can only read/write inside the vault folder.
+- If you use git, keep the repo **private** — it's your brain.
