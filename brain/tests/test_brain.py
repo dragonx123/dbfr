@@ -163,6 +163,52 @@ class TestNotes(VaultTest):
         self.assertEqual(self.brain.rel(dest).split("/")[:2], ["notes", "projects"])
 
 
+# ------------------------------------------------------------------ Obsidian
+
+
+class TestObsidian(VaultTest):
+    env = {"BRAIN_PUBLIC_URL": "http://192.168.1.20:8765"}
+
+    def test_setup_keeps_existing_settings_and_installs_plugin(self):
+        b = self.brain
+        o = self.vault / ".obsidian"
+        o.mkdir()
+        (o / "app.json").write_text(json.dumps({"newFileLocation": "current", "userIgnoreFilters": ["archive/"]}))
+        (o / "community-plugins.json").write_text(json.dumps(["dataview"]))
+        b.setup_obsidian()
+        app = json.loads((o / "app.json").read_text())
+        self.assertEqual(app["newFileLocation"], "current")             # the user's choice stays
+        self.assertEqual(app["newFileFolderPath"], "inbox")             # missing settings are filled in
+        self.assertEqual(app["userIgnoreFilters"][0], "archive/")
+        self.assertEqual(json.loads((o / "community-plugins.json").read_text()), ["dataview", "brain"])
+        self.assertTrue((o / "plugins/brain/main.js").exists())
+        data = json.loads((o / "plugins/brain/data.json").read_text())
+        self.assertEqual(data["url"], "http://192.168.1.20:8765")
+        self.assertEqual(data["token"], "")                            # never written into the vault
+        self.assertEqual(b.setup_obsidian(), [])                        # running again changes nothing
+        self.assertFalse(any(b.rel(p).startswith("templates/") for p in b.all_notes()))
+
+    def test_today_note(self):
+        b = self.brain
+        b.add_task("Water plants", b.now().date().isoformat())
+        self.assertTrue(b.write_today_note())
+        text = (self.vault / "Today.md").read_text()
+        self.assertIn("Water plants", text)
+        self.assertNotIn("- [ ]", text)                    # not a second copy of the task
+        self.assertFalse(b.write_today_note())             # unchanged → not rewritten (no sync churn)
+        self.assertNotIn("Today.md", [b.rel(p) for p in b.all_notes()])
+        (self.vault / "Today.md").write_text("# My own page")
+        self.assertFalse(b.write_today_note())             # a Today.md you wrote is never replaced
+        self.assertEqual((self.vault / "Today.md").read_text(), "# My own page")
+
+    def test_keyword_search_ignores_filler_words(self):
+        b = self.brain
+        write(self.vault, "notes/gpu.md", "# GPU\nMy RTX 4070 Super")
+        write(self.vault, "notes/trip.md", "# Trip\nWhat do I have to pack? I have no idea.")
+        hits = [h["path"] for h in b.search("what do I have for a GPU", mode="keyword")]
+        self.assertEqual(hits, ["notes/gpu.md"])
+
+
 # ------------------------------------------------------------------ privacy
 
 
@@ -465,6 +511,19 @@ class TestServer(VaultTest):
         self.assertEqual(self.call("/api/notes", "owner-token")[0], 200)
         self.assertEqual(self.mcp_search("wrong")[0], 401)
         self.assertEqual(self.call("/api/note?path=../../etc/passwd", "owner-token")[0], 400)
+
+    def test_obsidian_app_may_call_api_but_other_sites_may_not(self):
+        def preflight(origin):
+            req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/chat", method="OPTIONS",
+                                         headers={"Origin": origin, "Access-Control-Request-Method": "POST"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, r.headers.get("Access-Control-Allow-Origin")
+            except urllib.error.HTTPError as e:
+                return e.code, e.headers.get("Access-Control-Allow-Origin")
+        self.assertEqual(preflight("app://obsidian.md"), (204, "app://obsidian.md"))
+        self.assertEqual(preflight("capacitor://localhost")[0], 204)
+        self.assertEqual(preflight("https://evil.example"), (403, None))
 
     def test_mcp_clearance_by_token(self):
         _, cloud = self.mcp_search("owner-token")

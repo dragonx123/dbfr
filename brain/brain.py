@@ -36,7 +36,7 @@ VAULT = Path(os.environ.get("BRAIN_DIR", Path(__file__).resolve().parent)).expan
 FOLDERS = ["inbox", "notes", "memory", "journal"]
 INDEX = VAULT / ".brain" / "index.db"
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"}
-VERSION = "0.6.0"
+VERSION = "0.8.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -170,11 +170,37 @@ def write_new(folder: str, title: str, body: str, tags=None, privacy=None) -> Pa
 
 
 # The brain's own files, when the app lives inside the vault (as on the NAS): not notes.
-APP_MARKERS = {"nas": "install.sh", "web": "index.html", "tests": "test_brain.py"}
+APP_MARKERS = {"nas": "install.sh", "web": "index.html", "tests": "test_brain.py", "obsidian": "manifest.json"}
+
+
+TODAY_NOTE = "Today.md"                 # written by the brain for Obsidian; not a note itself
+GENERATED = "brain: generated"
+
+
+def obsidian_templates() -> str | None:
+    """The folder Obsidian keeps note templates in (templates aren't notes)."""
+    try:
+        return json.loads((VAULT / ".obsidian" / "templates.json").read_text()).get("folder", "").strip("/") or None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def is_generated(p: Path) -> bool:
+    try:
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            return GENERATED in fh.read(300)
+    except OSError:
+        return False
 
 
 def is_app_file(root: Path, name: str, is_dir: bool) -> bool:
-    if root != VAULT or not (VAULT / "brain.py").exists():
+    if root != VAULT:
+        return False
+    if is_dir and name == obsidian_templates():
+        return True
+    if not is_dir and name == TODAY_NOTE and is_generated(VAULT / name):
+        return True
+    if not (VAULT / "brain.py").exists():
         return False
     if is_dir:
         return name in APP_MARKERS and (VAULT / name / APP_MARKERS[name]).exists()
@@ -296,8 +322,16 @@ def redact_links(text: str, hidden: set[str], con) -> str:
     return MDLINK_RE.sub(md, text)
 
 
+STOPWORDS = set("""a an and are as at be but by can could did do does for from had has have how i if in is it its
+me my of on or our should so than that the their them then there these they this to us was we were what when where
+which who why will with would you your about any all am been being into just more most no not only other some such
+tell know get got want please""".split())
+
+
 def keyword_search(con, query: str, limit: int, folder: str | None) -> list[dict]:
     terms = re.findall(r"\w+", query)
+    meaningful = [t for t in terms if t.lower() not in STOPWORDS]
+    terms = meaningful or terms  # "what do I have" → "have"... unless it's all filler
     if not terms:
         return []
     fts = " OR ".join(f'"{t}"*' for t in terms)
@@ -1075,6 +1109,142 @@ def do_init() -> str:
     return f"Brain ready at {VAULT}"
 
 
+# ---------------------------------------------------------------- Obsidian
+
+def setup_obsidian() -> list[str]:
+    """Give the vault a sensible Obsidian setup. Only fills in settings that aren't there yet,
+    so an existing Obsidian configuration is never overwritten. Returns what was changed."""
+    o = VAULT / ".obsidian"
+    o.mkdir(exist_ok=True)
+    changed = []
+
+    def merge(name, defaults, lists=()):
+        p = o / name
+        try:
+            cur = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        except (OSError, ValueError):
+            return  # a file we can't read is left alone
+        if not isinstance(cur, dict):
+            return
+        before = json.dumps(cur, sort_keys=True)
+        for k, v in defaults.items():
+            if k in lists:
+                cur[k] = list(cur.get(k) or []) + [x for x in v if x not in (cur.get(k) or [])]
+            elif isinstance(v, dict) and isinstance(cur.get(k), dict):
+                cur[k] = {**v, **cur[k]}
+            elif k not in cur:
+                cur[k] = v
+        if json.dumps(cur, sort_keys=True) != before:
+            p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+            changed.append(f".obsidian/{name}")
+
+    hide = ["templates/"] + (["nas/", "web/", "tests/", "README.md", "brain.py"] if (VAULT / "brain.py").exists() else [])
+    merge("app.json", {"newFileLocation": "folder", "newFileFolderPath": "inbox", "attachmentFolderPath": "attachments",
+                       "alwaysUpdateLinks": True, "userIgnoreFilters": hide}, lists=("userIgnoreFilters",))
+    merge("daily-notes.json", {"folder": "journal", "format": "YYYY-MM-DD", "template": "templates/Daily note"})
+    merge("templates.json", {"folder": "templates"})
+    merge("types.json", {"types": {"private": "text", "autolink": "checkbox", "tags": "tags", "aliases": "aliases"}})
+    rgb = lambda h: int(h.lstrip("#"), 16)
+    merge("graph.json", {"colorGroups": [
+        {"query": "path:private/ OR [private:true]", "color": {"a": 1, "rgb": rgb("#7b8088")}},
+        {"query": "path:inbox/", "color": {"a": 1, "rgb": rgb("#d08b2c")}},
+        {"query": "path:memory/", "color": {"a": 1, "rgb": rgb("#2f8f8a")}},
+        {"query": "path:journal/", "color": {"a": 1, "rgb": rgb("#c25579")}},
+        {"query": "path:notes/", "color": {"a": 1, "rgb": rgb("#6d5bd0")}}]})
+    # The Brain plugin: copied into the vault so Syncthing brings it to every device.
+    src = Path(__file__).resolve().parent / "obsidian"
+    if (src / "manifest.json").exists():
+        dest = o / "plugins" / "brain"
+        new_ver = json.loads((src / "manifest.json").read_text()).get("version")
+        try:
+            old_ver = json.loads((dest / "manifest.json").read_text()).get("version")
+        except (OSError, ValueError):
+            old_ver = None
+        if old_ver != new_ver:
+            dest.mkdir(parents=True, exist_ok=True)
+            for f in ("main.js", "manifest.json", "styles.css"):
+                shutil.copyfile(src / f, dest / f)
+            changed.append(f".obsidian/plugins/brain (v{new_ver})")
+        public = os.environ.get("BRAIN_PUBLIC_URL", "").strip()
+        if public and not (dest / "data.json").exists():  # pre-fill the address; the token is typed in on each device
+            (dest / "data.json").write_text(json.dumps({"url": public, "token": "", "backend": "auto"}, indent=2))
+        cp = o / "community-plugins.json"
+        try:
+            enabled = json.loads(cp.read_text()) if cp.exists() else []
+        except (OSError, ValueError):
+            enabled = None
+        if isinstance(enabled, list) and "brain" not in enabled:
+            cp.write_text(json.dumps(enabled + ["brain"], indent=2))
+            changed.append(".obsidian/community-plugins.json")
+    t = VAULT / "templates"
+    t.mkdir(exist_ok=True)
+    # Same heading the brain writes, so journal lines from the brain and Obsidian land in one file.
+    for name, body in (("Daily note.md", "# {{date:dddd, MMMM DD YYYY}}\n\n"),
+                       ("Note.md", "---\ncreated: {{date:YYYY-MM-DD}}T{{time:HH:mm}}\ntags: []\n---\n\n# {{title}}\n\n"),
+                       ("Private note.md", "---\ncreated: {{date:YYYY-MM-DD}}T{{time:HH:mm}}\nprivate: true\n---\n\n# {{title}}\n\n")):
+        if not (t / name).exists():
+            (t / name).write_text(body, encoding="utf-8")
+            changed.append(f"templates/{name}")
+    return changed
+
+
+def today_note_text() -> str:
+    """Markdown version of the Today page, for Obsidian."""
+    o = today_overview()
+    link = lambda path, title: f"[[{path[:-3]}|{title.replace('|', '-').replace(']', '')}]]"
+    lock = lambda lv: "🔒 " if lv == PRIVATE else "🏠 " if lv == LOCAL else ""
+    lv = levels(reindex())
+    # plain "- " lines (not "- [ ]"), so these aren't counted as tasks a second time
+    task = lambda t: f"- {t['text']} — {lock(lv.get(t['path'], 0))}{link(t['path'], t['title'])}"
+    d = dt.date.fromisoformat(o["date"])
+    out = ["---", GENERATED, "autolink: false", "---", "", f"# {o['weekday']}, {d:%B} {d.day}", "",
+           "> Made by your brain and refreshed every few minutes. Tick tasks in their own notes; this page follows.", ""]
+    T = o["tasks"]
+    sections = [("⏰ Overdue", [task(t) for t in T["overdue"]]), ("☑ Due today", [task(t) for t in T["today"]]),
+                ("📅 Next 7 days", [task(t) for t in T["soon"]]),
+                (f"📥 Inbox to sort ({o['inbox_count']})", [f"- {lock(n['level'])}{link(n['path'], n['title'])}" for n in o["inbox"]]),
+                ("✨ New in the last day", [f"- {lock(n['level'])}{link(n['path'], n['title'])}" for n in o["new"]]),
+                ("🕰 On this day", [f"- {n['created'][:4]}: {lock(n['level'])}{link(n['path'], n['title'])}" for n in o["on_this_day"]])]
+    if o["resurface"]:
+        n = o["resurface"]
+        sections.append(("💡 From the archive", [f"- {lock(n['level'])}{link(n['path'], n['title'])} (from {n['created']})"]))
+    for head, lines in sections:
+        if lines:
+            out += [f"## {head}", ""] + lines + [""]
+    if all(not lines for _, lines in sections):
+        out += ["Nothing due and nothing new. Enjoy your day.", ""]
+    out.append(f"{T['open']} open tasks · {'journal written ✓' if o['journal_today'] else 'no journal yet today'}")
+    return "\n".join(out) + "\n"
+
+
+def write_today_note() -> bool:
+    """Write Today.md if it changed. Never touches a Today.md you wrote yourself."""
+    p = VAULT / TODAY_NOTE
+    if p.exists() and not is_generated(p):
+        return False
+    text = today_note_text()
+    try:
+        if p.read_text(encoding="utf-8") == text:
+            return False
+    except OSError:
+        pass
+    p.write_text(text, encoding="utf-8")
+    return True
+
+
+def today_worker(interval: int = 300) -> None:
+    last = ""
+    while True:
+        try:
+            write_today_note()
+            last = ""
+        except Exception as e:
+            if str(e) != last:
+                print(f"[brain] couldn't update {TODAY_NOTE}: {e}", file=sys.stderr, flush=True)
+                last = str(e)
+        time.sleep(interval)
+
+
 def do_remember(fact: str, tags=None, privacy=None) -> Path:
     first = fact.strip().splitlines()[0]
     return write_new("memory", first[:80], fact, tags, privacy)
@@ -1668,6 +1838,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
 
     from urllib.parse import parse_qs, urlsplit
     MAX_BODY = 20 * 2**20  # 20 MB is far more than any note
+    OBSIDIAN_ORIGINS = {"app://obsidian.md", "capacitor://localhost", "http://localhost"}
     web_dir = Path(__file__).resolve().parent / "web"
 
     class H(BaseHTTPRequestHandler):
@@ -1678,8 +1849,27 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self._cors()
             self.end_headers()
             self.wfile.write(data)
+
+        def _cors(self):
+            # Let the Obsidian app (desktop and mobile) call the API. Browsers on other sites still can't.
+            origin = self.headers.get("Origin", "")
+            if origin in OBSIDIAN_ORIGINS:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+
+        def do_OPTIONS(self):
+            origin = self.headers.get("Origin", "")
+            self.send_response(204 if origin in OBSIDIAN_ORIGINS else 403)
+            if origin in OBSIDIAN_ORIGINS:
+                self._cors()
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+                self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def _authed(self) -> bool:
             if not token:
@@ -1741,6 +1931,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")
+            self._cors()
             self.end_headers()
             try:
                 for ev in chat_stream(body.get("messages", []), body.get("backend", "auto")):
@@ -1788,6 +1979,12 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
     if not token and host not in ("127.0.0.1", "localhost"):
         print("WARNING: no --token set; anyone on your network can read and write this brain.", file=sys.stderr)
     reindex()
+    if os.environ.get("BRAIN_OBSIDIAN", "1") not in ("0", "false", "no"):
+        try:
+            setup_obsidian()
+            threading.Thread(target=today_worker, daemon=True).start()
+        except OSError as e:
+            print(f"[brain] Obsidian setup skipped: {e}", file=sys.stderr)
     if OLLAMA:
         threading.Thread(target=embed_worker, daemon=True).start()
     else:
@@ -1837,6 +2034,8 @@ def main() -> None:
     s = sub.add_parser("task", help="add a task")
     s.add_argument("text", nargs="+"); s.add_argument("--due", help="YYYY-MM-DD")
     sub.add_parser("doctor", help="check that every part of the brain works")
+    sub.add_parser("obsidian", help="set the folder up for Obsidian (never overwrites your settings)")
+    sub.add_parser("today", help=f"write {TODAY_NOTE} (the Today page as a note, for Obsidian)")
     sub.add_parser("where", help="print the vault path")
     a = ap.parse_args()
 
@@ -1897,6 +2096,12 @@ def main() -> None:
             print(f"[{'x' if t['done'] else ' '}] {t['text']}" + (f"  (due {t['due']})" if t["due"] and "📅" not in t["text"] else "") + f"   — {t['path']}")
     elif a.cmd == "task":
         print(rel(add_task(" ".join(a.text), a.due)))
+    elif a.cmd == "obsidian":
+        ch = setup_obsidian()
+        print("Obsidian setup: " + (", ".join(ch) if ch else "already done, nothing changed"))
+        print("Open this folder in Obsidian: Open folder as vault → " + str(VAULT))
+    elif a.cmd == "today":
+        print(f"{TODAY_NOTE} " + ("updated" if write_today_note() else "already up to date"))
     elif a.cmd == "doctor":
         icons = {"ok": "\033[32m✔\033[0m", "warn": "\033[33m!\033[0m", "fail": "\033[31m✘\033[0m"}
         checks = doctor()

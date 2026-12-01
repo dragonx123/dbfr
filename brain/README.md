@@ -11,7 +11,11 @@ brain/
   private/   (optional) notes no AI can ever see
   brain.py   the tool (Python 3.9+, zero dependencies)
   web/       the web app served by `brain.py serve`
+  obsidian/  the Brain plugin for Obsidian (copied into .obsidian/plugins automatically)
+  Today.md   your day at a glance, rewritten by the brain (for Obsidian)
 ```
+
+**Use it in Obsidian:** see [`OBSIDIAN.md`](OBSIDIAN.md). The folder is set up for Obsidian automatically, with a Brain plugin for chat and meaning search.
 
 ## Quick start
 

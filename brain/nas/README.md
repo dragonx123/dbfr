@@ -55,6 +55,10 @@ The same check from SSH: `sudo docker exec brain-server python3 /brain/brain.py 
 4. Deploy, then open `http://<nas-ip>:8765/health`. You should see `{"ok": true, ...}`.
 </details>
 
+## Obsidian
+
+Use Obsidian on all your devices to read and write the brain. Everything is set up automatically: see **[`OBSIDIAN.md`](../OBSIDIAN.md)** for the steps for each device, and the Brain plugin (chat, meaning search, status).
+
 ## 4. Sync your devices (Syncthing)
 
 1. Open `http://<nas-ip>:8384`. Set a GUI username and password when it asks.
