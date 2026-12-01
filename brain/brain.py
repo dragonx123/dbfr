@@ -13,6 +13,7 @@ Vault location: $BRAIN_DIR, else the folder containing this script.
 from __future__ import annotations
 
 import argparse
+import hmac
 import datetime as dt
 import json
 import os
@@ -21,6 +22,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 VAULT = Path(os.environ.get("BRAIN_DIR", Path(__file__).resolve().parent)).expanduser().resolve()
@@ -171,6 +173,9 @@ def do_init() -> str:
     gi = VAULT / ".gitignore"
     if not gi.exists():
         gi.write_text(".brain/\n.obsidian/workspace*\n.trash/\n.DS_Store\n__pycache__/\n")
+    st = VAULT / ".stignore"  # Syncthing: each device keeps its own search index
+    if not st.exists():
+        st.write_text(".brain\n.git\n.DS_Store\n__pycache__\n.obsidian/workspace*\n")
     reindex()
     return f"Brain ready at {VAULT}"
 
@@ -287,46 +292,107 @@ def call_tool(name: str, a: dict) -> str:
     raise ValueError(f"unknown tool: {name}")
 
 
-def mcp_serve() -> None:
-    """Minimal MCP server over stdio (newline-delimited JSON-RPC 2.0)."""
-    def send(msg):
-        sys.stdout.write(json.dumps(msg) + "\n")
-        sys.stdout.flush()
+_lock = threading.Lock()
 
+
+def handle(req: dict) -> dict | None:
+    """Handle one JSON-RPC message. Returns a response, or None for notifications."""
+    mid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
+    if mid is None:
+        return None
+    try:
+        if method == "initialize":
+            result = {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
+                      "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "brain", "version": VERSION},
+                      "instructions": "This is the user's personal second brain. Search it for context "
+                                      "about the user; use `remember` to save lasting facts they tell you."}
+        elif method == "tools/list":
+            result = {"tools": TOOLS}
+        elif method == "tools/call":
+            try:
+                with _lock:  # one writer at a time when serving several devices
+                    text = call_tool(params["name"], params.get("arguments") or {})
+                result = {"content": [{"type": "text", "text": text}]}
+            except Exception as e:  # tool errors go back to the model, not as protocol errors
+                result = {"content": [{"type": "text", "text": f"Error: {e}"}], "isError": True}
+        elif method == "ping":
+            result = {}
+        else:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"unknown method {method}"}}
+        return {"jsonrpc": "2.0", "id": mid, "result": result}
+    except Exception as e:
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": str(e)}}
+
+
+def mcp_stdio() -> None:
+    """MCP over stdio: the AI app launches this script on the same device."""
     for line in sys.stdin:
         if not line.strip():
             continue
         try:
-            req = json.loads(line)
+            resp = handle(json.loads(line))
         except json.JSONDecodeError:
-            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            continue
-        mid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
-        if mid is None:  # notification
-            continue
-        try:
-            if method == "initialize":
-                result = {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                          "capabilities": {"tools": {}},
-                          "serverInfo": {"name": "brain", "version": VERSION},
-                          "instructions": "This is the user's personal second brain. Search it for context "
-                                          "about the user; use `remember` to save lasting facts they tell you."}
-            elif method == "tools/list":
-                result = {"tools": TOOLS}
-            elif method == "tools/call":
-                try:
-                    text = call_tool(params["name"], params.get("arguments") or {})
-                    result = {"content": [{"type": "text", "text": text}]}
-                except Exception as e:  # tool errors are reported to the model, not as protocol errors
-                    result = {"content": [{"type": "text", "text": f"Error: {e}"}], "isError": True}
-            elif method == "ping":
-                result = {}
-            else:
-                send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"unknown method {method}"}})
-                continue
-            send({"jsonrpc": "2.0", "id": mid, "result": result})
-        except Exception as e:
-            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": str(e)}})
+            resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.flush()
+
+
+def mcp_http(host: str, port: int, token: str | None) -> None:
+    """MCP over HTTP (Streamable HTTP, JSON responses) at /mcp, e.g. on a NAS."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code, body=None, ctype="application/json"):
+            data = b"" if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
+            self.send_response(code)
+            if data:
+                self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authed(self) -> bool:
+            if not token:
+                return True
+            if hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}"):
+                return True
+            self._send(401, {"error": "missing or wrong token"})
+            return False
+
+        def do_GET(self):
+            if self.path == "/health":
+                return self._send(200, {"ok": True, "vault": str(VAULT)})
+            self._send(405)  # no server-initiated stream; clients fall back to POST only
+
+        def do_DELETE(self):
+            self._send(405)
+
+        def do_POST(self):
+            if self.path.split("?")[0] != "/mcp":
+                return self._send(404)
+            if not self._authed():
+                return
+            try:
+                msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            except (ValueError, json.JSONDecodeError):
+                return self._send(400, {"jsonrpc": "2.0", "id": None,
+                                        "error": {"code": -32700, "message": "parse error"}})
+            if isinstance(msg, list):
+                out = [r for r in map(handle, msg) if r is not None]
+                return self._send(200, out) if out else self._send(202)
+            resp = handle(msg)
+            self._send(200, resp) if resp is not None else self._send(202)
+
+        def log_message(self, fmt, *args):
+            sys.stderr.write(f"[brain] {self.address_string()} {fmt % args}\n")
+
+    if not token and host not in ("127.0.0.1", "localhost"):
+        print("WARNING: no --token set; anyone on your network can read and write this brain.", file=sys.stderr)
+    reindex()
+    print(f"brain MCP server on http://{host}:{port}/mcp  (vault: {VAULT})", file=sys.stderr)
+    ThreadingHTTPServer((host, port), H).serve_forever()
 
 
 # ---------------------------------------------------------------- CLI
@@ -348,7 +414,11 @@ def main() -> None:
     s.add_argument("-n", type=int, default=10); s.add_argument("-f", "--folder")
     s = sub.add_parser("sync", help="git commit + pull + push")
     s.add_argument("-m", "--message")
-    sub.add_parser("mcp", help="run as an MCP server for AI apps (stdio)")
+    sub.add_parser("mcp", help="run as an MCP server for AI apps on this device (stdio)")
+    s = sub.add_parser("serve", help="run as an MCP server over HTTP for other devices (e.g. on a NAS)")
+    s.add_argument("--host", default=os.environ.get("BRAIN_HOST", "0.0.0.0"))
+    s.add_argument("--port", type=int, default=int(os.environ.get("BRAIN_PORT", 8765)))
+    s.add_argument("--token", default=os.environ.get("BRAIN_TOKEN"), help="shared secret (or $BRAIN_TOKEN)")
     sub.add_parser("where", help="print the vault path")
     a = ap.parse_args()
 
@@ -375,7 +445,11 @@ def main() -> None:
     elif a.cmd == "sync":
         print(do_sync(a.message))
     elif a.cmd == "mcp":
-        mcp_serve()
+        mcp_stdio()
+    elif a.cmd == "serve":
+        if not (VAULT / "memory").exists():
+            do_init()
+        mcp_http(a.host, a.port, a.token)
     elif a.cmd == "where":
         print(VAULT)
 

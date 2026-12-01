@@ -1,0 +1,39 @@
+# Brain on a UGREEN NAS (UGOS Pro → Docker → Project → Create → paste this).
+# Before deploying, edit the three CHANGE-ME values below.
+services:
+
+  # Keeps a copy of the brain on every device (PC, laptop, phone) and syncs
+  # changes through the NAS. Web UI: http://<nas-ip>:8384
+  syncthing:
+    image: lscr.io/linuxserver/syncthing:latest
+    container_name: brain-syncthing
+    restart: unless-stopped
+    environment:
+      - PUID=1000            # CHANGE-ME: your NAS user's id (SSH in and run `id`)
+      - PGID=10              # CHANGE-ME: that user's group id
+      - TZ=Etc/UTC
+    volumes:
+      - ./syncthing-config:/config
+      - /volume1/brain:/brain                  # CHANGE-ME if your shared folder differs
+    ports:
+      - "8384:8384"          # web UI
+      - "22000:22000/tcp"    # sync
+      - "22000:22000/udp"
+      - "21027:21027/udp"    # local discovery
+
+  # The brain's AI server: any AI app on your network connects to
+  # http://<nas-ip>:8765/mcp with the token from .env
+  brain:
+    image: python:3.12-slim
+    container_name: brain-server
+    restart: unless-stopped
+    user: "1000:10"          # same ids as PUID/PGID above, so files stay yours
+    working_dir: /brain
+    command: ["python3", "/brain/brain.py", "serve", "--port", "8765"]
+    environment:
+      - BRAIN_DIR=/brain
+      - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN in .env}
+    volumes:
+      - /volume1/brain:/brain
+    ports:
+      - "8765:8765"
