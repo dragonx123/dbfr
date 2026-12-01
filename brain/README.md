@@ -8,6 +8,7 @@ brain/
   notes/     your real notes (make any subfolders you like)
   memory/    short facts the AI should always know about you
   journal/   one file per day, timestamped lines
+  private/   (optional) notes no AI can ever see
   brain.py   the tool (Python 3.9+, zero dependencies)
   web/       the web app served by `brain.py serve`
 ```
@@ -40,6 +41,10 @@ Notes can also link themselves: `brain link` adds a **Related** section to each 
 ## Web app
 
 `python3 brain.py serve` also serves a web app with **Brain Chat** (talk to a local AI that reads your notes; see `nas/README.md`) at `http://localhost:8765` (or your NAS address): browse, edit, search, quick capture and an interactive graph of your notes, from any browser. Keep the `web/` folder next to `brain.py`.
+
+## Private notes
+
+Mark a note `private: true` (no AI can see it) or `private: local` (only AI on your own hardware), or keep it in the `private/` folder. `brain add --private` / `--local` does it from the command line, and the web app has a menu on every note. See `nas/README.md` for exactly what's enforced.
 
 ## Connect your AI (MCP)
 

@@ -33,7 +33,8 @@ services:
     command: ["sh", "-c", "pip install --quiet --user numpy || true; exec python3 /brain/brain.py serve --port 8765"]
     environment:
       - BRAIN_DIR=/brain
-      - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN in .env}
+      - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN in .env}       # you (web app) + AI apps; AIs see normal notes only
+      - BRAIN_LOCAL_AI_TOKEN=${BRAIN_LOCAL_AI_TOKEN:-}           # optional: AI on your own PC also sees 🏠 local notes
       - BRAIN_OLLAMA=http://ollama:11434      # meaning search (remove to turn it off)
       - BRAIN_EMBED_MODEL=nomic-embed-text    # downloaded automatically on first start
       - BRAIN_AUTOLINK=1        # add "Related" links to notes (0 = off)

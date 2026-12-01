@@ -80,6 +80,8 @@ section.content { overflow-y: auto; min-height: 0; position: relative; }
 .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .chip { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); }
 .chip.tag { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+select.privacy { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; max-width: 210px; }
+.chip.lock { background: var(--panel-2); color: var(--text); }
 .md h1 { font-size: 1.9em; line-height: 1.25; margin: .2em 0 .6em; }
 .md h2 { font-size: 1.4em; margin: 1.4em 0 .5em; }
 .md h3 { font-size: 1.15em; margin: 1.2em 0 .4em; }
@@ -240,6 +242,20 @@ const folderOf = p => p.includes("/") ? p.split("/")[0] : "";
 const folderColor = f => `var(--f-${["inbox", "notes", "memory", "journal"].includes(f) ? f : "other"})`;
 const titleOf = p => (S.notes.find(n => n.path === p) || {}).title || p.split("/").pop().replace(/\.md$/, "");
 const noteHref = p => "#note=" + encodeURIComponent(p);
+const LEVELS = [["normal", "🌐 Normal: you and any AI"], ["local", "🏠 Local AI only"], ["private", "🔒 Private: only you"]];
+const levelIcon = lv => lv === 2 ? "🔒 " : lv === 1 ? "🏠 " : "";
+const levelOf = p => (S.notes.find(n => n.path === p) || {}).level || 0;
+function setPrivacyText(text, v) {
+  const val = v === "private" ? "true" : v === "local" ? "local" : null;
+  const m = text.match(/^---\n([\s\S]*?)\n---\n?/);
+  if (m) {
+    const fm = m[1].split("\n").filter(l => !/^private:/i.test(l) && l.trim());
+    if (val) fm.push("private: " + val);
+    const rest = text.slice(m[0].length);
+    return fm.length ? "---\n" + fm.join("\n") + "\n---\n" + rest : rest.replace(/^\n+/, "");
+  }
+  return val ? `---\nprivate: ${val}\n---\n\n` + text : text;
+}
 const ago = t => { const s = Date.now() / 1000 - t; if (s < 60) return "just now"; if (s < 3600) return Math.floor(s / 60) + " min ago"; if (s < 86400) return Math.floor(s / 3600) + " h ago"; return Math.floor(s / 86400) + " d ago"; };
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600); }
 const ICON = {
@@ -385,7 +401,7 @@ function renderSidebar() {
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
         <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
         ${groups[f].slice().sort((a, b) => f === "journal" ? b.path.localeCompare(a.path) : b.mtime - a.mtime)
-          .map(n => `<a class="note-link ${S.current?.path === n.path ? "current" : ""}" href="${noteHref(n.path)}" title="${esc(n.path)}">${esc(n.title)}</a>`).join("")}
+          .map(n => `<a class="note-link ${S.current?.path === n.path ? "current" : ""}" href="${noteHref(n.path)}" title="${esc(n.path)}">${levelIcon(n.level)}${esc(n.title)}</a>`).join("")}
       </details>`).join("");
   $("#newBtn").onclick = () => newNote();
   $("#left").querySelectorAll("details").forEach(d => d.addEventListener("toggle", () => {
@@ -455,7 +471,7 @@ async function showNote(path, { edit = false } = {}) {
 function renderNote(conflict) {
   const n = S.current, { fm, body, related } = splitNote(n.text);
   const tags = (fm.tags || "").replace(/^\[|\]$/g, "").split(/[,\s]+/).filter(Boolean);
-  const chips = [fm.created && `<span class="chip">${esc(fm.created.slice(0, 16).replace("T", " "))}</span>`, fm.device && `<span class="chip">📍 ${esc(fm.device)}</span>`, ...tags.map(t => `<span class="chip tag">#${esc(t)}</span>`)].filter(Boolean).join("");
+  const chips = [n.level === 2 && `<span class="chip lock">🔒 private: no AI can see this</span>`, n.level === 1 && `<span class="chip lock">🏠 local AI only</span>`, fm.created && `<span class="chip">${esc(fm.created.slice(0, 16).replace("T", " "))}</span>`, fm.device && `<span class="chip">📍 ${esc(fm.device)}</span>`, ...tags.map(t => `<span class="chip tag">#${esc(t)}</span>`)].filter(Boolean).join("");
   $("#content").innerHTML = `<div class="note">
     ${conflict ? `<div class="banner"><b>Changed on another device.</b><span style="flex:1">Your edits are still in the editor.</span>
       <button class="btn" id="takeTheirs">Load their version</button><button class="btn danger" id="keepMine">Overwrite with mine</button></div>` : ""}
@@ -463,7 +479,8 @@ function renderNote(conflict) {
       <span class="path" title="${esc(n.path)}">${esc(n.path)}</span>
       <span class="status" id="status"></span>
       ${S.editing ? `<button class="btn" id="cancelBtn">Done</button><button class="btn primary" id="saveBtn">Save</button>`
-                  : `<button class="btn" id="editBtn">Edit</button>`}
+                  : `<select class="privacy" id="privSel" ${n.locked ? "disabled" : ""} title="${n.locked ? "Private because of its folder or a #private tag" : "Who can see this note"}">${LEVELS.map(([v, l], i) => `<option value="${v}" ${(n.level || 0) === i ? "selected" : ""}>${l}</option>`).join("")}</select>
+                     <button class="btn" id="editBtn">Edit</button>`}
       <button class="btn ghost danger" id="delBtn" title="Move to trash">Delete</button>
     </div>
     ${S.editing ? `<textarea class="editor" id="editor" spellcheck="true"></textarea>`
@@ -484,6 +501,14 @@ function renderNote(conflict) {
     $("#cancelBtn").onclick = async () => { if (S.dirty && !confirm("Discard unsaved changes?")) return; S.editing = false; S.dirty = false; renderNote(); loadConnections(n.path); };
   } else {
     $("#editBtn").onclick = () => { S.editing = true; renderNote(); };
+    $("#privSel").onchange = async e => {
+      const text = setPrivacyText(n.text, e.target.value);
+      try {
+        await api("PUT", "note", { path: n.path, text, mtime: n.mtime });
+        toast({ normal: "Visible to AI again", local: "Now only local AI can see this", private: "Now private: no AI can see this" }[e.target.value]);
+        await loadNotes(); showNote(n.path);
+      } catch (err) { if (err.status === 409) toast("Changed on another device; reloaded."), showNote(n.path); else if (err.message !== "auth") toast(err.message); }
+    };
   }
   if (conflict) {
     $("#takeTheirs").onclick = () => { S.current = { ...n, text: conflict.text, mtime: conflict.mtime }; S.dirty = false; S.editing = false; renderNote(); };
@@ -542,6 +567,8 @@ function capture(kind = "note") {
     ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
     <textarea class="field" id="capText" placeholder="${{ note: "What's on your mind?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
     ${kind !== "journal" ? `<input class="field" id="capTags" placeholder="Tags, comma separated (optional)">` : ""}
+    ${kind === "note" ? `<select class="field" id="capPriv">${LEVELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
+    ${kind === "memory" ? `<select class="field" id="capPriv">${LEVELS.slice(0, 2).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
     <div class="row"><span class="hint">Ctrl+Enter to save</span><button class="btn" id="capCancel">Cancel</button><button class="btn primary" id="capSave">Save</button></div>`,
     m => {
       m.querySelectorAll("[data-k]").forEach(b => b.onclick = () => capture(b.dataset.k));
@@ -551,8 +578,8 @@ function capture(kind = "note") {
         $("#capSave").disabled = true;
         try {
           let r;
-          if (kind === "note") r = await api("POST", "new", { folder: "inbox", title: $("#capTitle").value.trim(), text, tags: $("#capTags").value });
-          else if (kind === "memory") r = await api("POST", "remember", { text, tags: $("#capTags").value });
+          if (kind === "note") r = await api("POST", "new", { folder: "inbox", title: $("#capTitle").value.trim(), text, tags: $("#capTags").value, privacy: $("#capPriv").value });
+          else if (kind === "memory") r = await api("POST", "remember", { text, tags: $("#capTags").value, privacy: $("#capPriv").value });
           else r = await api("POST", "journal", { text });
           closeModal(); toast("Saved to " + r.path); await loadNotes();
           if (S.view === "home") home();
@@ -568,12 +595,13 @@ function newNote(title = "") {
   modal(`<h3>New note</h3>
     <input class="field" id="nTitle" placeholder="Title" value="${esc(title)}">
     <select class="field" id="nFolder">${folders.map(f => `<option ${f === (title ? "notes" : "notes") ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
+    <select class="field" id="nPriv">${LEVELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
     <div class="row"><button class="btn" id="nCancel">Cancel</button><button class="btn primary" id="nCreate">Create</button></div>`,
     m => {
       const t = $("#nTitle"); t.focus(); t.select();
       const create = async () => {
         const title = t.value.trim(); if (!title) return t.focus();
-        try { const r = await api("POST", "new", { folder: $("#nFolder").value, title, text: "" }); closeModal(); await loadNotes(); location.hash = noteHref(r.path); setTimeout(() => showNote(r.path, { edit: true }), 0); }
+        try { const r = await api("POST", "new", { folder: $("#nFolder").value, title, text: "", privacy: $("#nPriv").value }); closeModal(); await loadNotes(); location.hash = noteHref(r.path); setTimeout(() => showNote(r.path, { edit: true }), 0); }
         catch (e) { if (e.message !== "auth") toast(e.message); }
       };
       $("#nCreate").onclick = create; $("#nCancel").onclick = closeModal;
@@ -588,7 +616,8 @@ async function showGraph(focus) {
     <div class="graph-ui">
       <div class="legend">${S.info.folders.map(f => `<span><i style="background:${folderColor(f)}"></i>${f}</span>`).join("")}
         <label><input type="checkbox" id="gAuto" ${store.get("brain.gauto") !== "0" ? "checked" : ""}> automatic links</label>
-        <label><input type="checkbox" id="gOrphans" ${store.get("brain.gorph") !== "0" ? "checked" : ""}> unlinked notes</label></div>
+        <label><input type="checkbox" id="gOrphans" ${store.get("brain.gorph") !== "0" ? "checked" : ""}> unlinked notes</label>
+        <label title="Hide 🔒 private notes, e.g. when sharing your screen"><input type="checkbox" id="gPriv" ${store.get("brain.gpriv") !== "0" ? "checked" : ""}> 🔒 private</label></div>
       <button class="btn" id="gFit">Fit</button>
     </div><div class="tip" id="tip"></div></div>`;
   let data;
@@ -602,16 +631,16 @@ function startGraph(data, focus) {
   const cv = $("#graph"), ctx = cv.getContext("2d"), tip = $("#tip");
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   let W = 0, H = 0, dpr = 1;
-  const showAuto = () => $("#gAuto").checked, showOrphans = () => $("#gOrphans").checked;
+  const showAuto = () => $("#gAuto").checked, showOrphans = () => $("#gOrphans").checked, showPriv = () => $("#gPriv").checked;
   const byId = new Map();
   const nodes = data.nodes.map((n, i) => { const a = i * 2.39996, r = 12 * Math.sqrt(i + 1); const o = { ...n, x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, deg: 0 }; byId.set(n.id, o); return o; });
   const allEdges = data.edges.map(e => ({ s: byId.get(e.s), t: byId.get(e.t), auto: e.auto })).filter(e => e.s && e.t);
   let edges = [], visible = [], adj = new Map();
   function rebuild() {
-    edges = allEdges.filter(e => showAuto() || !e.auto);
+    edges = allEdges.filter(e => (showAuto() || !e.auto) && (showPriv() || (e.s.level !== 2 && e.t.level !== 2)));
     nodes.forEach(n => n.deg = 0); adj = new Map();
     edges.forEach(e => { e.s.deg++; e.t.deg++; (adj.get(e.s) || adj.set(e.s, new Set()).get(e.s)).add(e.t); (adj.get(e.t) || adj.set(e.t, new Set()).get(e.t)).add(e.s); });
-    visible = nodes.filter(n => showOrphans() || n.deg > 0 || n.id === focus);
+    visible = nodes.filter(n => (showOrphans() || n.deg > 0 || n.id === focus) && (showPriv() || n.level !== 2));
     alpha = 1;
   }
   const view = { x: 0, y: 0, k: 1 };
@@ -665,6 +694,7 @@ function startGraph(data, focus) {
       ctx.globalAlpha = dim ? 0.25 : 1; ctx.fillStyle = css("--f-" + (["inbox", "notes", "memory", "journal"].includes(n.folder) ? n.folder : "other"));
       ctx.beginPath(); ctx.arc(n.x, n.y, radius(n), 0, Math.PI * 2); ctx.fill();
       if (n === selected) { ctx.strokeStyle = cText; ctx.lineWidth = 2 / view.k; ctx.stroke(); }
+      if (n.level) { ctx.save(); ctx.setLineDash(n.level === 2 ? [] : [2 / view.k, 2 / view.k]); ctx.strokeStyle = cText; ctx.lineWidth = 1.5 / view.k; ctx.beginPath(); ctx.arc(n.x, n.y, radius(n) + 3 / view.k, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
     }
     const fs = 12 / view.k; ctx.font = `${fs}px system-ui, sans-serif`; ctx.textAlign = "center";
     for (const n of visible) {
@@ -672,7 +702,7 @@ function startGraph(data, focus) {
       const show = n === focusN || (near && near.has(n)) || view.k > 1.3 || (n.deg >= 4 && view.k > 0.7);
       if (!show || dim) continue;
       ctx.globalAlpha = 1; ctx.fillStyle = n === focusN ? cText : cMuted;
-      const t = n.title.length > 32 ? n.title.slice(0, 30) + "…" : n.title;
+      const t = levelIcon(n.level) + (n.title.length > 32 ? n.title.slice(0, 30) + "…" : n.title);
       ctx.fillText(t, n.x, n.y + radius(n) + fs + 1);
     }
     ctx.globalAlpha = 1;
@@ -724,6 +754,7 @@ function startGraph(data, focus) {
   $("#gFit").onclick = fit;
   $("#gAuto").onchange = () => { store.set("brain.gauto", $("#gAuto").checked ? "1" : "0"); rebuild(); };
   $("#gOrphans").onchange = () => { store.set("brain.gorph", $("#gOrphans").checked ? "1" : "0"); rebuild(); };
+  $("#gPriv").onchange = () => { store.set("brain.gpriv", $("#gPriv").checked ? "1" : "0"); rebuild(); };
   const ro = new ResizeObserver(resize); ro.observe(cv);
   rebuild(); resize();
   for (let i = 0; i < 220 && visible.length < 3000; i++) tick();  // settle before first paint

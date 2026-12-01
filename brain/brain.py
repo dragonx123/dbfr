@@ -34,7 +34,7 @@ VAULT = Path(os.environ.get("BRAIN_DIR", Path(__file__).resolve().parent)).expan
 FOLDERS = ["inbox", "notes", "memory", "journal"]
 INDEX = VAULT / ".brain" / "index.db"
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"}
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -55,6 +55,13 @@ LINK_MIN = float(os.environ.get("BRAIN_LINK_MIN", 0.62))    # minimum similarity
 LINK_QUIET = int(os.environ.get("BRAIN_LINK_QUIET", 120))   # don't touch notes edited this recently (s)
 RELATED_RE = re.compile(r"\n*<!-- brain:related.*?<!-- /brain:related -->\n?", re.S)
 WIKILINK_RE = re.compile(r"\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]")
+
+# Privacy levels. A note's level comes from `private: local|true` in its frontmatter or a private/ folder.
+PUBLIC, LOCAL, PRIVATE = 0, 1, 2
+LEVEL_NAMES = {PUBLIC: "normal", LOCAL: "local", PRIVATE: "private"}
+OWNER = PRIVATE  # what you see in the web app / CLI: everything
+LOCAL_AI_TOKEN = os.environ.get("BRAIN_LOCAL_AI_TOKEN", "")  # MCP clients using this see "local" notes
+CHAT_LEVEL = LOCAL if os.environ.get("BRAIN_CHAT_CLOUD", "0") in ("0", "", "false", "no") else PUBLIC
 
 try:
     import numpy as np  # optional: makes linking thousands of notes fast
@@ -116,11 +123,35 @@ def parse_tags(tags) -> list[str]:
     return [t.strip().lstrip("#") for t in tags if t.strip()]
 
 
-def write_new(folder: str, title: str, body: str, tags=None) -> Path:
+def text_level(text: str, path: str = "") -> int:
+    if path.split("/", 1)[0].lower() == "private":
+        return PRIVATE
+    fm = re.match(r"\A---\n(.*?)\n---\n", text, re.S)
+    m = re.search(r"^private:\s*([\w-]+)", fm.group(1), re.M | re.I) if fm else None
+    v = m.group(1).lower() if m else ""
+    tags = re.search(r"^tags:\s*(.+)$", fm.group(1), re.M) if fm else None
+    if v in ("true", "yes", "1", "private") or (tags and re.search(r"(^|[\s,\[#])private([\s,\]]|$)", tags.group(1), re.I)):
+        return PRIVATE
+    return LOCAL if v in ("local", "local-ai", "local_ai") else PUBLIC
+
+
+def file_level(p: Path) -> int:
+    try:
+        return text_level(p.read_text(encoding="utf-8", errors="replace"), rel(p))
+    except OSError:
+        return PUBLIC if VAULT / "private" not in p.parents else PRIVATE
+
+
+def parse_privacy(v) -> str | None:
+    v = str(v or "").strip().lower()
+    return "true" if v in ("private", "true", "yes", "2") else "local" if v in ("local", "1") else None
+
+
+def write_new(folder: str, title: str, body: str, tags=None, privacy=None) -> Path:
     p = unique_path(folder, title)
     p.parent.mkdir(parents=True, exist_ok=True)
     head = frontmatter(title=title, created=now().isoformat(timespec="seconds"),
-                       device=socket.gethostname(), tags=parse_tags(tags))
+                       device=socket.gethostname(), tags=parse_tags(tags), private=parse_privacy(privacy))
     p.write_text(f"{head}\n# {title}\n\n{body.strip()}\n", encoding="utf-8")
     return p
 
@@ -151,6 +182,7 @@ def db() -> sqlite3.Connection:
     con.execute("CREATE TABLE IF NOT EXISTS notevecs(path TEXT PRIMARY KEY, vec BLOB)")
     con.execute("CREATE TABLE IF NOT EXISTS related(path TEXT PRIMARY KEY, targets TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS links(src TEXT, dst TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS privacy(path TEXT PRIMARY KEY, level INTEGER)")
     con.execute("CREATE INDEX IF NOT EXISTS links_src ON links(src)")
     con.execute("CREATE TABLE IF NOT EXISTS chunks(path TEXT, idx INTEGER, text TEXT, vec BLOB)")
     con.execute("CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path)")
@@ -168,11 +200,12 @@ def reindex() -> sqlite3.Connection:
     """Incrementally sync the search index with files on disk."""
     con = db()
     known = dict(con.execute("SELECT path, mtime FROM files"))
+    rated = {p for (p,) in con.execute("SELECT path FROM privacy")}
     seen = set()
     for p in all_notes():
         r, m = rel(p), p.stat().st_mtime
         seen.add(r)
-        if known.get(r) == m:
+        if known.get(r) == m and r in rated:  # unchanged and already has a privacy level
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         con.execute("DELETE FROM docs WHERE path=?", (r,))
@@ -184,13 +217,31 @@ def reindex() -> sqlite3.Connection:
         con.execute("DELETE FROM links WHERE src=?", (r,))
         con.executemany("INSERT INTO links VALUES(?,?)",
                         [(r, t.strip()) for t in set(WIKILINK_RE.findall(text))])
+        con.execute("INSERT OR REPLACE INTO privacy VALUES(?,?)", (r, text_level(text, r)))
         con.execute("INSERT OR REPLACE INTO files VALUES(?,?)", (r, m))
     for r in set(known) - seen:
-        for table in ("docs", "links"):
+        for table in ("docs", "links", "privacy"):
             con.execute(f"DELETE FROM {table} WHERE {'src' if table == 'links' else 'path'}=?", (r,))
         con.execute("DELETE FROM files WHERE path=?", (r,))
     con.commit()
     return con
+
+
+def levels(con) -> dict[str, int]:
+    return dict(con.execute("SELECT path, level FROM privacy"))
+
+
+def hidden_from(con, max_level: int) -> set[str]:
+    """Paths an AI with clearance `max_level` must not see."""
+    return {p for p, lv in con.execute("SELECT path, level FROM privacy WHERE level > ?", (max_level,))}
+
+
+def redact_links(text: str, hidden: set[str], con) -> str:
+    """Hide [[links]] that point at notes the reader isn't allowed to see."""
+    if not hidden:
+        return text
+    lm = link_map(con)
+    return WIKILINK_RE.sub(lambda m: "[[(private note)]]" if resolve(lm, m.group(1)) in hidden else m.group(0), text)
 
 
 def keyword_search(con, query: str, limit: int, folder: str | None) -> list[dict]:
@@ -314,17 +365,22 @@ def semantic_search(con, query: str, limit: int, folder: str | None) -> list[dic
              "snippet": re.sub(r"\s+", " ", t)[:220]} for p, (sc, t) in ranked]
 
 
-def search(query: str, limit: int = 10, folder: str | None = None, mode: str = "auto") -> list[dict]:
-    """mode: keyword, meaning, or auto (both, merged; falls back to keyword)."""
+def search(query: str, limit: int = 10, folder: str | None = None, mode: str = "auto",
+           max_level: int = OWNER) -> list[dict]:
+    """mode: keyword, meaning, or auto (both, merged; falls back to keyword).
+    max_level: hide notes more private than this (for AI callers)."""
     con = reindex()
+    hidden = hidden_from(con, max_level)
+    ok = lambda hits: [dict(h, snippet=redact_links(h["snippet"], hidden, con)) for h in hits if h["path"] not in hidden]
+    extra = limit + len(hidden)  # fetch enough that filtering can't starve the results
     if mode == "keyword" or not OLLAMA:
-        return keyword_search(con, query, limit, folder)
+        return ok(keyword_search(con, query, extra, folder))[:limit]
     try:
-        sem = semantic_search(con, query, limit * 2, folder)
+        sem = ok(semantic_search(con, query, extra * 2, folder))
     except Exception as e:
         if mode == "meaning":
             raise RuntimeError(f"meaning search unavailable ({e}); try mode=keyword")
-        return keyword_search(con, query, limit, folder)
+        return ok(keyword_search(con, query, extra, folder))[:limit]
     if mode == "meaning":
         return sem[:limit]
     # Keep only meaning hits close to the best one, so weak matches don't pad the list.
@@ -332,7 +388,7 @@ def search(query: str, limit: int = 10, folder: str | None = None, mode: str = "
         top = sem[0]["score"]
         sem = [h for h in sem if h["score"] >= top - SEM_SPREAD]
     # Reciprocal rank fusion: notes that rank well in either list rise to the top.
-    kw = keyword_search(con, query, limit * 2, folder)
+    kw = ok(keyword_search(con, query, extra * 2, folder))
     scores, info = {}, {}
     for results in (kw, sem):
         for rank, h in enumerate(results):
@@ -427,10 +483,13 @@ def autolink(changed: list[str] | None = None, log=None, dry_run=False, force=Fa
     if changed:  # notes that should now point at a changed note
         for hits in neighbours(vecs, sorted(changed & set(vecs)), LINK_MAX, LINK_MIN).values():
             affected |= {n for n, _ in hits}
-    result = neighbours(vecs, sorted(affected), LINK_MAX, LINK_MIN)
+    lv = levels(con)
+    result = neighbours(vecs, sorted(affected), LINK_MAX * 3, LINK_MIN)
     written = 0
     for p in sorted(affected):
-        targets = [n for n, _ in result.get(p, [])]
+        # A note may only link to notes that are at most as private as itself,
+        # so a normal note's Related list can't reveal a private note's title.
+        targets = [n for n, _ in result.get(p, []) if lv.get(n, 0) <= lv.get(p, 0)][:LINK_MAX]
         if stored.get(p) == targets:
             continue
         if dry_run:
@@ -482,7 +541,8 @@ def graph(con) -> dict:
     """All notes and the links between them (for the web graph view)."""
     lm = link_map(con)
     auto = {p: set(json.loads(t)) for p, t in con.execute("SELECT path, targets FROM related")}
-    nodes = [{"id": p, "title": t, "folder": p.split("/")[0] if "/" in p else ""}
+    lv = levels(con)
+    nodes = [{"id": p, "title": t, "folder": p.split("/")[0] if "/" in p else "", "level": lv.get(p, 0)}
              for p, t in con.execute("SELECT path, title FROM docs")]
     edges, seen = [], set()
     for src, dst in con.execute("SELECT src, dst FROM links"):
@@ -493,11 +553,12 @@ def graph(con) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
-def connections(path: str) -> dict:
+def connections(path: str, max_level: int = OWNER) -> dict:
     con = reindex()
     p = rel(safe_path(path))
     titles = dict(con.execute("SELECT path, title FROM docs"))
-    if p not in titles:
+    hidden = hidden_from(con, max_level)
+    if p not in titles or p in hidden:
         raise ValueError(f"not found: {path}")
     lm = link_map(con)
     out_links = sorted({resolve(lm, d) or f"(missing) {d}" for (d,) in
@@ -509,8 +570,12 @@ def connections(path: str) -> dict:
     if p in vecs:
         similar = [{"path": n, "title": titles.get(n, n), "score": round(sc, 3)}
                    for n, sc in neighbours(vecs, [p], 8, -1.0).get(p, [])]
-    return {"note": p, "title": titles[p], "links_to": out_links,
-            "linked_from": back, "similar": similar}
+    if hidden:
+        out_links = [x for x in out_links if x not in hidden]
+        back = [x for x in back if x not in hidden]
+        similar = [x for x in similar if x["path"] not in hidden]
+    return {"note": p, "title": titles[p], "level": LEVEL_NAMES[levels(con).get(p, 0)],
+            "links_to": out_links, "linked_from": back, "similar": similar}
 
 
 # ---------------------------------------------------------------- web app API
@@ -529,7 +594,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "notes" and method == "GET":
         con = reindex()
         mt = dict(con.execute("SELECT path, mtime FROM files"))
-        return {"notes": sorted(({"path": p, "title": t, "mtime": mt.get(p, 0)}
+        lv = levels(con)
+        return {"notes": sorted(({"path": p, "title": t, "mtime": mt.get(p, 0), "level": lv.get(p, 0)}
                                  for p, t in con.execute("SELECT path, title FROM docs")),
                                 key=lambda n: n["mtime"], reverse=True)}
     if route == "note":
@@ -539,7 +605,11 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             if not p.exists():
                 raise ApiError(404, f"not found: {path}")
             text = p.read_text(encoding="utf-8", errors="replace")
-            return {"path": rel(p), "title": title_of(text, p), "text": text, "mtime": p.stat().st_mtime}
+            lvl = text_level(text, rel(p))
+            # "locked" = privacy comes from the private/ folder or a private tag, not the menu
+            locked = lvl == PRIVATE and text_level(re.sub(r"^private:.*$", "", text, flags=re.M), rel(p)) == PRIVATE
+            return {"path": rel(p), "title": title_of(text, p), "text": text, "mtime": p.stat().st_mtime,
+                    "level": lvl, "locked": locked}
         if method == "PUT":  # save; refuses if the file changed since it was opened
             with _lock:
                 base = body.get("mtime")
@@ -563,11 +633,11 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         safe_path(folder + "/x")  # validates the folder
         title = (body.get("title") or "").strip() or (body.get("text") or "Untitled").strip().splitlines()[0][:80]
         with _lock:
-            p = write_new(folder, title, body.get("text", ""), body.get("tags"))
+            p = write_new(folder, title, body.get("text", ""), body.get("tags"), body.get("privacy"))
         return {"path": rel(p)}
     if route == "remember" and method == "POST":
         with _lock:
-            return {"path": rel(do_remember(body["text"], body.get("tags")))}
+            return {"path": rel(do_remember(body["text"], body.get("tags"), body.get("privacy")))}
     if route == "journal" and method == "POST":
         with _lock:
             return {"path": rel(do_journal(body["text"]))}
@@ -669,7 +739,8 @@ def build_context(messages: list[dict], budget: int) -> tuple[str, list[dict]]:
     query = " ".join(users[-2:])[-500:]
     sources, parts, used = [], [], 0
     try:
-        hits = [h for h in search(query, 10) if not h["path"].startswith("notes/chats/")][:6] if query.strip() else []
+        hits = [h for h in search(query, 10, max_level=CHAT_LEVEL)
+                if not h["path"].startswith("notes/chats/")][:6] if query.strip() else []
     except Exception:
         hits = []
     for h in hits:
@@ -680,7 +751,7 @@ def build_context(messages: list[dict], budget: int) -> tuple[str, list[dict]]:
         sources.append({"path": h["path"], "title": h["title"]})
         parts.append(f'### [[{h["path"][:-3]}|{h["title"]}]]\n{snip}')
     mems = []
-    for p in do_recent(40, "memory"):
+    for p in do_recent(40, "memory", max_level=CHAT_LEVEL):
         snip = read_snippet(p, 300).replace("\n", " ")
         snip = re.sub(r"^#\s+\S.*?\s{2,}", "", snip)
         if used + len(snip) > budget * 1.3:
@@ -796,7 +867,7 @@ def chat_stream(messages: list[dict], want: str = "auto"):
             else:
                 try:
                     with _lock:
-                        result = call_tool(c["name"], args)
+                        result = call_tool(c["name"], args, CHAT_LEVEL)
                 except Exception as e:
                     result = f"Error: {e}"
             convo.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:6000]})
@@ -859,9 +930,9 @@ def do_init() -> str:
     return f"Brain ready at {VAULT}"
 
 
-def do_remember(fact: str, tags=None) -> Path:
+def do_remember(fact: str, tags=None, privacy=None) -> Path:
     first = fact.strip().splitlines()[0]
-    return write_new("memory", first[:80], fact, tags)
+    return write_new("memory", first[:80], fact, tags, privacy)
 
 
 def do_journal(text: str) -> Path:
@@ -874,8 +945,10 @@ def do_journal(text: str) -> Path:
     return p
 
 
-def do_recent(limit: int = 10, folder: str | None = None) -> list[str]:
-    notes = [p for p in all_notes() if not folder or rel(p).startswith(folder.strip("/") + "/")]
+def do_recent(limit: int = 10, folder: str | None = None, max_level: int = OWNER) -> list[str]:
+    hidden = hidden_from(reindex(), max_level) if max_level < OWNER else set()
+    notes = [p for p in all_notes() if (not folder or rel(p).startswith(folder.strip("/") + "/"))
+             and rel(p) not in hidden]
     notes.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return [rel(p) for p in notes[:limit]]
 
@@ -949,20 +1022,31 @@ TOOLS = [
 ]
 
 
-def call_tool(name: str, a: dict) -> str:
+def call_tool(name: str, a: dict, level: int = PUBLIC) -> str:
+    """Run an AI tool. `level` is the caller's clearance: notes above it are invisible
+    and can't be changed (it behaves as if they don't exist)."""
+    def guard(p: Path) -> Path:
+        if p.exists() and file_level(p) > level:
+            raise ValueError(f"not found: {rel(p)}")
+        if level < PRIVATE and rel(p).split("/", 1)[0].lower() == "private":
+            raise ValueError("that folder is private")
+        return p
     if name == "search_brain":
-        hits = search(a["query"], int(a.get("limit", 10)), a.get("folder"), a.get("mode", "auto"))
+        hits = search(a["query"], int(a.get("limit", 10)), a.get("folder"), a.get("mode", "auto"), max_level=level)
         return json.dumps(hits, indent=1) if hits else "No matches."
     if name == "read_note":
-        p = safe_path(a["path"])
-        return p.read_text(encoding="utf-8") if p.exists() else f"Not found: {a['path']}"
+        p = guard(safe_path(a["path"]))
+        if not p.exists():
+            return f"Not found: {a['path']}"
+        text = p.read_text(encoding="utf-8")
+        return redact_links(text, hidden_from(reindex(), level), reindex()) if level < OWNER else text
     if name == "write_note":
-        p = safe_path(a["path"])
+        p = guard(safe_path(a["path"]))
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(a["content"], encoding="utf-8")
         return f"Saved {rel(p)}"
     if name == "append_note":
-        p = safe_path(a["path"])
+        p = guard(safe_path(a["path"]))
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a", encoding="utf-8") as fh:
             fh.write("\n" + a["content"].rstrip() + "\n")
@@ -970,10 +1054,11 @@ def call_tool(name: str, a: dict) -> str:
     if name == "remember":
         return f"Remembered -> {rel(do_remember(a['fact'], a.get('tags')))}"
     if name == "connections":
-        return json.dumps(connections(a["path"]), indent=1)
+        return json.dumps(connections(a["path"], max_level=level), indent=1)
     if name == "list_recent":
-        return "\n".join(do_recent(int(a.get("limit", 10)), a.get("folder"))) or "(empty)"
+        return "\n".join(do_recent(int(a.get("limit", 10)), a.get("folder"), max_level=level)) or "(empty)"
     if name == "journal":
+        guard(VAULT / "journal" / f"{now():%Y-%m-%d}.md")
         return f"Logged -> {rel(do_journal(a['text']))}"
     raise ValueError(f"unknown tool: {name}")
 
@@ -981,7 +1066,7 @@ def call_tool(name: str, a: dict) -> str:
 _lock = threading.Lock()
 
 
-def handle(req: dict) -> dict | None:
+def handle(req: dict, level: int = PUBLIC) -> dict | None:
     """Handle one JSON-RPC message. Returns a response, or None for notifications."""
     mid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
     if mid is None:
@@ -998,7 +1083,7 @@ def handle(req: dict) -> dict | None:
         elif method == "tools/call":
             try:
                 with _lock:  # one writer at a time when serving several devices
-                    text = call_tool(params["name"], params.get("arguments") or {})
+                    text = call_tool(params["name"], params.get("arguments") or {}, level)
                 result = {"content": [{"type": "text", "text": text}]}
             except Exception as e:  # tool errors go back to the model, not as protocol errors
                 result = {"content": [{"type": "text", "text": f"Error: {e}"}], "isError": True}
@@ -1011,13 +1096,16 @@ def handle(req: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": str(e)}}
 
 
+MCP_STDIO_LEVEL = LOCAL if os.environ.get("BRAIN_MCP_LEVEL", "").lower() == "local" else PUBLIC
+
+
 def mcp_stdio() -> None:
     """MCP over stdio: the AI app launches this script on the same device."""
     for line in sys.stdin:
         if not line.strip():
             continue
         try:
-            resp = handle(json.loads(line))
+            resp = handle(json.loads(line), MCP_STDIO_LEVEL)
         except json.JSONDecodeError:
             resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         if resp is not None:
@@ -1123,7 +1211,12 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 return self._api("POST")
             if path != "/mcp":
                 return self._send(404)
-            if not self._authed():
+            auth = self.headers.get("Authorization", "")
+            if LOCAL_AI_TOKEN and hmac.compare_digest(auth, f"Bearer {LOCAL_AI_TOKEN}"):
+                level = LOCAL       # an AI running on your own hardware
+            elif self._authed():
+                level = PUBLIC      # any other AI app (could be a cloud AI): normal notes only
+            else:
                 return
             try:
                 msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -1131,9 +1224,9 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 return self._send(400, {"jsonrpc": "2.0", "id": None,
                                         "error": {"code": -32700, "message": "parse error"}})
             if isinstance(msg, list):
-                out = [r for r in map(handle, msg) if r is not None]
+                out = [r for r in (handle(m, level) for m in msg) if r is not None]
                 return self._send(200, out) if out else self._send(202)
-            resp = handle(msg)
+            resp = handle(msg, level)
             self._send(200, resp) if resp is not None else self._send(202)
 
         def log_message(self, fmt, *args):
@@ -1160,6 +1253,8 @@ def main() -> None:
     s = sub.add_parser("add", help="add a note (text arg or stdin)")
     s.add_argument("text", nargs="*"); s.add_argument("-t", "--title"); s.add_argument("--tags")
     s.add_argument("-f", "--folder", default="inbox")
+    s.add_argument("--private", action="store_true", help="only you can see it, no AI")
+    s.add_argument("--local", action="store_true", help="only AI on your own hardware can see it")
     s = sub.add_parser("remember", help="save a fact to AI memory")
     s.add_argument("fact", nargs="+"); s.add_argument("--tags")
     s = sub.add_parser("journal", help="add a timestamped journal line")
@@ -1193,7 +1288,7 @@ def main() -> None:
         if not body.strip():
             ap.error("nothing to add")
         title = a.title or body.strip().splitlines()[0][:80]
-        print(rel(write_new(a.folder, title, body, a.tags)))
+        print(rel(write_new(a.folder, title, body, a.tags, "private" if a.private else "local" if a.local else None)))
     elif a.cmd == "remember":
         print(rel(do_remember(" ".join(a.fact), a.tags)))
     elif a.cmd == "journal":

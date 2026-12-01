@@ -53,6 +53,7 @@ Claude Code:
 claude mcp add --transport http brain http://<nas-ip>:8765/mcp \
   --header "Authorization: Bearer YOUR_TOKEN"
 ```
+Cloud AIs like this only ever see 🌐 normal notes; see **Private notes** below.
 
 Claude Desktop, LM Studio, and other apps that only start local servers can reach it through the `mcp-remote` bridge (needs Node.js):
 ```json
@@ -132,6 +133,40 @@ A **⏻** button appears when the PC is off.
 - **Android (Chrome):** ⋮ menu → **Add to Home screen**.
 - Away from home, use Tailscale (see below).
 - For AI with **no internet at all**, install **PocketPal AI** on either phone. On the iPhone 11 (4 GB RAM), stick to small models around 1–2B, like Qwen3 1.7B. That runs on the phone itself and doesn't use your brain.
+
+## Private notes
+
+Every note has one of three levels. Pick it from the menu at the top of a note in the web app, or set it yourself in Obsidian:
+
+| Level | How | Who can see it |
+|---|---|---|
+| 🌐 Normal | (default) | You and any AI |
+| 🏠 Local AI only | `private: local` in the frontmatter | You, Brain Chat, and AI apps using `BRAIN_LOCAL_AI_TOKEN`. Never cloud AIs. |
+| 🔒 Private | `private: true`, a `private` tag, or any note in the `private/` folder | Only you. No AI at all. |
+
+```markdown
+---
+private: true
+---
+# My diary
+```
+
+What the brain guarantees:
+- **AI can't find it.** Search, recent notes, connections and Brain Chat skip notes above the AI's level, as if they don't exist.
+- **AI can't touch it.** Reading, overwriting or appending to a hidden note fails with "not found", even if the AI guesses the file name. AI can't write into `private/`.
+- **No leaks through links.** Automatic links never point from a less private note to a more private one, so a normal note's Related list can't reveal a private note's title. If *you* link a normal note to a private one, the AI sees `[[(private note)]]` in place of the title.
+- **You see everything** in the web app and Obsidian, marked 🔒 or 🏠. The graph has a 🔒 switch to hide private notes, e.g. when sharing your screen.
+
+Which AI gets which level:
+- **Brain Chat** (your PC / NAS models): local level. If you ever point Brain Chat at a cloud API, set `BRAIN_CHAT_CLOUD=1` and it drops to normal only.
+- **MCP with `BRAIN_TOKEN`** (Claude, ChatGPT, anything): normal notes only.
+- **MCP with `BRAIN_LOCAL_AI_TOKEN`** (LM Studio on your PC): normal + local. This key can't open the web app.
+- **`brain.py mcp` on a device**: normal only, unless you set `BRAIN_MCP_LEVEL=local`.
+
+Good to know:
+- Private notes still **sync to all your devices** and sit there as plain files, so anyone who can open your PC or phone can read them. For notes that need real protection, use device encryption (BitLocker on Windows, LUKS on Linux) and a phone passcode.
+- Private notes are indexed by Ollama **on your NAS** for your own search. That never leaves your network.
+- If you use `brain sync` with GitHub, private notes are pushed too. Keep that repo private, or add `private/` to `.gitignore`.
 
 ## Meaning search
 
