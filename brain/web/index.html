@@ -133,15 +133,54 @@ textarea.editor:focus { border-color: var(--accent); }
 .stat .l { font-size: 13px; color: var(--muted); text-transform: capitalize; }
 
 /* graph */
-.graph-wrap { position: absolute; inset: 0; }
-canvas#graph { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
-.graph-ui { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; pointer-events: none; }
-.graph-ui > * { pointer-events: auto; }
-.legend { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; box-shadow: var(--shadow); }
-.legend span { display: inline-flex; align-items: center; gap: 5px; text-transform: capitalize; }
-.legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-.legend label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--border); padding: 4px 8px; border-radius: 7px; font-size: 13px; box-shadow: var(--shadow); display: none; white-space: nowrap; }
+/* graph */
+.gwrap { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
+.gwrap canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.glass { background: color-mix(in srgb, var(--panel) 80%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 14px; box-shadow: 0 8px 28px rgba(0,0,0,.10); }
+.g-top { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; pointer-events: none; z-index: 2; }
+.g-top > * { pointer-events: auto; }
+.g-find { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 12px; width: 250px; height: 40px; color: var(--muted); }
+.g-find input { border: 0; background: transparent; outline: none; flex: 1; min-width: 0; font-size: 14px; color: var(--text); }
+.g-results { position: absolute; top: 46px; left: 0; right: 0; padding: 4px; display: none; max-height: 320px; overflow-y: auto; }
+.g-results.open { display: block; }
+.g-results button { display: flex; gap: 9px; align-items: center; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 9px; font-size: 14px; color: var(--text); }
+.g-results button:hover, .g-results button.sel { background: var(--accent-soft); }
+.g-results i, .fchip i, .g-card h4 i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.g-filters { display: flex; gap: 2px; padding: 4px; flex-wrap: wrap; align-items: center; }
+.fchip { border: 0; background: transparent; padding: 6px 10px; border-radius: 10px; font-size: 13px; display: inline-flex; gap: 7px; align-items: center; color: var(--text); white-space: nowrap; transition: opacity .15s, background .15s; }
+.fchip[data-f] { text-transform: capitalize; }
+.fchip.mode { background: var(--panel-2); }
+.fchip:hover { background: var(--panel-2); }
+.fchip small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.fchip.off { opacity: .42; }
+.fchip.off i { background: var(--muted) !important; }
+.fsep { width: 1px; align-self: stretch; background: var(--border); margin: 5px 3px; }
+.g-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; padding: 4px; gap: 2px; z-index: 2; }
+.g-zoom button { width: 36px; height: 36px; border: 0; background: transparent; border-radius: 10px; font-size: 18px; line-height: 1; color: var(--text); display: grid; place-items: center; }
+.g-zoom button:hover { background: var(--panel-2); }
+.g-stats { position: absolute; left: 14px; bottom: 14px; font-size: 12px; color: var(--muted); pointer-events: none; font-variant-numeric: tabular-nums; z-index: 1; }
+.g-card { position: absolute; right: 64px; bottom: 12px; width: 320px; padding: 14px 16px; z-index: 3; animation: gIn .18s ease-out; }
+@keyframes gIn { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.g-card h4 { margin: 0; font-size: 15px; display: flex; gap: 9px; align-items: center; line-height: 1.3; }
+.g-card h4 b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-card .x { margin-left: auto; border: 0; background: transparent; font-size: 20px; line-height: 1; color: var(--muted); padding: 0 2px; }
+.g-card .gm { font-size: 12px; color: var(--muted); margin: 5px 0 9px; display: flex; gap: 6px; flex-wrap: wrap; }
+.g-card .gm span { background: var(--panel-2); border-radius: 99px; padding: 1px 8px; text-transform: capitalize; }
+.g-card p { font-size: 13px; color: var(--muted); margin: 0 0 12px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; min-height: 1.5em; }
+.g-card .row { justify-content: flex-start; }
+.g-card .row .btn { padding: 6px 12px; font-size: 13px; }
+.mini-graph { position: relative; height: 210px; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: var(--bg); margin: 0 0 4px; }
+.mini-graph canvas { width: 100%; height: 100%; display: block; cursor: default; touch-action: pan-y; }
+.mini-graph a { position: absolute; right: 8px; bottom: 8px; font-size: 12px; text-decoration: none; padding: 3px 9px; border-radius: 99px; }
+@media (max-width: 900px) {
+  .g-find { width: 100%; }
+  .g-filters { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .g-filters::-webkit-scrollbar { display: none; }
+  .g-card { left: 12px; right: 12px; width: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .g-zoom { bottom: auto; top: 112px; }
+  .g-stats { bottom: auto; top: 112px; left: 16px; }
+}
 
 /* modal */
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: flex-start; justify-content: center; padding: 10vh 16px 16px; z-index: 50; }
@@ -676,11 +715,12 @@ async function loadConnections(path) {
     if (p.startsWith("(missing)")) return `<div class="conn" style="color:var(--muted)"><span class="t">${esc(p.slice(10))}</span><span class="s">missing</span></div>`;
     return `<a class="conn" href="${noteHref(p)}"><span class="dot" style="width:8px;height:8px;border-radius:50%;background:${folderColor(folderOf(p))};flex:none"></span><span class="t">${esc(titleOf(p))}</span>${score && it.score != null ? `<span class="s">${Math.round(it.score * 100)}%</span>` : ""}</a>`;
   }).join("") : `<div class="empty">None yet</div>`;
-  const html = `<h3>Links to</h3>${list(c.links_to)}<h3>Linked from</h3>${list(c.linked_from)}
-    <h3>Similar</h3>${S.info.meaning ? list(c.similar.slice(0, 6), true) : `<div class="empty">Turn on meaning search to see similar notes</div>`}
-    <h3>Graph</h3><a class="conn" href="#graph=${encodeURIComponent(path)}">${ICON.graph}<span class="t">Show in graph</span></a>`;
+  const html = `<h3>Connections</h3><div class="mini-graph"><canvas aria-label="This note's connections"></canvas><a class="glass" href="#graph=${encodeURIComponent(path)}">Open graph ↗</a></div>
+    <h3>Links to</h3>${list(c.links_to)}<h3>Linked from</h3>${list(c.linked_from)}
+    <h3>Similar</h3>${S.info.meaning ? list(c.similar.slice(0, 6), true) : `<div class="empty">Turn on meaning search to see similar notes</div>`}`;
   box.innerHTML = html;
   const mc = $("#mobileConn"); if (mc) mc.innerHTML = html;
+  miniGraph(path);
 }
 
 /* ------------------------------------------------------------------ capture / new */
@@ -743,158 +783,415 @@ function newNote(title = "") {
 }
 
 /* ------------------------------------------------------------------ graph */
-async function showGraph(focus) {
-  S.view = "graph"; S.current = null; setRight(false); renderSidebar();
-  $("#content").innerHTML = `<div class="graph-wrap"><canvas id="graph"></canvas>
-    <div class="graph-ui">
-      <div class="legend">${S.info.folders.map(f => `<span><i style="background:${folderColor(f)}"></i>${f}</span>`).join("")}
-        <label><input type="checkbox" id="gAuto" ${store.get("brain.gauto") !== "0" ? "checked" : ""}> automatic links</label>
-        <label><input type="checkbox" id="gOrphans" ${store.get("brain.gorph") !== "0" ? "checked" : ""}> unlinked notes</label>
-        <label title="Hide 🔒 private notes, e.g. when sharing your screen"><input type="checkbox" id="gPriv" ${store.get("brain.gpriv") !== "0" ? "checked" : ""}> 🔒 private</label></div>
-      <button class="btn" id="gFit">Fit</button>
-    </div><div class="tip" id="tip"></div></div>`;
-  let data;
-  try { data = await api("GET", "graph"); } catch { return; }
-  if (S.view !== "graph") return;
-  startGraph(data, focus);
+const GRAPH = { data: null, at: 0 };
+async function graphData(fresh = false) {
+  if (!fresh && GRAPH.data && Date.now() - GRAPH.at < 30000) return GRAPH.data;
+  GRAPH.data = await api("GET", "graph"); GRAPH.at = Date.now();
+  return GRAPH.data;
 }
+const KNOWN_F = ["inbox", "notes", "memory", "journal"];
+const fkey = f => KNOWN_F.includes(f) ? f : "other";
+const seeded = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
+const TOPIC_DARK = ["#9d8df5", "#4cc3f0", "#4fd1a1", "#f5c451", "#f27fb2", "#f79a5b", "#a8d65c", "#7fa6ff"];
+const TOPIC_LIGHT = ["#6d5bd0", "#0b8fc4", "#0f9d6e", "#c98a0a", "#d0497f", "#d9692a", "#5f9a1d", "#3f6fd8"];
+// Group notes that link to each other into topics (label propagation), biggest topic first.
+function findTopics(nodes, adj) {
+  const lab = new Map(nodes.map(n => [n, n.id]));
+  const order = [...nodes].sort((a, b) => (a.id < b.id ? -1 : 1));
+  for (let round = 0; round < 12; round++) {
+    let changed = false;
+    for (const n of order) {
+      const nb = adj.get(n); if (!nb || !nb.size) continue;
+      const count = new Map(); for (const m of nb) count.set(lab.get(m), (count.get(lab.get(m)) || 0) + 1);
+      let best = lab.get(n), bc = 0;
+      for (const [l, c] of count) if (c > bc || (c === bc && l < best)) { best = l; bc = c; }
+      if (best !== lab.get(n)) { lab.set(n, best); changed = true; }
+    }
+    if (!changed) break;
+  }
+  const size = new Map(); for (const l of lab.values()) size.set(l, (size.get(l) || 0) + 1);
+  const rank = [...size.entries()].filter(([, c]) => c >= 3).sort((a, b) => b[1] - a[1]).map(([l]) => l);
+  nodes.forEach(n => n.topic = rank.indexOf(lab.get(n)));  // -1 = too small to be a topic
+}
+const plainSnippet = text => splitNote(text).body.replace(/```[\s\S]*?```/g, " ").replace(/^#+\s.*$/m, "")
+  .replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/[#*_>`~\[\]()|-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 260);
 
-function startGraph(data, focus) {
-  if (S.graph) S.graph.stop();
-  const cv = $("#graph"), ctx = cv.getContext("2d"), tip = $("#tip");
+/* Draws notes as nodes and links as curved lines. Used by the full Graph page and the
+   mini-graph on each note. Only redraws when something changes (easy on phone batteries). */
+function createGraph(canvas, data, opts = {}) {
+  const ctx = canvas.getContext("2d"), mini = !!opts.mini;
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  let W = 0, H = 0, dpr = 1;
-  const showAuto = () => $("#gAuto").checked, showOrphans = () => $("#gOrphans").checked, showPriv = () => $("#gPriv").checked;
-  const byId = new Map();
-  const nodes = data.nodes.map((n, i) => { const a = i * 2.39996, r = 12 * Math.sqrt(i + 1); const o = { ...n, x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, deg: 0 }; byId.set(n.id, o); return o; });
-  const allEdges = data.edges.map(e => ({ s: byId.get(e.s), t: byId.get(e.t), auto: e.auto })).filter(e => e.s && e.t);
-  let edges = [], visible = [], adj = new Map();
-  function rebuild() {
-    edges = allEdges.filter(e => (showAuto() || !e.auto) && (showPriv() || (e.s.level !== 2 && e.t.level !== 2)));
-    nodes.forEach(n => n.deg = 0); adj = new Map();
-    edges.forEach(e => { e.s.deg++; e.t.deg++; (adj.get(e.s) || adj.set(e.s, new Set()).get(e.s)).add(e.t); (adj.get(e.t) || adj.set(e.t, new Set()).get(e.t)).add(e.s); });
-    visible = nodes.filter(n => (showOrphans() || n.deg > 0 || n.id === focus) && (showPriv() || n.level !== 2));
-    alpha = 1;
-  }
-  const view = { x: 0, y: 0, k: 1 };
-  let alpha = 1, raf = 0, hover = null, selected = focus ? byId.get(focus) : null, drag = null, running = true;
-  const radius = n => 4 + Math.min(10, Math.sqrt(n.deg) * 2.2);
+  let C = {};
+  const readColors = () => {
+    C = { bg: css("--bg"), text: css("--text"), muted: css("--muted"), accent: css("--accent"), border: css("--border") };
+    C.f = Object.fromEntries([...KNOWN_F, "other"].map(f => [f, css("--f-" + f)]));
+    const m = C.bg.match(/^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})/i);
+    C.dark = m ? (0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16)) < 128 : false;
+  };
+  readColors();
+  const scheme = matchMedia("(prefers-color-scheme: dark)"), onScheme = () => { readColors(); kick(); };
+  scheme.addEventListener?.("change", onScheme);
 
-  function resize() {
-    const r = cv.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
-    W = r.width; H = r.height; cv.width = W * dpr; cv.height = H * dpr; draw();
+  // ---- data: folders start in their own area of the map, positions are stable between visits
+  const folderList = [...new Set(data.nodes.map(n => n.folder || "other"))];
+  const byId = new Map();
+  const nodes = data.nodes.map(n => {
+    const a = folderList.indexOf(n.folder || "other") / Math.max(1, folderList.length) * Math.PI * 2;
+    const o = { ...n, x: Math.cos(a) * 180 + (seeded(n.id) - .5) * 160, y: Math.sin(a) * 180 + (seeded(n.id + "y") - .5) * 160,
+                vx: 0, vy: 0, deg: 0, r: 5, hl: 0 };
+    byId.set(n.id, o); return o;
+  });
+  const allEdges = data.edges.map(e => ({ s: byId.get(e.s), t: byId.get(e.t), auto: e.auto })).filter(e => e.s && e.t);
+
+  const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: opts.local || null, color: "topic", ...(opts.state || {}) };
+  let edges = [], visible = [], visSet = new Set(), adj = new Map();
+  let alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0, flow = 0, flowUntil = 0;
+  const view = { x: 0, y: 0, k: 1 }; let tween = null, W = 0, H = 0, dpr = 1;
+
+  function rebuild(reheat = true) {
+    const ok = n => !st.hidden.has(n.folder || "other") && (st.showPrivate || n.level !== 2);
+    edges = allEdges.filter(e => (st.showAuto || !e.auto) && ok(e.s) && ok(e.t));
+    adj = new Map(); nodes.forEach(n => n.deg = 0);
+    const link = (a, b) => (adj.get(a) || adj.set(a, new Set()).get(a)).add(b);
+    edges.forEach(e => { e.s.deg++; e.t.deg++; link(e.s, e.t); link(e.t, e.s); });
+    visible = nodes.filter(n => ok(n) && (st.showOrphans || n.deg > 0 || n === selected));
+    if (st.local && byId.get(st.local.id)) {  // just this note's neighbourhood
+      const keep = new Set([byId.get(st.local.id)]); let ring = [...keep];
+      for (let d = 0; d < (st.local.depth || 1); d++) { const next = []; ring.forEach(n => (adj.get(n) || []).forEach(m => { if (!keep.has(m)) { keep.add(m); next.push(m); } })); ring = next; }
+      visible = visible.filter(n => keep.has(n)); edges = edges.filter(e => keep.has(e.s) && keep.has(e.t));
+    }
+    visSet = new Set(visible);
+    findTopics(visible, adj);
+    visible.forEach(n => n.r = mini ? 4 + Math.min(5, Math.sqrt(n.deg) * 1.6) : 4.5 + Math.min(13, Math.sqrt(n.deg) * 2.7));
+    if (selected && !visSet.has(selected)) select(null);
+    if (reheat) alpha = Math.max(alpha, .9);
+    opts.onStats?.(visible.length, edges.length);
+    kick();
   }
+
+  // ---- physics: repulsion (grid-accelerated), springs, collision, gentle gravity
   function tick() {
-    const N = visible.length, rep = 900, cell = 120;
-    // repulsion with a grid so big vaults stay smooth
-    const grid = new Map();
-    for (const n of visible) { const k = Math.floor(n.x / cell) + "," + Math.floor(n.y / cell); (grid.get(k) || grid.set(k, []).get(k)).push(n); }
+    const cell = 110, rep = mini ? 420 : 1700, grid = new Map();
+    for (const n of visible) { const k = ((n.x / cell) | 0) + "," + ((n.y / cell) | 0); (grid.get(k) || grid.set(k, []).get(k)).push(n); }
     for (const n of visible) {
-      const gx = Math.floor(n.x / cell), gy = Math.floor(n.y / cell);
+      const gx = (n.x / cell) | 0, gy = (n.y / cell) | 0;
       for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
         const b = grid.get((gx + dx) + "," + (gy + dy)); if (!b) continue;
-        for (const m of b) { if (m === n) continue; let x = n.x - m.x, y = n.y - m.y, d2 = x * x + y * y + 0.01; if (d2 > 90000) continue; const f = rep / d2 * alpha; n.vx += x * f / Math.sqrt(d2); n.vy += y * f / Math.sqrt(d2); }
+        for (const m of b) {
+          if (m === n) continue;
+          const x = n.x - m.x, y = n.y - m.y, d2 = x * x + y * y + .01; if (d2 > 62500) continue;
+          const d = Math.sqrt(d2), f = rep / d2 * alpha; n.vx += x / d * f; n.vy += y / d * f;
+          const min = n.r + m.r + (mini ? 6 : 16); if (d < min) { const push = (min - d) / d * .35; n.vx += x * push; n.vy += y * push; }
+        }
       }
     }
+    const L = mini ? 46 : 88;
     for (const e of edges) {
-      const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.sqrt(x * x + y * y) || 1, f = (d - (e.auto ? 70 : 55)) * 0.04 * alpha;
+      const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.sqrt(x * x + y * y) || 1, f = (d - (e.auto ? L * 1.2 : L)) * .045 * alpha;
       e.s.vx += x / d * f; e.s.vy += y / d * f; e.t.vx -= x / d * f; e.t.vy -= y / d * f;
     }
+    const g = mini ? .03 : .006;
     for (const n of visible) {
-      n.vx -= n.x * 0.004 * alpha; n.vy -= n.y * 0.004 * alpha;
+      n.vx -= n.x * g * alpha; n.vy -= n.y * g * alpha;
       if (n === drag?.node) { n.vx = n.vy = 0; continue; }
-      n.vx *= 0.6; n.vy *= 0.6; n.x += n.vx; n.y += n.vy;
+      n.vx *= .55; n.vy *= .55; n.x += n.vx; n.y += n.vy;
     }
-    alpha = Math.max(0, alpha * 0.985 - 0.0005);
-    if (N > 1500 && alpha < 0.05) alpha = 0;
+    alpha *= .982; if (alpha < .004) alpha = 0;
   }
+
+  // ---- camera
+  const ease = t => 1 - Math.pow(1 - t, 3);
+  function flyTo(x, y, k, ms = 450) { tween = { from: { ...view }, to: { x: -x * k, y: -y * k, k }, t0: performance.now(), ms }; kick(); }
+  function bounds(list) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of list) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r); }
+    return { x0, y0, x1, y1 };
+  }
+  function fit(animate = true) {
+    if (!visible.length || !W) return;
+    const b = bounds(visible), pad = mini ? 30 : 70, top = mini ? 0 : (opts.topSpace?.() || 0);  // room under the toolbar
+    const k = Math.max(.15, Math.min(mini ? 1.6 : 2.2, Math.min(W / (b.x1 - b.x0 + pad * 2), (H - top) / (b.y1 - b.y0 + pad * 2 + 20))));
+    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2 - top / 2 / k;
+    if (animate) flyTo(cx, cy, k); else { view.k = k; view.x = -cx * k; view.y = -cy * k; kick(); }
+  }
+
+  // ---- drawing
+  function resize() {
+    const r = canvas.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = r.width; H = r.height; canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); kick();
+  }
+  const near = () => { const f = hover || selected; return f ? adj.get(f) || new Set() : null; };
+  const colorOf = n => st.color === "topic" && n.topic >= 0 && n.topic < 8 ? (C.dark ? TOPIC_DARK : TOPIC_LIGHT)[n.topic]
+    : st.color === "topic" ? C.f.other : C.f[fkey(n.folder)];
   function draw() {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+    if (!mini) {  // soft glow in the middle + a dot grid that moves with the map
+      const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * .7);
+      g.addColorStop(0, C.dark ? "rgba(157,141,245,.07)" : "rgba(109,91,208,.05)"); g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      const step = 32 * view.k;
+      if (step > 9) {
+        ctx.fillStyle = C.border; ctx.globalAlpha = Math.min(1, (step - 9) / 20) * (C.dark ? .9 : 1);
+        const ox = ((W / 2 + view.x) % step + step) % step, oy = ((H / 2 + view.y) % step + step) % step, s = 1.3;
+        for (let x = ox; x < W; x += step) for (let y = oy; y < H; y += step) ctx.fillRect(x - s / 2, y - s / 2, s, s);
+        ctx.globalAlpha = 1;
+      }
+    }
+    if (!visible.length) {
+      ctx.fillStyle = C.muted; ctx.font = `${mini ? 12 : 14}px system-ui, sans-serif`; ctx.textAlign = "center";
+      ctx.fillText(mini ? "No connections yet" : "Nothing to show with these filters", W / 2, H / 2); return;
+    }
     ctx.translate(W / 2 + view.x, H / 2 + view.y); ctx.scale(view.k, view.k);
-    const focusN = hover || selected, near = focusN ? adj.get(focusN) || new Set() : null;
-    const visSet = new Set(visible);
-    const cText = css("--text"), cMuted = css("--muted"), cAccent = css("--accent");
+    const k = view.k, focus = hover || selected, nb = near();
+    const vx0 = (-W / 2 - view.x) / k - 60, vx1 = (W / 2 - view.x) / k + 60, vy0 = (-H / 2 - view.y) / k - 60, vy1 = (H / 2 - view.y) / k + 60;
+    const onScreen = n => n.x > vx0 && n.x < vx1 && n.y > vy0 && n.y < vy1;
+    const base = C.dark ? .30 : .26;
+    const degs = visible.map(n => n.deg).sort((a, b) => b - a), hubDeg = Math.max(4, degs[Math.floor(degs.length * .12)] || 4);
+    ctx.lineCap = "round";
+    // links: calm curves; the focused note's links glow and flow towards where they point
     for (const e of edges) {
-      if (!visSet.has(e.s) || !visSet.has(e.t)) continue;
-      const hot = focusN && (e.s === focusN || e.t === focusN);
-      ctx.strokeStyle = hot ? cAccent : cMuted; ctx.globalAlpha = focusN && !hot ? 0.12 : (hot ? 1 : 0.45);
-      ctx.lineWidth = (hot ? 1.8 : 1) / Math.sqrt(view.k); ctx.setLineDash(e.auto ? [4 / view.k, 3 / view.k] : []);
-      ctx.beginPath(); ctx.moveTo(e.s.x, e.s.y); ctx.lineTo(e.t.x, e.t.y); ctx.stroke();
+      if (!onScreen(e.s) && !onScreen(e.t)) continue;
+      const hot = focus && (e.s === focus || e.t === focus);
+      const sx = e.s.x, sy = e.s.y, tx = e.t.x, ty = e.t.y;
+      const mx = (sx + tx) / 2 + (ty - sy) * .12, my = (sy + ty) / 2 - (tx - sx) * .12;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(mx, my, tx, ty);
+      if (hot) {
+        ctx.strokeStyle = C.accent; ctx.globalAlpha = .9; ctx.lineWidth = 2 / Math.sqrt(k);
+        ctx.setLineDash([7 / k, 7 / k]); ctx.lineDashOffset = -flow / k;
+      } else {
+        ctx.strokeStyle = C.muted; ctx.globalAlpha = base * (e.auto ? .75 : 1) * (1 - dim * .8);
+        ctx.lineWidth = (e.auto ? .9 : 1.3) / Math.sqrt(k); ctx.setLineDash([]);
+      }
+      ctx.stroke();
     }
-    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
+    // nodes
     for (const n of visible) {
-      const dim = focusN && n !== focusN && !near.has(n);
-      ctx.globalAlpha = dim ? 0.25 : 1; ctx.fillStyle = css("--f-" + (["inbox", "notes", "memory", "journal"].includes(n.folder) ? n.folder : "other"));
-      ctx.beginPath(); ctx.arc(n.x, n.y, radius(n), 0, Math.PI * 2); ctx.fill();
-      if (n === selected) { ctx.strokeStyle = cText; ctx.lineWidth = 2 / view.k; ctx.stroke(); }
-      if (n.level) { ctx.save(); ctx.setLineDash(n.level === 2 ? [] : [2 / view.k, 2 / view.k]); ctx.strokeStyle = cText; ctx.lineWidth = 1.5 / view.k; ctx.beginPath(); ctx.arc(n.x, n.y, radius(n) + 3 / view.k, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+      if (!onScreen(n)) continue;
+      const col = colorOf(n), lit = focus && (n === focus || nb.has(n));
+      const a = 1 - dim * (1 - n.hl) * .85;
+      if (!mini && n.deg >= hubDeg && a > .6) {  // soft halo around the real hubs only
+        const g = ctx.createRadialGradient(n.x, n.y, n.r, n.x, n.y, n.r * 2.6);
+        g.addColorStop(0, col); g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.globalAlpha = a * (C.dark ? .22 : .16); ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r * 2.6, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = a;
+      if (n === focus) { ctx.shadowColor = col; ctx.shadowBlur = 22; }
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, 7); ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 2 / k; ctx.strokeStyle = C.bg; ctx.stroke();       // crisp edge against overlaps
+      if (n.level) {                                                     // 🔒 solid ring, 🏠 dotted ring
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 3.5 / k, 0, 7); ctx.strokeStyle = C.text; ctx.globalAlpha = a * .55;
+        ctx.lineWidth = 1.2 / k; ctx.setLineDash(n.level === 1 ? [2 / k, 2.5 / k] : []); ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (n === selected) {
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 6 / k, 0, 7); ctx.strokeStyle = C.accent; ctx.globalAlpha = 1; ctx.lineWidth = 2.2 / k; ctx.stroke();
+      }
+      n._lit = lit;
     }
-    const fs = 12 / view.k; ctx.font = `${fs}px system-ui, sans-serif`; ctx.textAlign = "center";
+    // labels: most-connected first; a label that would overlap one already placed is skipped,
+    // so names never pile up. More appear as you zoom in.
+    const fs = (mini ? 10.5 : 12) / k, placed = [];
+    ctx.font = `500 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineJoin = "round";
+    const cand = [];
     for (const n of visible) {
-      const dim = focusN && n !== focusN && !near.has(n);
-      const show = n === focusN || (near && near.has(n)) || view.k > 1.3 || (n.deg >= 4 && view.k > 0.7);
-      if (!show || dim) continue;
-      ctx.globalAlpha = 1; ctx.fillStyle = n === focusN ? cText : cMuted;
-      const t = levelIcon(n.level) + (n.title.length > 32 ? n.title.slice(0, 30) + "…" : n.title);
-      ctx.fillText(t, n.x, n.y + radius(n) + fs + 1);
+      if (!onScreen(n)) continue;
+      let la, pri;
+      if (n === focus) { la = 1; pri = 3; }
+      else if (n._lit) { la = 1; pri = 2; }
+      else if (focus) continue;
+      else if (mini) { la = n.id === st.local?.id || visible.length <= 9 ? 1 : 0; pri = n.id === st.local?.id ? 2 : 1; }
+      else { la = Math.max(0, Math.min(1, n.deg >= hubDeg ? (k - .35) / .25 : (k - .7) / .3)); pri = 1; }
+      la *= 1 - dim * (1 - n.hl) * .9;
+      if (la >= .05) cand.push([pri, n.deg, n, la]);
+    }
+    cand.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+    for (const n of visible) if (onScreen(n)) { const r = n.r + 1 / k; placed.push([n.x - r, n.y - r, n.x + r, n.y + r]); }  // dots are obstacles too
+    for (const [pri, , n, la] of cand.slice(0, 400)) {
+      const t = n.title.length > 30 ? n.title.slice(0, 28) + "…" : n.title, y = n.y + n.r + 5 / k;
+      const w = (n._w && n._wk === k ? n._w : (n._wk = k, n._w = ctx.measureText(t).width)) + 6 / k, box = [n.x - w / 2, y - 1 / k, n.x + w / 2, y + fs * 1.25];
+      if (pri < 3 && placed.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+      placed.push(box);
+      ctx.globalAlpha = la; ctx.lineWidth = 3.5 / k; ctx.strokeStyle = C.bg; ctx.strokeText(t, n.x, y);
+      ctx.fillStyle = n === focus ? C.text : (C.dark ? "#c9ccd3" : "#3a3e45"); ctx.fillText(t, n.x, y);
     }
     ctx.globalAlpha = 1;
   }
-  function loop() { if (!running) return; if (alpha > 0) tick(); draw(); raf = requestAnimationFrame(loop); }
+
+  function frame(now) {
+    raf = 0; if (!running) return;
+    let busy = false;
+    if (alpha > 0) { tick(); busy = true; }
+    if (tween) {
+      const t = Math.min(1, (now - tween.t0) / tween.ms), e = ease(t);
+      view.x = tween.from.x + (tween.to.x - tween.from.x) * e; view.y = tween.from.y + (tween.to.y - tween.from.y) * e;
+      view.k = tween.from.k + (tween.to.k - tween.from.k) * e;
+      if (t >= 1) tween = null; busy = true;
+    }
+    const focus = hover || selected, nb = near(), want = focus ? 1 : 0;
+    dim += (want - dim) * .2; if (Math.abs(want - dim) > .01) busy = true; else dim = want;
+    for (const n of visible) {
+      const h = focus && (n === focus || nb.has(n)) ? 1 : 0;
+      if (n.hl !== h) { n.hl += (h - n.hl) * .2; if (Math.abs(h - n.hl) < .01) n.hl = h; else busy = true; }
+    }
+    if (focus && (hover || now < flowUntil)) { flow += .7; busy = true; }
+    draw();
+    if (busy) kick();
+  }
+  function kick() { if (!raf && running) raf = requestAnimationFrame(frame); }
+
+  // ---- interaction
   const toWorld = (cx, cy) => ({ x: (cx - W / 2 - view.x) / view.k, y: (cy - H / 2 - view.y) / view.k });
   function hit(cx, cy) {
     const p = toWorld(cx, cy); let best = null, bd = Infinity;
-    for (const n of visible) { const d = Math.hypot(n.x - p.x, n.y - p.y); if (d < radius(n) + 6 / view.k && d < bd) { bd = d; best = n; } }
+    for (const n of visible) { const d = Math.hypot(n.x - p.x, n.y - p.y); if (d < n.r + 8 / view.k && d < bd) { bd = d; best = n; } }
     return best;
   }
-  function fit() {
-    if (!visible.length) return;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const n of visible) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
-    view.k = Math.min(2.5, 0.85 * Math.min(W / (x1 - x0 + 80), H / (y1 - y0 + 80)));
-    view.x = -(x0 + x1) / 2 * view.k; view.y = -(y0 + y1) / 2 * view.k;
+  function select(n, fly = false) {
+    selected = n; flowUntil = performance.now() + 2500;
+    if (n && fly) flyTo(n.x, n.y, Math.max(view.k, mini ? 1.4 : 1.5));
+    opts.onSelect?.(n); kick();
   }
-  const pts = new Map(); let pinch = null, moved = false;
-  cv.onpointerdown = e => {
-    cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); moved = false;
+  const pts = new Map(); let drag = null, pinch = null, moved = false, lastTap = { t: 0, n: null };
+  canvas.onpointerdown = e => {
+    if (mini) return;
+    canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); moved = false; tween = null;
     if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: view.k }; drag = null; return; }
     const n = hit(e.offsetX, e.offsetY);
-    drag = n ? { node: n } : { pan: true, x: e.offsetX - view.x, y: e.offsetY - view.y };
-    cv.style.cursor = "grabbing";
+    drag = n ? { node: n, x0: e.offsetX, y0: e.offsetY } : { pan: true, x: e.offsetX - view.x, y: e.offsetY - view.y, x0: e.offsetX, y0: e.offsetY };
+    canvas.style.cursor = "grabbing";
   };
-  cv.onpointermove = e => {
+  canvas.onpointermove = e => {
     if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
-    if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; view.k = Math.max(0.1, Math.min(6, pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)); moved = true; return; }
-    if (drag?.node) { const p = toWorld(e.offsetX, e.offsetY); drag.node.x = p.x; drag.node.y = p.y; alpha = Math.max(alpha, 0.3); moved = true; return; }
-    if (drag?.pan) { view.x = e.offsetX - drag.x; view.y = e.offsetY - drag.y; moved = true; return; }
+    if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; view.k = Math.max(.1, Math.min(6, pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)); moved = true; kick(); return; }
+    if (drag && Math.hypot(e.offsetX - drag.x0, e.offsetY - drag.y0) > 4) moved = true;
+    if (drag?.node && moved) { const p = toWorld(e.offsetX, e.offsetY); drag.node.x = p.x; drag.node.y = p.y; alpha = Math.max(alpha, .25); kick(); return; }
+    if (drag?.pan && moved) { view.x = e.offsetX - drag.x; view.y = e.offsetY - drag.y; kick(); return; }
     const n = hit(e.offsetX, e.offsetY);
-    if (n !== hover) { hover = n; cv.style.cursor = n ? "pointer" : "grab"; }
-    if (n) { tip.style.display = "block"; tip.textContent = n.title; tip.style.left = e.offsetX + 14 + "px"; tip.style.top = e.offsetY + 10 + "px"; } else tip.style.display = "none";
+    if (n !== hover) { hover = n; canvas.style.cursor = n ? "pointer" : (mini ? "default" : "grab"); kick(); }
   };
-  cv.onpointerup = e => {
+  canvas.onpointerup = e => {
     pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
-    if (drag?.node && !moved) { location.hash = noteHref(drag.node.id); }
-    else if (drag?.pan && !moved) { selected = null; }
-    drag = null; cv.style.cursor = hover ? "pointer" : "grab";
+    if (mini) { const n = hit(e.offsetX, e.offsetY); if (n) opts.onOpen?.(n); return; }
+    if (drag && !moved) {
+      const n = drag.node || null, now = performance.now();
+      if (n && lastTap.n === n && now - lastTap.t < 320) opts.onOpen?.(n);  // double-click / double-tap opens
+      else select(n);
+      lastTap = { t: now, n };
+    }
+    drag = null; canvas.style.cursor = hover ? "pointer" : "grab";
   };
-  cv.onpointerleave = () => { hover = null; tip.style.display = "none"; };
-  cv.onwheel = e => {
-    e.preventDefault();
-    const k2 = Math.max(0.1, Math.min(6, view.k * Math.exp(-e.deltaY * 0.0015)));
-    const cx = e.offsetX - W / 2, cy = e.offsetY - H / 2;
-    view.x = cx - (cx - view.x) * k2 / view.k; view.y = cy - (cy - view.y) * k2 / view.k; view.k = k2;
+  canvas.onpointerleave = () => { if (hover) { hover = null; kick(); } };
+  canvas.onwheel = mini ? null : e => {
+    e.preventDefault(); tween = null;
+    const k2 = Math.max(.1, Math.min(6, view.k * Math.exp(-e.deltaY * .0016))), cx = e.offsetX - W / 2, cy = e.offsetY - H / 2;
+    view.x = cx - (cx - view.x) * k2 / view.k; view.y = cy - (cy - view.y) * k2 / view.k; view.k = k2; kick();
   };
-  $("#gFit").onclick = fit;
-  $("#gAuto").onchange = () => { store.set("brain.gauto", $("#gAuto").checked ? "1" : "0"); rebuild(); };
-  $("#gOrphans").onchange = () => { store.set("brain.gorph", $("#gOrphans").checked ? "1" : "0"); rebuild(); };
-  $("#gPriv").onchange = () => { store.set("brain.gpriv", $("#gPriv").checked ? "1" : "0"); rebuild(); };
-  const ro = new ResizeObserver(resize); ro.observe(cv);
+  const onKey = e => { if (e.key === "Escape" && selected && !mini) select(null); };
+  window.addEventListener("keydown", onKey);
+  const ro = new ResizeObserver(resize); ro.observe(canvas);
+
+  // ---- start: settle the layout before the first frame, then frame it nicely
   rebuild(); resize();
-  for (let i = 0; i < 220 && visible.length < 3000; i++) tick();  // settle before first paint
-  fit();
-  if (selected) { view.k = Math.max(view.k, 1.2); view.x = -selected.x * view.k; view.y = -selected.y * view.k; }
-  loop();
-  S.graph = { stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); } };
+  for (let i = 0; i < 260 && visible.length < 2500; i++) tick();
+  fit(false);
+  if (opts.focus && byId.get(opts.focus)) { const n = byId.get(opts.focus); select(n); if (!mini) flyTo(n.x, n.y, Math.max(view.k, 1.4), 600); }
+  kick();
+
+  return {
+    stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); scheme.removeEventListener?.("change", onScheme); },
+    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color")); },  // colour changes don't move nodes
+    state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
+    zoom(f) { const k = Math.max(.1, Math.min(6, view.k * f)); flyTo(-view.x / view.k, -view.y / view.k, k, 250); },
+    find(q) { q = q.trim().toLowerCase(); return q ? visible.filter(n => n.title.toLowerCase().includes(q)).sort((a, b) => b.deg - a.deg).slice(0, 8) : []; },
+    folders: folderList, count: f => nodes.filter(n => (n.folder || "other") === f).length,
+  };
+}
+
+async function showGraph(focus) {
+  S.view = "graph"; S.current = null; setRight(false); renderSidebar();
+  $("#content").innerHTML = `<div class="gwrap">
+    <canvas id="graph" aria-label="Graph of your notes"></canvas>
+    <div class="g-top">
+      <div class="glass g-find">${ICON.search}<input id="gFind" placeholder="Find a note…" autocomplete="off" aria-label="Find a note"><div class="glass g-results" id="gResults"></div></div>
+      <div class="glass g-filters" id="gFilters"></div>
+    </div>
+    <div class="glass g-zoom"><button id="gIn" title="Zoom in">+</button><button id="gOut" title="Zoom out">−</button><button id="gFit" title="Show everything">⤢</button></div>
+    <div class="g-stats" id="gStats"></div>
+    <div class="glass g-card" id="gCard" hidden></div>
+  </div>`;
+  let data; try { data = await graphData(true); } catch { return; }
+  if (S.view !== "graph") return;
+  if (S.graph) S.graph.stop();
+  const saved = JSON.parse(store.get("brain.gstate") || "{}");
+  const state = { showAuto: saved.showAuto ?? true, showOrphans: saved.showOrphans ?? true, showPrivate: saved.showPrivate ?? true, hidden: new Set(saved.hidden || []), color: saved.color || "topic" };
+  const persist = () => store.set("brain.gstate", JSON.stringify({ ...g.state, hidden: [...g.state.hidden], local: undefined }));
+  const card = $("#gCard");
+  let g = null;  // assigned below; callbacks may run while it's being created
+  g = S.graph = createGraph($("#graph"), data, {
+    focus, state,
+    topSpace: () => { const t = document.querySelector(".g-top"); return t ? t.getBoundingClientRect().height + 12 : 0; },
+    onStats: (n, e) => { const s = $("#gStats"); if (s) s.textContent = `${n} notes · ${e} links`; },
+    onOpen: n => { location.hash = noteHref(n.id); },
+    onSelect: async n => {
+      if (!n) { card.hidden = true; return; }
+      const local = g?.state.local?.id === n.id;
+      card.hidden = false;
+      card.innerHTML = `<h4><i style="background:${folderColor(n.folder)}"></i><b title="${esc(n.title)}">${esc(n.title)}</b><button class="x" aria-label="Close">×</button></h4>
+        <div class="gm"><span>${esc(n.folder || "notes")}</span><span>${n.deg} link${n.deg === 1 ? "" : "s"}</span>${n.level === 2 ? "<span>🔒 private</span>" : n.level === 1 ? "<span>🏠 local AI</span>" : ""}</div>
+        <p id="gSnip">…</p>
+        <div class="row"><button class="btn primary" id="gOpen">Open note</button><button class="btn" id="gLocal">${local ? "Show everything" : "Focus on this"}</button></div>`;
+      card.querySelector(".x").onclick = () => g.select(null, false);
+      $("#gOpen").onclick = () => { location.hash = noteHref(n.id); };
+      $("#gLocal").onclick = () => { g.set({ local: local ? null : { id: n.id, depth: 2 } }); setTimeout(() => g.fit(), 60); g.select(n.id, false); };
+      try { const note = await api("GET", "note?" + q({ path: n.id })); const sn = $("#gSnip"); if (sn) sn.textContent = plainSnippet(note.text) || "Empty note"; } catch { }
+    },
+  });
+  // filter chips
+  const renderFilters = () => {
+    const st = g.state;
+    $("#gFilters").innerHTML = `<button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button><span class="fsep"></span>` +
+      g.folders.map(f => `<button class="fchip ${st.hidden.has(f) ? "off" : ""}" data-f="${esc(f)}" title="Show or hide ${esc(f)}"><i style="background:${st.color === "folder" ? folderColor(f === "other" ? "" : f) : "var(--muted)"}"></i>${esc(f)} <small>${g.count(f)}</small></button>`).join("") +
+      `<span class="fsep"></span>
+       <button class="fchip ${st.showAuto ? "" : "off"}" data-t="showAuto" title="Links the brain added automatically">✦ Auto links</button>
+       <button class="fchip ${st.showOrphans ? "" : "off"}" data-t="showOrphans" title="Notes with no links">○ Unlinked</button>
+       <button class="fchip ${st.showPrivate ? "" : "off"}" data-t="showPrivate" title="Hide 🔒 private notes, e.g. when sharing your screen">🔒 Private</button>`;
+    $("#gFilters").querySelectorAll("[data-f]").forEach(b => b.onclick = () => { const s = new Set(g.state.hidden); s.has(b.dataset.f) ? s.delete(b.dataset.f) : s.add(b.dataset.f); g.set({ hidden: s }); persist(); renderFilters(); });
+    $("#gFilters").querySelectorAll("[data-t]").forEach(b => b.onclick = () => { g.set({ [b.dataset.t]: !g.state[b.dataset.t] }); persist(); renderFilters(); });
+    $("#gColor").onclick = () => { g.set({ color: g.state.color === "topic" ? "folder" : "topic" }); persist(); renderFilters(); };
+  };
+  renderFilters();
+  // find a note
+  const find = $("#gFind"), res = $("#gResults"); let hits = [], sel = 0;
+  const showHits = () => {
+    res.innerHTML = hits.map((n, i) => `<button class="${i === sel ? "sel" : ""}" data-i="${i}"><i style="background:${folderColor(n.folder)}"></i>${esc(n.title)}</button>`).join("") || (find.value ? `<div class="empty" style="padding:8px 10px">No match</div>` : "");
+    res.classList.toggle("open", !!find.value);
+    res.querySelectorAll("button").forEach(b => b.onclick = () => pick(hits[+b.dataset.i]));
+  };
+  const pick = n => { if (!n) return; g.select(n.id); find.value = ""; hits = []; showHits(); find.blur(); };
+  find.oninput = () => { hits = g.find(find.value); sel = 0; showHits(); };
+  find.onkeydown = e => {
+    if (e.key === "ArrowDown") { sel = Math.min(hits.length - 1, sel + 1); showHits(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(0, sel - 1); showHits(); e.preventDefault(); }
+    else if (e.key === "Enter") pick(hits[sel]);
+    else if (e.key === "Escape") { find.value = ""; hits = []; showHits(); }
+  };
+  $("#gIn").onclick = () => g.zoom(1.4); $("#gOut").onclick = () => g.zoom(1 / 1.4); $("#gFit").onclick = () => g.fit();
+}
+
+// The little neighbourhood graph shown next to (or under) a note.
+async function miniGraph(path) {
+  if (S.mini) { S.mini.stop(); S.mini = null; }
+  const boxes = [...document.querySelectorAll(".mini-graph")].filter(b => b.offsetParent !== null);
+  if (!boxes.length) return;
+  let data; try { data = await graphData(); } catch { return; }
+  if (S.current?.path !== path || !boxes[0].isConnected) return;
+  S.mini = createGraph(boxes[0].querySelector("canvas"), data, {
+    mini: true, focus: path, local: { id: path, depth: 1 },
+    onOpen: n => { if (n.id !== path) location.hash = noteHref(n.id); },
+  });
 }
 
 /* ------------------------------------------------------------------ status + weekly review */
@@ -1088,6 +1385,8 @@ async function route() {
   if (!$("#content")) return;  // still on the login screen
   closeDrawer(); closeModal();
   if (S.graph && !location.hash.startsWith("#graph")) { S.graph.stop(); S.graph = null; }
+  if (S.mini) { S.mini.stop(); S.mini = null; }
+  if (location.hash.startsWith("#graph") || location.hash.startsWith("#note")) GRAPH.at = 0;  // notes may have changed
   const h = location.hash.slice(1), [k, ...rest] = h.split("="), v = decodeURIComponent(rest.join("="));
   if (k === "note" && v) return showNote(v);
   if (k === "search" && v) return showSearch(v);
