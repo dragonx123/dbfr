@@ -227,6 +227,41 @@ textarea.field { min-height: 130px; resize: vertical; }
 .today h1 { margin: 0; font-size: 26px; }
 .today .sub { margin-bottom: 18px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+/* study */
+.study-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.study-stats .card { text-align: center; padding: 12px 8px; }
+.study-stats b { display: block; font-size: 24px; }
+.study-stats span { color: var(--muted); font-size: 12px; }
+.result.deck { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.result.deck .due { color: var(--accent); }
+.study-help pre { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13px; white-space: pre-wrap; }
+.study-top a.btn, .deck a.btn, .study-done a.btn { text-decoration: none; }
+.study-top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.study-top .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.study-top .bar i { display: block; height: 100%; background: var(--accent); transition: width .25s; }
+.flash { background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 22px 22px 26px; min-height: 180px; cursor: pointer; }
+.flash .from { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.flash .from a { color: inherit; }
+.flash .q { font-size: 19px; font-weight: 600; }
+.flash .a { font-size: 17px; }
+.flash hr { border: 0; border-top: 1px dashed var(--border); margin: 18px 0; }
+.grades { display: flex; gap: 8px; margin-top: 16px; }
+.grades .btn { flex: 1; flex-direction: column; height: auto; padding: 10px 4px; gap: 2px; }
+.grades .btn span { font-size: 11px; opacity: .6; }
+.grades .show { flex-direction: row; gap: 8px; padding: 12px; }
+.g-again { border-color: #e5484d; } .g-hard { border-color: #f5a524; } .g-good { border-color: #30a46c; } .g-easy { border-color: var(--accent); }
+.choices { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.choice { justify-content: flex-start; text-align: left; height: auto; padding: 12px 14px; gap: 12px; white-space: normal; }
+.choice span { font-weight: 700; opacity: .6; }
+.choice.right { border-color: #30a46c; background: color-mix(in srgb, #30a46c 18%, transparent); opacity: 1; }
+.choice.wrong { border-color: #e5484d; background: color-mix(in srgb, #e5484d 18%, transparent); opacity: 1; }
+.why { margin-top: 12px; }
+.mk-list { max-height: 45vh; overflow: auto; margin-bottom: 10px; }
+.mk-card { display: flex; gap: 10px; align-items: flex-start; border-bottom: 1px solid var(--border); padding: 8px 0; }
+.mk-card > input { margin-top: 12px; }
+.mk-card > div { flex: 1; min-width: 0; }
+.mk-card .field { margin: 0 0 4px; }
+@media (max-width: 600px) { .study-stats { grid-template-columns: repeat(2, 1fr); } .grades .btn b { font-size: 13px; } }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; min-width: 0; }
 .card h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
 .card h3 .n { margin-left: auto; font-weight: 500; color: var(--muted); font-size: 13px; }
@@ -630,7 +665,7 @@ function renderSidebar() {
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
   $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>
-    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a><a href="#import" class="${S.view === "import" ? "on" : ""}" title="Import notes">📥</a><a href="#connections" class="${S.view === "connections" ? "on" : ""}" title="Connections: weather and your own APIs">🔌</a><a href="#look" title="Appearance: theme and colour">🎨</a></div>` +
+    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#study" class="${S.view === "study" || S.view === "studying" ? "on" : ""}">🎓 Study</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a><a href="#import" class="${S.view === "import" ? "on" : ""}" title="Import notes">📥</a><a href="#connections" class="${S.view === "connections" ? "on" : ""}" title="Connections: weather and your own APIs">🔌</a><a href="#look" title="Appearance: theme and colour">🎨</a></div>` +
     order.filter(f => groups[f]).map(f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
         <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
@@ -790,6 +825,7 @@ function renderNote(conflict) {
                   : `<select class="privacy" id="privSel" ${n.locked ? "disabled" : ""} title="${n.locked ? "Private because of its folder or a #private tag" : "Who can see this note"}">${LEVELS.map(([v, l], i) => `<option value="${v}" ${(n.level || 0) === i ? "selected" : ""}>${l}</option>`).join("")}</select>
                      <select class="move" id="moveSel" title="Move to another folder"><option value="">📁 Move…</option></select>
                      <button class="btn" id="histBtn" title="Version history">🕘</button>
+                     <button class="btn" id="studyBtn" title="Study this note: flashcards or a quiz">🎓</button>
                      <button class="btn" id="editBtn">Edit</button>`}
       <button class="btn ghost danger" id="delBtn" title="Move to trash">Delete</button>
     </div>
@@ -834,6 +870,14 @@ function renderNote(conflict) {
     $("#editBtn").onclick = () => { S.editing = true; renderNote(); };
     loadAttachments($("#content"));
     $("#histBtn").onclick = () => showHistory(n.path);
+    $("#studyBtn").onclick = () => modal(`<h3>🎓 Study “${esc(n.title)}”</h3><div class="row" style="justify-content:flex-start;flex-wrap:wrap">
+      <button class="btn" id="sbCards">✨ Make flashcards</button><button class="btn" id="sbQuiz">❓ Quiz me</button><button class="btn" id="sbRev">▶ Review its cards</button></div>
+      <div class="row"><button class="btn" id="sbClose">Close</button></div>`, () => {
+      $("#sbClose").onclick = closeModal;
+      $("#sbCards").onclick = () => makeCards(n.path);
+      $("#sbQuiz").onclick = () => { closeModal(); startQuiz({ path: n.path }); };
+      $("#sbRev").onclick = () => { closeModal(); startReview({ path: n.path, cram: 1 }); };
+    });
     $("#content").querySelectorAll(".md input.task-cb").forEach(cb => cb.onchange = async () => {
       try { await api("POST", "tasks/toggle", { path: n.path, index: +cb.dataset.i, text: cb.dataset.raw, done: cb.checked }); showNote(n.path); }
       catch (e) { cb.checked = !cb.checked; if (e.message !== "auth") toast(e.message); }
@@ -1587,6 +1631,215 @@ async function showDeleted() {
   });
 }
 
+/* ------------------------------------------------------------------ study: flashcards and quizzes */
+const STUDY = {};
+function notePicker(id, path = "") {
+  return `<input class="field" id="${id}" list="${id}List" placeholder="Type to find a note…" value="${esc(path ? titleOf(path) : "")}" data-path="${esc(path)}">
+    <datalist id="${id}List">${S.notes.filter(n => !n.path.startsWith("notes/chats/")).slice(0, 800).map(n => `<option value="${esc(n.title)}">${esc(n.path)}</option>`).join("")}</datalist>`;
+}
+function pickedPath(id) {
+  const el = $("#" + id), v = el.value.trim();
+  if (!v) return "";
+  if (el.dataset.path && v === titleOf(el.dataset.path)) return el.dataset.path;
+  return S.notes.find(n => n.title === v)?.path || S.notes.find(n => n.path === v)?.path || S.lookup[v.toLowerCase()] || "";
+}
+
+async function showStudy() {
+  S.view = "study"; S.current = null; setRight(false); renderSidebar();
+  let o; try { o = await api("GET", "study"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  if (S.view !== "study") return;
+  const todo = o.due + Math.min(o.new, 20);
+  $("#content").innerHTML = `<div class="list"><h2>🎓 Study</h2>
+    <p class="sub">Flashcards from your notes, shown again just before you'd forget them, and quizzes your AI writes from your notes.</p>
+    <div class="study-stats">
+      <div class="card"><b>${o.due}</b><span>due</span></div><div class="card"><b>${o.new}</b><span>new</span></div>
+      <div class="card"><b>${o.today}</b><span>reviewed today</span></div><div class="card"><b>${o.streak ? "🔥 " + o.streak : "0"}</b><span>day streak</span></div></div>
+    <div class="row" style="justify-content:flex-start;flex-wrap:wrap;margin:14px 0">
+      <button class="btn primary" id="stReview" ${todo ? "" : "disabled"}>▶ Review${todo ? ` (${todo})` : ": all done for today 🎉"}</button>
+      <button class="btn" id="stMake">✨ Make flashcards</button><button class="btn" id="stQuiz">❓ Quiz me</button></div>
+    ${o.decks.length ? `<h3 style="margin:18px 0 8px">Your decks</h3>` + o.decks.map(d => `<div class="result deck"><div style="flex:1;min-width:0">
+        <div class="rt">${levelIcon(d.level)}${esc(d.title)}</div>
+        <div class="rp">${d.total} card${d.total !== 1 ? "s" : ""}${d.due ? ` · <b class="due">${d.due} due</b>` : ""}${d.new ? ` · ${d.new} new` : ""}</div></div>
+        <button class="btn" data-rev="${esc(d.path)}" ${d.due || d.new ? "" : "disabled"}>Review</button>
+        <button class="btn ghost" data-cram="${esc(d.path)}" title="Go through every card, due or not">All</button>
+        <button class="btn ghost" data-quiz="${esc(d.path)}" title="Quiz me on this note">❓</button>
+        <a class="btn ghost" href="${noteHref(d.path)}" title="Open the note">📄</a></div>`).join("")
+      : `<div class="card study-help"><b>No flashcards yet.</b> Press <b>✨ Make flashcards</b> to let your AI write some from a note, or write your own in any note, in Obsidian or here:
+        <pre>What is the capital of Japan? :: Tokyo
+Who wrote Hamlet? :: Shakespeare
+
+A longer question,
+over several lines
+?
+And its answer</pre>They're the same format Obsidian's Spaced Repetition plugin uses.</div>`}
+  </div>`;
+  $("#stReview").onclick = () => startReview({});
+  $("#stMake").onclick = () => makeCards();
+  $("#stQuiz").onclick = () => quizSetup();
+  $("#content").querySelectorAll("[data-rev]").forEach(b => b.onclick = () => startReview({ path: b.dataset.rev }));
+  $("#content").querySelectorAll("[data-cram]").forEach(b => b.onclick = () => startReview({ path: b.dataset.cram, cram: 1 }));
+  $("#content").querySelectorAll("[data-quiz]").forEach(b => b.onclick = () => startQuiz({ path: b.dataset.quiz }));
+}
+
+async function startReview({ path = "", cram = 0 }) {
+  let cards; try { ({ cards } = await api("GET", "study/cards?" + new URLSearchParams({ path, cram }))); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  if (!cards.length) return toast("Nothing to review here right now.");
+  const R = STUDY.review = { queue: cards, done: 0, total: cards.length, shown: false, counts: { 1: 0, 2: 0, 3: 0, 4: 0 }, nav: S.nav };
+  const paint = () => {
+    if (S.nav !== R.nav || STUDY.review !== R) return;
+    const c = R.queue[0];
+    if (!c) {
+      $("#content").innerHTML = `<div class="list study-done"><h2>🎉 Done!</h2><p class="sub">${R.done} review${R.done !== 1 ? "s" : ""}: ${R.counts[1]} again, ${R.counts[2]} hard, ${R.counts[3]} good, ${R.counts[4]} easy.</p>
+        <div class="row" style="justify-content:flex-start"><a class="btn primary" href="#study">Back to Study</a></div></div>`;
+      return;
+    }
+    const isNew = !c.state;
+    $("#content").innerHTML = `<div class="list study"><div class="study-top"><a href="#study" class="btn ghost">✕</a>
+        <div class="bar"><i style="width:${Math.round(100 * R.done / Math.max(R.total, R.done + R.queue.length))}%"></i></div><span class="hint">${R.queue.length} left</span></div>
+      <div class="flash ${R.shown ? "flipped" : ""}" id="flash">
+        <div class="from">${isNew ? "🆕 " : ""}<a href="${noteHref(c.path)}">${esc(c.title)}</a></div>
+        <div class="md q">${md(c.front)}</div>
+        ${R.shown ? `<hr><div class="md a">${md(c.back)}</div>` : ""}</div>
+      ${R.shown ? `<div class="grades">${[[1, "Again", "again"], [2, "Hard", "hard"], [3, "Good", "good"], [4, "Easy", "easy"]].map(([g, l, k]) => `<button class="btn g-${k}" data-g="${g}"><b>${l}</b><span>${g}</span></button>`).join("")}</div>`
+        : `<div class="grades"><button class="btn primary show" id="showAns">Show answer <span>space</span></button></div>`}
+    </div>`;
+    $("#flash").onclick = e => { if (!R.shown && !e.target.closest("a")) { R.shown = true; paint(); } };
+    $("#showAns") && ($("#showAns").onclick = () => { R.shown = true; paint(); });
+    $("#content").querySelectorAll("[data-g]").forEach(b => b.onclick = () => grade(+b.dataset.g));
+  };
+  const grade = async g => {
+    const c = R.queue[0]; if (!c || R.busy) return;
+    R.busy = true;
+    try { c.state = await api("POST", "study/grade", { id: c.id, grade: g }); }
+    catch (e) { R.busy = false; if (e.message !== "auth") toast(e.message); return; }
+    R.busy = false; R.queue.shift(); R.done++; R.counts[g]++; R.shown = false;
+    if (g === 1) R.queue.splice(Math.min(R.queue.length, 4), 0, c);  // again: see it again in a few cards
+    paint();
+  };
+  R.key = e => {
+    if (STUDY.review !== R || S.view !== "studying" || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || $("#modal").classList.contains("open")) return;
+    if (!R.shown && (e.key === " " || e.key === "Enter")) { e.preventDefault(); R.shown = true; paint(); }
+    else if (R.shown && "1234".includes(e.key) && e.key.length === 1) { e.preventDefault(); grade(+e.key); }
+  };
+  document.removeEventListener("keydown", STUDY.key || (() => { }));
+  STUDY.key = R.key; document.addEventListener("keydown", R.key);
+  S.view = "studying"; history.replaceState(null, "", "#studying"); paint();
+}
+
+function makeCards(path = "") {
+  modal(`<h3>✨ Make flashcards</h3>
+    <p class="hint">Your own AI reads a note and writes cards. You check them before they're added.</p>
+    <div class="seg"><button class="btn active" data-src="note">From a note</button><button class="btn" data-src="topic">From a topic</button></div>
+    <div id="srcNote">${notePicker("mkNote", path)}</div>
+    <div id="srcTopic" hidden><input class="field" id="mkTopic" placeholder="e.g. Japanese verbs, the French revolution"><p class="hint" style="margin-top:-4px">Uses your notes that match it. The cards go into a new note in notes/study.</p></div>
+    <label class="hint" style="display:flex;gap:8px;align-items:center">How many <input type="number" class="field" id="mkCount" min="1" max="30" value="10" style="width:80px;margin:0"></label>
+    <div id="mkOut"></div>
+    <div class="row"><button class="btn" id="mkCancel">Cancel</button><button class="btn primary" id="mkGo">Write cards</button></div>`, m => {
+    let src = "note", made = null;
+    m.querySelectorAll("[data-src]").forEach(b => b.onclick = () => {
+      src = b.dataset.src; m.querySelectorAll("[data-src]").forEach(x => x.classList.toggle("active", x === b));
+      $("#srcNote").hidden = src !== "note"; $("#srcTopic").hidden = src !== "topic";
+    });
+    $("#mkCancel").onclick = closeModal;
+    $("#mkGo").onclick = async () => {
+      if (made) {  // second press: add the ticked cards
+        const cards = [...m.querySelectorAll(".mk-card")].filter(r => r.querySelector("input[type=checkbox]").checked)
+          .map(r => ({ front: r.querySelector(".mk-f").value, back: r.querySelector(".mk-b").value }));
+        if (!cards.length) return toast("Tick at least one card.");
+        try { const r = await api("POST", "study/add", { path: made.path, title: made.topic, cards }); closeModal(); toast(`Added ${r.added} cards to ${titleOf(r.path) || r.path}`); await loadNotes(); if (S.view === "study") showStudy(); }
+        catch (e) { if (e.message !== "auth") toast(e.message); }
+        return;
+      }
+      const p = src === "note" ? pickedPath("mkNote") : "", topic = src === "topic" ? $("#mkTopic").value.trim() : "";
+      if (src === "note" && !p) return toast("Pick a note from the list.");
+      if (src === "topic" && !topic) return toast("Type a topic.");
+      $("#mkGo").disabled = true; $("#mkOut").innerHTML = `<p class="hint">✍️ Your AI is writing cards… (this can take a minute)</p>`;
+      try {
+        const r = await api("POST", "study/make", { path: p, topic, count: +$("#mkCount").value || 10 });
+        made = { path: p, topic };
+        $("#mkOut").innerHTML = `<p class="hint">Edit or untick any you don't want:</p><div class="mk-list">${r.cards.map(c => `<div class="mk-card"><input type="checkbox" checked>
+          <div><input class="field mk-f" value="${esc(c.front)}"><input class="field mk-b" value="${esc(c.back)}"></div></div>`).join("")}</div>`;
+        $("#mkGo").textContent = p ? "Add to the note" : "Save as a new note";
+      } catch (e) { $("#mkOut").innerHTML = ""; if (e.message !== "auth") toast(e.message); }
+      $("#mkGo").disabled = false;
+    };
+  });
+}
+
+function quizSetup(path = "") {
+  modal(`<h3>❓ Quiz me</h3>
+    <p class="hint">Your own AI writes multiple-choice questions from your notes.</p>
+    <div class="seg"><button class="btn active" data-src="note">On a note</button><button class="btn" data-src="topic">On a topic</button></div>
+    <div id="srcNote">${notePicker("qzNote", path)}</div>
+    <div id="srcTopic" hidden><input class="field" id="qzTopic" placeholder="e.g. what I learned about Rust"><p class="hint" style="margin-top:-4px">Uses your notes that match it, or general knowledge if you have none.</p></div>
+    <label class="hint" style="display:flex;gap:8px;align-items:center">Questions <input type="number" class="field" id="qzCount" min="3" max="20" value="8" style="width:80px;margin:0"></label>
+    <div class="row"><button class="btn" id="qzCancel">Cancel</button><button class="btn primary" id="qzGo">Start</button></div>`, m => {
+    let src = "note";
+    m.querySelectorAll("[data-src]").forEach(b => b.onclick = () => {
+      src = b.dataset.src; m.querySelectorAll("[data-src]").forEach(x => x.classList.toggle("active", x === b));
+      $("#srcNote").hidden = src !== "note"; $("#srcTopic").hidden = src !== "topic";
+    });
+    $("#qzCancel").onclick = closeModal;
+    $("#qzGo").onclick = () => {
+      const p = src === "note" ? pickedPath("qzNote") : "", topic = src === "topic" ? $("#qzTopic").value.trim() : "";
+      if (src === "note" && !p) return toast("Pick a note from the list.");
+      if (src === "topic" && !topic) return toast("Type a topic.");
+      closeModal(); startQuiz({ path: p, topic, count: +$("#qzCount").value || 8 });
+    };
+  });
+}
+
+async function startQuiz({ path = "", topic = "", count = 8 }) {
+  S.view = "studying"; S.current = null; setRight(false); renderSidebar();
+  const nav = S.nav;
+  $("#content").innerHTML = `<div class="list"><h2>❓ Quiz</h2><p class="hint">✍️ Your AI is writing ${count} questions… (this can take a minute)</p></div>`;
+  let Q; try { Q = await api("POST", "study/quiz", { path, topic, count }); }
+  catch (e) { if (e.message !== "auth") { $("#content").innerHTML = `<div class="list"><h2>❓ Quiz</h2><p>${esc(e.message)}</p><a class="btn" href="#study">Back</a></div>`; } return; }
+  if (S.nav !== nav) return;
+  Q.i = 0; Q.score = 0; Q.missed = []; Q.picked = null;
+  const paint = () => {
+    if (S.nav !== nav) return;
+    const q = Q.questions[Q.i];
+    if (!q) {
+      const pct = Math.round(100 * Q.score / Q.questions.length);
+      $("#content").innerHTML = `<div class="list study-done"><h2>${pct >= 80 ? "🏆" : pct >= 50 ? "👍" : "📚"} ${Q.score} / ${Q.questions.length}</h2>
+        <p class="sub">${esc(Q.title)}${Q.sources.length ? ` · from ${Q.sources.map(p => `<a href="${noteHref(p)}">${esc(titleOf(p) || p)}</a>`).join(", ")}` : ""}</p>
+        ${Q.missed.length ? `<h3>Missed</h3>${Q.missed.map(x => `<div class="card" style="margin-bottom:8px"><b>${esc(x.q)}</b><div class="hint">✅ ${esc(x.choices[x.answer])}${x.why ? ` · ${esc(x.why)}` : ""}</div></div>`).join("")}` : ""}
+        <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
+          ${Q.missed.length ? `<button class="btn primary" id="qzCards">🃏 Make flashcards of the ones I missed</button>` : ""}
+          <button class="btn" id="qzAgain">New quiz</button><a class="btn" href="#study">Back to Study</a></div></div>`;
+      $("#qzAgain").onclick = () => startQuiz({ path, topic, count });
+      $("#qzCards") && ($("#qzCards").onclick = async () => {
+        try {
+          const r = await api("POST", "study/add", { path: path || "", title: topic ? "Quiz: " + topic : "", cards: Q.missed.map(x => ({ front: x.q, back: x.choices[x.answer] })) });
+          toast(`Added ${r.added} cards to ${titleOf(r.path) || r.path}`); $("#qzCards").disabled = true; loadNotes();
+        } catch (e) { if (e.message !== "auth") toast(e.message); }
+      });
+      return;
+    }
+    const done = Q.picked !== null;
+    $("#content").innerHTML = `<div class="list study"><div class="study-top"><a href="#study" class="btn ghost">✕</a>
+        <div class="bar"><i style="width:${Math.round(100 * Q.i / Q.questions.length)}%"></i></div><span class="hint">${Q.i + 1} / ${Q.questions.length}</span></div>
+      <div class="flash"><div class="from">${esc(Q.title)}</div><div class="md q">${md(q.q)}</div></div>
+      <div class="choices">${q.choices.map((c, i) => `<button class="btn choice ${done ? (i === q.answer ? "right" : i === Q.picked ? "wrong" : "") : ""}" data-c="${i}" ${done ? "disabled" : ""}><span>${"ABCDEF"[i]}</span>${esc(c)}</button>`).join("")}</div>
+      ${done ? `<div class="card why">${Q.picked === q.answer ? "✅ Right!" : "❌ Not quite."} ${esc(q.why || "")}</div>
+        <div class="grades"><button class="btn primary show" id="qzNext">${Q.i + 1 < Q.questions.length ? "Next" : "See score"} <span>enter</span></button></div>` : ""}
+    </div>`;
+    $("#content").querySelectorAll("[data-c]").forEach(b => b.onclick = () => pick(+b.dataset.c));
+    $("#qzNext") && ($("#qzNext").onclick = next);
+  };
+  const pick = i => { if (Q.picked !== null) return; const q = Q.questions[Q.i]; Q.picked = i; if (i === q.answer) Q.score++; else Q.missed.push(q); paint(); };
+  const next = () => { Q.i++; Q.picked = null; paint(); };
+  document.removeEventListener("keydown", STUDY.key || (() => { }));
+  STUDY.key = e => {
+    if (S.nav !== nav || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+    if (Q.picked === null && "1234ABCDabcd".includes(e.key) && e.key.length === 1) { const i = "1234".includes(e.key) ? +e.key - 1 : "abcd".indexOf(e.key.toLowerCase()); if (i < Q.questions[Q.i]?.choices.length) pick(i); }
+    else if (Q.picked !== null && e.key === "Enter") { e.preventDefault(); next(); }
+  };
+  document.addEventListener("keydown", STUDY.key);
+  history.replaceState(null, "", "#studying"); paint();
+}
+
 /* ------------------------------------------------------------------ voice notes */
 function recordVoice() {
   const canRecord = window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.MediaRecorder;
@@ -2049,7 +2302,7 @@ async function sendChat() {
           const a = ev.args || {};
           ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
             remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`,
-            web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
+            web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
             exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
             call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
@@ -2089,6 +2342,7 @@ async function route() {
   if (k === "review") return showReview();
   if (k === "import") return showImport();
   if (k === "connections") return showConnections();
+  if (k === "study" || k === "studying") return showStudy();
   if (k === "look") { history.replaceState(null, "", location.pathname); home(); return showLook(); }
   if (k === "new") { home(); return newNote(v); }
   home();
@@ -2126,8 +2380,9 @@ async function start() {
     // home-screen shortcuts (long-press the app icon): ?go=capture | task | chat | voice
     const goTo = sp.get("go");
     if (goTo) {
-      history.replaceState(null, "", location.pathname + (goTo === "chat" ? "#chat" : location.hash));
-      if (goTo === "chat") route();
+      const page = { chat: "#chat", study: "#study" }[goTo];
+      history.replaceState(null, "", location.pathname + (page || location.hash));
+      if (page) route();
       else capture({ capture: "note", task: "task", voice: S.info.voice ? "voice" : "note", memory: "memory", journal: "journal" }[goTo] || "note");
     }
     if (sp.has("url") || sp.has("text") || sp.has("title")) {

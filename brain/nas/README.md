@@ -300,6 +300,10 @@ Give a task a date **and a time** to be reminded: `- [ ] Call the vet 📅 2026-
 
 Turn on **web search** in the installer. It starts SearXNG on the NAS: a private search engine with no account or tracking. In Brain Chat, press **🌐** to let the AI look things up (news, people, prices, "who is this character?"). It cites the links it used. With 🌐 off, answers come only from your notes. The AI writes the search words; your notes themselves are never sent anywhere.
 
+With 🌐 on it can also **read whole pages** (📄 in the chat): a search result when the snippet isn't enough, or a link you paste in ("summarise this: https://…"). It reads the text of the page, not pictures, and pages that only work with JavaScript may come back empty.
+- It only opens **public** websites. Anything on your home network or Tailscale (the NAS, your router, Vaultwarden, the PC) is blocked, even through redirects.
+- Web pages can contain hidden text that tries to give the AI orders. The AI is told to treat page text as information only, but small models don't always listen, so turn 🌐 off for chats about private things.
+
 ## Live data and your own APIs (🔌 Connections)
 
 Brain Chat can look things up while it answers. Open **🔌 Connections** in the side menu:
@@ -318,6 +322,25 @@ Every Brain Chat is kept on the NAS after each answer, so you can reopen it on a
 **🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device.
 
 On Android, after **Add to Home screen**, long-press the Brain icon for shortcuts: **Quick capture**, **New task**, **Brain Chat** and **Journal**. Drag one onto your home screen to get a one-tap button.
+
+## Study: flashcards and quizzes
+
+Web app → **🎓 Study** (also the 🎓 button on any note, or `?go=study` as a home-screen link).
+
+- **Flashcards live in your notes**, so they sync everywhere and you can edit them in Obsidian. Write them anywhere in a note:
+  ```
+  What is the capital of Japan? :: Tokyo
+
+  A longer question,
+  over several lines
+  ?
+  And its answer
+  ```
+  This is the same format as Obsidian's **Spaced Repetition** community plugin, so you can also review in Obsidian if you install it.
+- **✨ Make flashcards:** your own AI (PC, laptop or NAS, never Claude) reads a note, or your notes on a topic, and writes cards. You check and edit them, then they're added under a `## Flashcards` heading in that note.
+- **▶ Review:** cards come back just before you'd forget them (spaced repetition). After each answer press **Again / Hard / Good / Easy** (keys 1–4, space to flip). Up to 20 new cards a session. **All** goes through a whole deck, due or not.
+- **❓ Quiz me:** multiple-choice questions written from a note or a topic. At the end, one tap turns the ones you missed into flashcards.
+- Your progress is kept on the NAS (`.brain/study.json`). It only has numbers, never the card text. The morning briefing tells you how many cards are due.
 
 ## Weekly digest
 

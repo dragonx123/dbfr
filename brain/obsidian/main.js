@@ -409,7 +409,7 @@ class ChatView extends ItemView {
       search_brain: `🔎 Searched your brain for “${a.query || ""}”`, read_note: `📄 Read ${a.path || "a note"}`,
       remember: `💾 Remembered: ${a.fact || ""}`, journal: "📓 Added to journal", add_task: `☑ Added task: ${a.text || ""}`,
       list_tasks: "☑ Looked at your tasks", connections: `🕸️ Looked at connections of ${a.path || ""}`,
-      web_search: `🌐 Searched the web for “${a.query || ""}”`, get_weather: `🌦 Checked the weather${a.place ? " in " + a.place : ""}`,
+      web_search: `🌐 Searched the web for “${a.query || ""}”`, read_page: `📄 Read ${(String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1]}`, get_weather: `🌦 Checked the weather${a.place ? " in " + a.place : ""}`,
       exchange_rate: `💱 Checked ${a.base || ""} → ${a.to || ""}`, crypto_price: `₿ Checked ${a.coins || ""} prices`,
       call_api: `🔌 Asked ${a.name || "an API"}${a.path ? " " + a.path : ""}`,
     }[name] || "🛠️ " + name);

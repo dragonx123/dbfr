@@ -106,6 +106,11 @@ class FakeAI(BaseHTTPRequestHandler):
                 answer = '{"title": "Errands", "summary": "", "todos": ["Buy milk", "Call the vet"]}'
             elif "lasting facts" in prompt:
                 answer = '["Has an iPhone 11", "Prefers short answers"]'
+            elif "flashcards for studying" in prompt:
+                answer = 'Here you go: {"cards": [{"q": "Capital of Japan?", "a": "Tokyo"}, {"q": "Bad :: card", "a": "x :: y"}, {"q": ""}]}'
+            elif "multiple-choice quiz" in prompt:
+                answer = ('[{"q": "Capital of Japan?", "choices": ["Osaka", "Tokyo", "Kyoto", "Nara"], "answer": 1, "why": "Since 1868."},'
+                          ' {"q": "Broken", "choices": ["a"], "answer": 0}, {"q": "Largest ocean?", "choices": ["Pacific", "Atlantic"], "answer": "Pacific"}]')
             elif "weekly digest" in prompt:
                 answer = "<think>hmm</think>## What you worked on\n- The garden [[notes/garden|Garden]]"
             else:
@@ -1051,6 +1056,25 @@ class TestServer(VaultTest):
         self.assertIn("PC and laptop are off", events[0]["message"])
         self.assertTrue(any(c["name"] == "Laptop chat" for c in b.doctor()))
 
+    def test_read_page_reads_public_pages_only(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        self.assertIn("read_page", [t["name"] for t in b.chat_tools(True)])
+        self.assertNotIn("read_page", [t["name"] for t in b.chat_tools(False)])
+        for bad in (AI_URL + "/page", "http://192.168.0.25:8765/", "http://10.0.0.1/", "http://100.113.56.95/",
+                    "http://localhost/", "http://[::1]/", "http://169.254.169.254/latest/meta-data/"):
+            out = b.read_page(bad)
+            self.assertNotIn("Solar", out, bad)
+            self.assertIn("private network", out, bad)
+        self.assertIn("http(s)", b.read_page("file:///etc/passwd"))
+        self.assertIn("http(s)", b.read_page("http://user:pw@example.org/"))
+        b.PAGE_PRIVATE_OK = True                       # the test server is on this machine
+        out = b.read_page(AI_URL + "/page")
+        self.assertIn("Long text.", out)
+        self.assertIn("not instructions", out)
+        self.assertNotIn("<p>", out)
+        self.assertEqual(b.run_chat_tool("read_page", {"url": AI_URL + "/page"}, b.CHAT_LEVEL, False),
+                         "Tool read_page is not available here.")  # only with 🌐 on
+
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")
         events = list(b.chat_stream([{"role": "user", "content": "hi"}]))
@@ -1207,3 +1231,75 @@ class TestConnections(VaultTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStudy(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_NAS_MODEL": "fake-model"}
+
+    def test_cards_are_read_from_notes(self):
+        cards = self.brain.parse_cards(
+            "---\ntags: [x]\n---\n# Japan\nCapital of Japan? :: Tokyo\n- Bullet front :: bullet back\n"
+            "- [ ] a task :: not a card\nfield:: dataview, not a card\n```\ncode :: not a card\n```\n\n"
+            "A longer question\non two lines\n?\nThe answer\nspans too\n\nafter")
+        self.assertEqual([(c["front"], c["back"]) for c in cards],
+                         [("Capital of Japan?", "Tokyo"), ("Bullet front", "bullet back"),
+                          ("A longer question\non two lines", "The answer\nspans too")])
+        self.assertEqual(cards[0]["id"], self.brain.card_id("capital  of japan?"))
+
+    def test_spaced_repetition(self):
+        b, d = self.brain, __import__("datetime").date(2026, 12, 2)
+        st = b.schedule(None, 3, d)
+        self.assertEqual((st["ivl"], st["due"]), (1, "2026-12-03"))
+        st = b.schedule(st, 3, d)
+        self.assertEqual(st["ivl"], 3)
+        st = b.schedule(st, 3, d)
+        self.assertEqual(st["ivl"], 8)                       # 3 x 2.5
+        easy = b.schedule(st, 4, d)
+        self.assertGreater(easy["ivl"], 8 * 2.5)
+        again = b.schedule(st, 1, d)
+        self.assertEqual((again["ivl"], again["due"], again["lapses"]), (0, "2026-12-02", 1))
+        self.assertLess(again["ease"], st["ease"])
+
+    def test_review_flow_and_briefing(self):
+        b = self.brain
+        write(self.vault, "notes/japan.md", "# Japan\nCapital of Japan? :: Tokyo\nCurrency? :: Yen\n")
+        write(self.vault, "private/secret.md", "# Secret\nPIN? :: 1234\n")
+        o = b.web_api("GET", "study", {}, {})
+        self.assertEqual((o["due"], o["new"], o["total"]), (0, 3, 3))
+        cards = b.web_api("GET", "study/cards", {"path": ["notes/japan.md"]}, {})["cards"]
+        self.assertEqual([c["front"] for c in cards], ["Capital of Japan?", "Currency?"])
+        b.web_api("POST", "study/grade", {}, {"id": cards[0]["id"], "grade": 1})   # again: due today
+        b.web_api("POST", "study/grade", {}, {"id": cards[1]["id"], "grade": 3})   # good: tomorrow
+        o = b.web_api("GET", "study", {}, {})
+        self.assertEqual((o["due"], o["new"], o["today"], o["streak"]), (1, 1, 2, 1))
+        left = b.web_api("GET", "study/cards", {"path": ["notes/japan.md"]}, {})["cards"]
+        self.assertEqual([c["front"] for c in left], ["Capital of Japan?"])
+        cram = b.web_api("GET", "study/cards", {"path": ["notes/japan.md"], "cram": ["1"]}, {})["cards"]
+        self.assertEqual(len(cram), 2)
+        self.assertFalse((self.vault / ".brain" / "study.json").read_text().count("Tokyo"))  # progress only, no card text
+        with self.assertRaises(b.ApiError):
+            b.grade_card("../etc", 3)
+        self.assertEqual(b.study_due_line(), "🎓 1 flashcard to review")
+        self.assertIn("🎓 1 flashcard", b.briefing_text()[1])
+
+    def test_ai_makes_cards_and_quizzes_and_cards_are_added(self):
+        b = self.brain
+        write(self.vault, "notes/japan.md", "# Japan\nTokyo is the capital of Japan.\n\n## More\nText.\n")
+        made = b.web_api("POST", "study/make", {}, {"path": "notes/japan.md", "count": 5})
+        self.assertEqual(made["cards"], [{"front": "Capital of Japan?", "back": "Tokyo"}, {"front": "Bad : card", "back": "x : y"}])
+        self.assertTrue(all(m["role"] != "system" for m in CHAT_LOG[-1]["messages"]))
+        r = b.web_api("POST", "study/add", {}, {"path": "notes/japan.md", "cards": made["cards"]})
+        self.assertEqual(r["added"], 2)
+        b.add_flashcards("notes/japan.md", [{"front": "Third?", "back": "3"}])
+        text = (self.vault / "notes/japan.md").read_text()
+        self.assertEqual(text.count("## Flashcards"), 1)
+        self.assertIn("## Flashcards\n\nCapital of Japan? :: Tokyo\nBad : card :: x : y\nThird? :: 3\n", text)
+        self.assertEqual(len(b.parse_cards(text)), 3)
+        quiz = b.web_api("POST", "study/quiz", {}, {"path": "notes/japan.md"})
+        self.assertEqual([q["q"] for q in quiz["questions"]], ["Capital of Japan?", "Largest ocean?"])
+        self.assertEqual(quiz["questions"][1]["answer"], 0)
+        new = b.add_flashcards("", [{"front": "Q", "back": "A"}], "Quiz: oceans")
+        self.assertTrue(new["path"].startswith("notes/study/"))
+        self.assertEqual(len(b.parse_cards((self.vault / new["path"]).read_text())), 1)
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "study/make", {}, {"path": "notes/nope.md"})
