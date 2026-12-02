@@ -139,8 +139,13 @@ if [ "$KEEP" = no ]; then
 
   # Daily backups: best on a USB drive, so one broken disk can't take both your notes and the backups.
   USB=$(ls -d /mnt/@usb/* /volumeUSB*/usbshare* /media/* 2>/dev/null | head -n1 || true)
+  case "${BRAIN_BACKUP_PATH:-}" in /*) ;; *) BRAIN_BACKUP_PATH="" ;; esac
   if [ -n "${BRAIN_BACKUP_PATH:-}" ]; then BK_DEF=$BRAIN_BACKUP_PATH; elif [ -n "$USB" ]; then BK_DEF="$USB/brain-backups"; else BK_DEF="$DATA/backups"; fi
   ask BRAIN_BACKUP_PATH "Where should the daily backups go? A USB drive is best${USB:+ (found one: $USB)}." "$BK_DEF"
+  case "$BRAIN_BACKUP_PATH" in
+    /*) ;;
+    *) warn "\"$BRAIN_BACKUP_PATH\" isn't a folder path (it must start with /); using $DATA/backups."; BRAIN_BACKUP_PATH="$DATA/backups" ;;
+  esac
   case "$BRAIN_BACKUP_PATH/" in "$BRAIN_PATH"/*) warn "Backups can't go inside the brain folder; using $DATA/backups."; BRAIN_BACKUP_PATH="$DATA/backups" ;; esac
   case "$BRAIN_BACKUP_PATH" in "$DATA"/*) warn "Backups are on the same disk as your notes. Plug in a USB drive and run this again when you can." ;; esac
 
