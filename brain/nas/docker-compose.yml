@@ -58,6 +58,10 @@ services:
       - BRAIN_WOL_BROADCAST=${BRAIN_WOL_BROADCAST:-255.255.255.255}
       - BRAIN_PUBLIC_URL=${BRAIN_PUBLIC_URL:-}               # pre-filled in the Obsidian plugin (e.g. http://192.168.1.20:8765)
       - BRAIN_BACKUP_DIR=/backups                           # daily backup archives (see BRAIN_BACKUP_PATH)
+      - BRAIN_SEARCH_URL=${BRAIN_SEARCH_URL:-}              # web search (🌐 in Brain Chat): http://searxng:8080 when on
+      - BRAIN_NTFY_URL=${BRAIN_NTFY_URL:-}                  # phone reminders: http://ntfy when on
+      - BRAIN_NTFY_TOPIC=${BRAIN_NTFY_TOPIC:-}
+      - BRAIN_BRIEFING_TIME=${BRAIN_BRIEFING_TIME:-08:00}   # morning briefing on your phone ("off" = none)
       - BRAIN_BACKUP_TIME=${BRAIN_BACKUP_TIME:-03:30}
       - BRAIN_STT_URL=${BRAIN_STT_URL:-}                    # voice notes: http://whisper:8000/v1 when the "voice" part is on
       - BRAIN_STT_PC_URL=${BRAIN_STT_PC_URL:-}
@@ -89,6 +93,36 @@ services:
       - OLLAMA_NUM_PARALLEL=1
     volumes:
       - ./ollama:/root/.ollama      # model files (~0.3–2 GB) — kept OUT of the synced folder
+
+  # Web search for Brain Chat (the 🌐 button). Searches go out from the NAS with no account or
+  # tracking. Only started when the installer's "web search" option is on (--profile search).
+  searxng:
+    image: searxng/searxng:latest
+    container_name: brain-searxng
+    restart: unless-stopped
+    profiles: ["search"]
+    environment:
+      - SEARXNG_BASE_URL=http://searxng:8080/
+    volumes:
+      - ./searxng:/etc/searxng          # settings.yml (written by the installer)
+
+  # Phone reminders: the ntfy app on your phones subscribes to your topic here (over Tailscale when
+  # away). Only started when the installer's "reminders" option is on (--profile notify).
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: brain-ntfy
+    restart: unless-stopped
+    profiles: ["notify"]
+    command: serve
+    environment:
+      - TZ=${TZ:-Etc/UTC}
+      - NTFY_BASE_URL=${BRAIN_NTFY_PUBLIC:-http://localhost}
+      - NTFY_CACHE_FILE=/var/cache/ntfy/cache.db
+      - NTFY_CACHE_DURATION=72h
+    volumes:
+      - ./ntfy:/var/cache/ntfy
+    ports:
+      - "${BRAIN_NTFY_PORT:-8090}:80"
 
   # Voice notes: turns recordings into text with Whisper, on the NAS's CPU. Only started when
   # the installer's "voice" option is on (docker compose --profile voice). Nothing leaves the NAS.

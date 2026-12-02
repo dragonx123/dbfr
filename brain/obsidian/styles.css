@@ -55,3 +55,9 @@
 .brain-pic { padding: 4px 10px; }
 .brain-pics { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .brain-pics img { width: 110px; max-height: 110px; object-fit: cover; border-radius: 8px; }
+.brain-web.is-on { background: var(--interactive-accent); color: var(--text-on-accent); }
+.brain-chats { display: flex; flex-direction: column; gap: 4px; max-height: 60vh; overflow-y: auto; }
+.brain-chat-row { display: flex; gap: 6px; align-items: center; border-bottom: 1px solid var(--background-modifier-border); padding: 4px 0; }
+.brain-chat-row.is-current .brain-result-title { color: var(--text-accent); }
+.brain-chat-open { flex: 1; min-width: 0; text-align: left; height: auto; padding: 6px 8px; display: block; box-shadow: none; background: transparent; }
+.brain-chat-open:hover { background: var(--background-modifier-hover); }

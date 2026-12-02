@@ -46,6 +46,13 @@ class FakeAI(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/search?"):  # SearXNG
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            SEARCH_LOG.append(q["q"][0])
+            return self._json(200, {"results": [{"title": "Natsu Dragneel", "url": "https://example.org/natsu",
+                                                 "content": "Natsu is the main character of Fairy Tail."}]})
+        if self.path == "/v1/health":
+            return self._json(200, {"healthy": True})
         if self.path == "/v1/models":
             return self._json(200, {"data": [{"id": "fake-model"}]})
         if self.path == "/page":  # a web page someone shares from their phone
@@ -59,6 +66,9 @@ class FakeAI(BaseHTTPRequestHandler):
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         body = {} if self.path.endswith("/transcriptions") else json.loads(raw)
+        if self.path == "/":  # ntfy JSON publishing
+            NTFY_LOG.append(body)
+            return self._json(200, {"id": "abc", "topic": body.get("topic")})
         if self.path == "/api/show":
             return self._json(200, {})
         if self.path == "/api/embed":
@@ -81,6 +91,16 @@ class FakeAI(BaseHTTPRequestHandler):
             else:
                 answer = "ok"
             return self._json(200, {"choices": [{"message": {"content": answer}}]})
+        if self.path == "/v1/chat/completions" and any(t["function"]["name"] == "web_search" for t in body.get("tools", [])) \
+                and not any(m.get("role") == "tool" for m in body["messages"]):
+            CHAT_LOG.append(body)  # pretend the model decides to search the web first
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            call = {"index": 0, "id": "c1", "function": {"name": "web_search", "arguments": '{"query": "who is natsu"}'}}
+            self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"tool_calls": [call]}}]}) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         if self.path == "/v1/chat/completions":
             CHAT_LOG.append(body)
             self.send_response(200)
@@ -102,6 +122,8 @@ def start_server(handler):
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
+SEARCH_LOG: list[str] = []
+NTFY_LOG: list[dict] = []
 AI_SERVER, AI_URL = start_server(FakeAI)
 
 # ------------------------------------------------------------------ fake Anthropic Messages API (streams like the real one)
@@ -962,10 +984,116 @@ class TestServer(VaultTest):
         finally:
             b.http_json = real
 
+    def test_web_search_only_when_turned_on(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        msg = [{"role": "user", "content": "who is natsu?"}]
+        CHAT_LOG.clear(); SEARCH_LOG.clear()
+        events = list(b.chat_stream(msg, "auto"))                     # web off: no web tool offered
+        self.assertFalse(any(t["function"]["name"] == "web_search" for t in CHAT_LOG[-1].get("tools", [])))
+        events = list(b.chat_stream(msg, "auto", web=True))
+        self.assertIn({"type": "tool", "name": "web_search", "args": {"query": "who is natsu"}}, events)
+        self.assertEqual(SEARCH_LOG, ["who is natsu"])
+        tool_msg = next(m for m in CHAT_LOG[-1]["messages"] if m.get("role") == "tool")
+        self.assertIn("https://example.org/natsu", tool_msg["content"])
+        self.assertIn("web_search", CHAT_LOG[-1]["messages"][0]["content"])  # the system prompt mentions it
+        b2 = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")  # not set up: the switch does nothing
+        CHAT_LOG.clear()
+        list(b2.chat_stream(msg, "auto", web=True))
+        self.assertFalse(any(t["function"]["name"] == "web_search" for t in CHAT_LOG[-1].get("tools", [])))
+
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")
         events = list(b.chat_stream([{"role": "user", "content": "hi"}]))
         self.assertEqual(events[0]["type"], "error")
+
+
+class TestChatsImportReminders(VaultTest):
+    def test_chat_history_saved_listed_and_deleted_for_good(self):
+        b = self.brain
+        img = "data:image/png;base64,iVBORw0KGgo="
+        msgs = [{"role": "user", "content": "who is this?", "images": [img]},
+                {"role": "assistant", "content": "Natsu.", "via": "PC · llava", "sources": [{"path": "notes/a.md"}]},
+                {"role": "system", "content": "ignored"}]
+        saved = b.store_chat(None, msgs, backend="pc:llava")
+        self.assertEqual(saved["title"], "who is this?")
+        chat = b.load_chat(saved["id"])
+        self.assertEqual(len(chat["messages"]), 2)
+        self.assertEqual(chat["messages"][0]["pics"], 1)
+        self.assertNotIn("images", chat["messages"][0])              # pictures aren't stored
+        self.assertNotIn("iVBOR", json.dumps(chat))
+        b.store_chat(saved["id"], msgs[:2] + [{"role": "user", "content": "and now?"}])
+        self.assertEqual(b.load_chat(saved["id"])["title"], "who is this?")  # title kept on update
+        lst = b.list_chats()
+        self.assertEqual([c["id"] for c in lst], [saved["id"]])
+        self.assertEqual(lst[0]["preview"], "and now?")
+        self.assertFalse((self.vault / ".stignore").exists() and ".brain" not in (self.vault / ".stignore").read_text())
+        b.delete_chat(saved["id"])
+        self.assertEqual(b.list_chats(), [])
+        with self.assertRaises(b.ApiError):
+            b.load_chat(saved["id"])
+        with self.assertRaises(b.ApiError):
+            b.load_chat("../../etc/passwd")
+        with self.assertRaises(b.ApiError):
+            b.store_chat(None, [{"role": "user", "content": "  "}])
+
+    def test_import_files(self):
+        b = self.brain
+        out = b.import_files([
+            {"path": "Old vault/ideas.md", "text": "# Ideas\nA [[link]]"},
+            {"path": "Old vault/sub/todo.txt", "text": "milk"},
+            {"path": "Old vault/pics/cat.png", "data": "data:image/png;base64,iVBORw0KGgo="},
+            {"path": "Old vault/.obsidian/app.json", "text": "{}"},
+            {"path": "Old vault/../../escape.md", "text": "x"},
+            {"path": "Old vault/run.exe", "data": "AAAA"},
+        ], "notes/imported")
+        self.assertEqual(sorted(out["added"]), ["notes/imported/Old vault/ideas.md", "notes/imported/Old vault/pics/cat.png",
+                                                "notes/imported/Old vault/sub/todo.md"])
+        self.assertEqual(len(out["skipped"]), 3)
+        self.assertEqual((self.vault / "notes/imported/Old vault/sub/todo.md").read_text(), "milk")
+        again = b.import_files([{"path": "Old vault/ideas.md", "text": "second"}], "notes/imported")
+        self.assertEqual(again["added"], ["notes/imported/Old vault/ideas (2).md"])  # never overwrites
+        self.assertIn("A [[link]]", (self.vault / "notes/imported/Old vault/ideas.md").read_text())
+        for bad in (".obsidian", "private", ".brain/x"):
+            with self.assertRaises(b.ApiError):
+                b.import_files([{"path": "a.md", "text": "x"}], bad)
+
+    def test_reminders_and_briefing(self):
+        b = load_brain(self.vault, BRAIN_NTFY_URL=AI_URL, BRAIN_NTFY_TOPIC="brain-abc",
+                       BRAIN_PUBLIC_URL="https://codex.example.ts.net:8443")
+        today = b.now().date().isoformat()
+        b.add_task("Call the vet", today, "9:05")
+        self.assertIn(f"Call the vet 📅 {today} ⏰ 9:05", (self.vault / b.TASKS_FILE).read_text())
+        with self.assertRaises(ValueError):
+            b.add_task("no date", None, "10:00")
+        write(self.vault, "private/secret.md", f"- [ ] see the doctor 📅 {today} ⏰ 09:00\n")
+        NTFY_LOG.clear()
+        at = b.now().replace(hour=9, minute=10)
+        self.assertEqual(b.reminder_scan(at), 2)
+        titles = sorted(m["title"] for m in NTFY_LOG)
+        self.assertEqual(titles, ["⏰ Call the vet", "⏰ 🔒 a task in a private note"])  # private text never sent
+        self.assertTrue(all(m["topic"] == "brain-abc" and m["click"].startswith("https://") for m in NTFY_LOG))
+        self.assertEqual(b.reminder_scan(at), 0)                                   # only once
+        self.assertEqual(b.reminder_scan(b.now().replace(hour=8, minute=0)), 0)  # not before its time
+        NTFY_LOG.clear()
+        b.send_briefing()
+        self.assertIn("2 tasks today", NTFY_LOG[-1]["title"])
+        self.assertIn("Call the vet at 09:05", NTFY_LOG[-1]["message"])
+        self.assertNotIn("doctor", NTFY_LOG[-1]["message"])
+        self.assertIsNotNone(b.last_job("briefing"))
+        self.assertTrue(b.briefing_window(b.now().replace(hour=8, minute=30)))
+        self.assertFalse(b.briefing_window(b.now().replace(hour=18, minute=0)))  # no "good morning" in the evening
+        self.assertFalse(b.briefing_window(b.now().replace(hour=7, minute=59)))
+        checks = {c["name"]: c for c in b.doctor()}
+        self.assertEqual(checks["Phone reminders"]["status"], "ok")
+
+    def test_tool_time_and_info(self):
+        b = load_brain(self.vault, BRAIN_SEARCH_URL=AI_URL)
+        out = b.call_tool("add_task", {"text": "Water plants", "due": "2026-12-05", "time": "18:00"})
+        self.assertIn("Added", out)
+        self.assertIn("📅 2026-12-05 ⏰ 18:00", (self.vault / b.TASKS_FILE).read_text())
+        info = b.web_api("GET", "info", {}, {})
+        self.assertTrue(info["web_search"])
+        self.assertFalse(info["reminders"])
 
 
 if __name__ == "__main__":
