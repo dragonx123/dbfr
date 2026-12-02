@@ -66,6 +66,8 @@ AI apps get `add_task` and `list_tasks` tools, so "remind me to…" in Brain Cha
 
 ## Import your old notes
 
+In the web app: **📥 Import** → pick a folder or drop it on the page → check the preview → **Import**. Or from the command line:
+
 ```bash
 python3 brain.py import ~/Downloads/Takeout          # Google Keep (from takeout.google.com) → notes/keep/
 python3 brain.py import ~/Documents/OldVault         # any folder of .md/.txt notes → notes/imported/OldVault/

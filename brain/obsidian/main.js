@@ -4,7 +4,7 @@
 const { Plugin, ItemView, Modal, SuggestModal, PluginSettingTab, Setting, Notice, requestUrl, MarkdownRenderer, TFile } = require("obsidian");
 
 const VIEW = "brain-chat";
-const DEFAULTS = { url: "", token: "", backend: "auto" };
+const DEFAULTS = { url: "", token: "", backend: "auto", web: false };
 const debounce = (fn, ms) => { let t; return (...a) => new Promise(res => { clearTimeout(t); t = setTimeout(() => res(fn(...a)), ms); }); };
 // Shrink a photo before sending it to the AI (smaller and faster). Returns a data: URL.
 const shrinkImage = (file, max = 1600) => new Promise((res, rej) => {
@@ -28,6 +28,7 @@ class BrainPlugin extends Plugin {
   async onload() {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
     this.chat = [];  // the current conversation (kept while Obsidian is open)
+    this.chatId = null;  // its id on the NAS (every chat is kept there: "Chats")
     this.registerView(VIEW, leaf => new ChatView(leaf, this));
     this.addRibbonIcon("brain-circuit", "Brain Chat", () => this.openChat());
     this.addCommand({ id: "open-chat", name: "Open Brain Chat", callback: () => this.openChat() });
@@ -49,6 +50,7 @@ class BrainPlugin extends Plugin {
       }).open(),
     });
     this.addCommand({ id: "status", name: "Check brain status", callback: () => this.showStatus() });
+    this.addCommand({ id: "chats", name: "Open a past chat", callback: () => this.showChats() });
     this.addCommand({
       id: "history", name: "Version history of this note",
       checkCallback: checking => {
@@ -160,10 +162,34 @@ class BrainPlugin extends Plugin {
     } catch (e) { new Notice("🧠 " + e.message, 8000); }
   }
 
+  async showChats() {
+    try {
+      const { chats } = await this.api("GET", "chats");
+      new ChatsModal(this, chats).open();
+    } catch (e) { new Notice("🧠 " + e.message); }
+  }
+
+  async openChat_(id) {
+    const c = await this.api("GET", "chats/one?id=" + encodeURIComponent(id));
+    this.chat = c.messages.map(m => Object.assign({}, m, { tools: [] }));
+    this.chatId = c.id;
+    await this.openChat();
+    this.app.workspace.getLeavesOfType(VIEW).forEach(l => l.view.render && l.view.render());
+  }
+
+  // Keep the conversation on the NAS so it can be reopened on any device (pictures aren't kept).
+  async storeChat() {
+    const msgs = this.chat.filter(m => (m.content || "").trim() || (m.images || []).length || m.pics)
+      .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
+                   pics: (m.images || []).length || m.pics || 0, via: m.via, sources: m.sources, error: m.error }));
+    if (!msgs.some(m => m.role === "user")) return;
+    try { const r = await this.api("PUT", "chats", { id: this.chatId, messages: msgs, backend: this.settings.backend }); this.chatId = r.id; } catch (e) { }
+  }
+
   /* Brain Chat. Streams word by word where the platform allows it (desktop);
      otherwise (e.g. some phones) the whole answer arrives at once. */
   async chatStream(messages, onEvent, signal) {
-    const body = JSON.stringify({ messages, backend: this.settings.backend });
+    const body = JSON.stringify({ messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk) });
     const handleText = text => {
       for (const block of text.split("\n\n")) {
         const line = block.trim();
@@ -213,7 +239,10 @@ class ChatView extends ItemView {
     this.modelSel.onchange = async () => { this.plugin.settings.backend = this.modelSel.value; await this.plugin.saveSettings(); this.renderCloudNote(); };
     this.refreshModels();
     const newBtn = top.createEl("button", { text: "New", cls: "brain-small" });
-    newBtn.onclick = () => { if (this.busy) this.abort && this.abort.abort(); this.plugin.chat = []; this.render(); };
+    newBtn.onclick = () => { if (this.busy) this.abort && this.abort.abort(); this.plugin.chat = []; this.plugin.chatId = null; this.render(); };
+    const chatsBtn = top.createEl("button", { text: "Chats", cls: "brain-small" });
+    chatsBtn.title = "Your past chats (kept on the NAS)";
+    chatsBtn.onclick = () => this.plugin.showChats();
     const saveBtn = top.createEl("button", { text: "Save", cls: "brain-small" });
     saveBtn.title = "Save this conversation as a note";
     saveBtn.onclick = async () => {
@@ -231,6 +260,13 @@ class ChatView extends ItemView {
     picIn.style.display = "none";
     picBtn.onclick = () => picIn.click();
     picIn.onchange = async () => { await this.addPics([...picIn.files]); picIn.value = ""; };
+    this.webBtn = form.createEl("button", { text: "🌐", cls: "brain-pic brain-web", attr: { type: "button", title: "Let the AI search the web" } });
+    this.webBtn.style.display = "none";
+    this.webBtn.onclick = async () => {
+      this.plugin.settings.web = !this.plugin.settings.web; await this.plugin.saveSettings(); this.paintWeb();
+      new Notice(this.plugin.settings.web ? "🌐 Web search on: the AI can look things up" : "Web search off: answers come from your notes only");
+    };
+    this.plugin.api("GET", "info").then(i => { this.plugin.webOk = !!i.web_search; this.paintWeb(); }).catch(() => { });
     this.input = form.createEl("textarea", { attr: { rows: "2", placeholder: "Ask your brain…" } });
     this.input.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); this.addPics(fs); } });
     this.send = form.createEl("button", { text: "Send", cls: "mod-cta", attr: { type: "submit" } });
@@ -261,6 +297,13 @@ class ChatView extends ItemView {
     this.modelSel.empty();
     for (const [v, l] of opts) { const o = this.modelSel.createEl("option", { text: l, attr: { value: v } }); if (v === cur) o.selected = true; }
     this.renderCloudNote();
+  }
+
+  paintWeb() {
+    if (!this.webBtn) return;
+    this.webBtn.style.display = this.plugin.webOk ? "" : "none";
+    this.webBtn.toggleClass("is-on", !!this.plugin.settings.web);
+    this.webBtn.setAttr("aria-pressed", String(!!this.plugin.settings.web));
   }
 
   renderCloudNote() {
@@ -304,6 +347,7 @@ class ChatView extends ItemView {
       if (m.role === "user") {
         const bub = row.createDiv({ cls: "brain-bubble" });
         if (m.images?.length) { const ps = bub.createDiv("brain-pics"); m.images.forEach(u => ps.createEl("img", { attr: { src: u, alt: "" } })); }
+        else if (m.pics) bub.createDiv({ cls: "brain-pics", text: `🖼 ${m.pics} picture${m.pics > 1 ? "s" : ""}` });
         bub.createSpan({ text: m.content });
         continue;
       }
@@ -361,6 +405,9 @@ class ChatView extends ItemView {
       search_brain: `🔎 Searched your brain for “${a.query || ""}”`, read_note: `📄 Read ${a.path || "a note"}`,
       remember: `💾 Remembered: ${a.fact || ""}`, journal: "📓 Added to journal", add_task: `☑ Added task: ${a.text || ""}`,
       list_tasks: "☑ Looked at your tasks", connections: `🕸️ Looked at connections of ${a.path || ""}`,
+      web_search: `🌐 Searched the web for “${a.query || ""}”`, get_weather: `🌦 Checked the weather${a.place ? " in " + a.place : ""}`,
+      exchange_rate: `💱 Checked ${a.base || ""} → ${a.to || ""}`, crypto_price: `₿ Checked ${a.coins || ""} prices`,
+      call_api: `🔌 Asked ${a.name || "an API"}${a.path ? " " + a.path : ""}`,
     }[name] || "🛠️ " + name);
     try {
       const sent = chat.slice(0, -1), lastIx = sent.length - 1;  // only the newest message carries its pictures
@@ -381,8 +428,42 @@ class ChatView extends ItemView {
       this.busy = false; this.abort = null; this.send.setText("Send");
       if (!ai.content && !ai.error) ai.error = "No answer came back.";
       this.render();
+      this.plugin.storeChat();
     }
   }
+}
+
+/* ------------------------------------------------------------------ past chats */
+class ChatsModal extends Modal {
+  constructor(plugin, chats) { super(plugin.app); this.plugin = plugin; this.chats = chats; }
+  onOpen() { this.titleEl.setText("🕘 Your chats"); this.paint(); }
+  paint() {
+    const c = this.contentEl; c.empty();
+    if (!this.chats.length) { c.createEl("p", { text: "No saved chats yet. Chats are kept automatically after each answer." }); return; }
+    const list = c.createDiv("brain-chats");
+    for (const ch of this.chats) {
+      const row = list.createDiv("brain-chat-row" + (ch.id === this.plugin.chatId ? " is-current" : ""));
+      const open = row.createEl("button", { cls: "brain-chat-open" });
+      open.createDiv({ text: ch.title, cls: "brain-result-title" });
+      open.createDiv({ text: `${new Date(ch.updated * 1000).toLocaleString()} · ${ch.preview}`, cls: "brain-result-snip" });
+      open.onclick = async () => { try { await this.plugin.openChat_(ch.id); this.close(); } catch (e) { new Notice("🧠 " + e.message); } };
+      const del = row.createEl("button", { text: "🗑", attr: { title: "Delete for good", "aria-label": "Delete" } });
+      del.onclick = async () => {
+        if (!confirm(`Delete “${ch.title}” for good? It can't be undone.`)) return;
+        try {
+          await this.plugin.api("DELETE", "chats?id=" + encodeURIComponent(ch.id));
+          this.chats = this.chats.filter(x => x.id !== ch.id);
+          if (ch.id === this.plugin.chatId) {
+            this.plugin.chat = []; this.plugin.chatId = null;
+            this.plugin.app.workspace.getLeavesOfType(VIEW).forEach(l => l.view.render && l.view.render());
+          }
+          new Notice("🧠 Chat deleted"); this.paint();
+        } catch (e) { new Notice("🧠 " + e.message); }
+      };
+    }
+    c.createEl("p", { cls: "brain-fix", text: "Chats are kept on your NAS. 🗑 deletes one for good." });
+  }
+  onClose() { this.contentEl.empty(); }
 }
 
 /* ------------------------------------------------------------------ search by meaning */

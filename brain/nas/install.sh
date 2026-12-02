@@ -64,10 +64,13 @@ case "$DATA/" in "$BRAIN_PATH"/*) die "The data folder can't be inside the brain
 mkdir -p "$DATA"
 ENV="$DATA/.env"
 
-# The Whisper (voice notes) container only runs when voice notes are on.
+# Optional containers (voice notes, web search, reminders) only run when they're turned on.
 dc() {
-  _prof=""; [ "${BRAIN_VOICE:-no}" = yes ] && _prof="--profile voice"
-  [ "$1" = down ] && _prof="--profile voice"   # always remove everything on uninstall
+  _prof=""
+  [ "${BRAIN_VOICE:-no}" = yes ] && _prof="$_prof --profile voice"
+  [ "${BRAIN_WEB_SEARCH:-no}" = yes ] && _prof="$_prof --profile search"
+  [ "${BRAIN_REMINDERS:-no}" = yes ] && _prof="$_prof --profile notify"
+  [ "$1" = down ] && _prof="--profile voice --profile search --profile notify"   # always remove everything on uninstall
   # shellcheck disable=SC2086
   (cd "$DATA" && $DC -p brain --env-file "$ENV" $_prof "$@")
 }
@@ -156,6 +159,19 @@ if [ "$KEEP" = no ]; then
   ask VOICE "Turn voice recordings into text on the NAS (local Whisper, about 1 GB of RAM while working)? (yes/no)" "$VOICE_DEF"
   case "$VOICE" in y|Y|yes|YES|Yes) BRAIN_VOICE=yes; BRAIN_STT_URL="http://whisper:8000/v1" ;; *) BRAIN_VOICE=no; BRAIN_STT_URL="" ;; esac
 
+  ask WEBQ "Let Brain Chat search the web when you press 🌐? (private search engine on the NAS, about 150 MB of RAM) (yes/no)" "${BRAIN_WEB_SEARCH:-yes}"
+  case "$WEBQ" in y|Y|yes|YES|Yes) BRAIN_WEB_SEARCH=yes; BRAIN_SEARCH_URL="http://searxng:8080" ;; *) BRAIN_WEB_SEARCH=no; BRAIN_SEARCH_URL="" ;; esac
+
+  ask REMQ "Send reminders and a morning briefing to your phones? (ntfy on the NAS; you install the free ntfy app) (yes/no)" "${BRAIN_REMINDERS:-yes}"
+  case "$REMQ" in y|Y|yes|YES|Yes) BRAIN_REMINDERS=yes ;; *) BRAIN_REMINDERS=no ;; esac
+  BRAIN_NTFY_URL="" BRAIN_NTFY_TOPIC=${BRAIN_NTFY_TOPIC:-}
+  if [ "$BRAIN_REMINDERS" = yes ]; then
+    BRAIN_NTFY_URL="http://ntfy"
+    [ -n "$BRAIN_NTFY_TOPIC" ] || BRAIN_NTFY_TOPIC="brain-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    ask BRAIN_BRIEFING_TIME "Morning briefing time (24-hour, e.g. 08:00), or 'off'." "${BRAIN_BRIEFING_TIME:-08:00}"
+  fi
+  ask BRAIN_PUBLIC_URL "The address you open the brain at (tapping a notification opens it). With Tailscale HTTPS use that, e.g. https://nas.tailnet.ts.net:8443" "${BRAIN_PUBLIC_URL:-http://$NAS_IP:${BRAIN_PORT:-8765}}"
+
   # Daily backups: best on a USB drive, so one broken disk can't take both your notes and the backups.
   USB=$(ls -d /mnt/@usb/* /volumeUSB*/usbshare* /media/* 2>/dev/null | head -n1 || true)
   case "${BRAIN_BACKUP_PATH:-}" in /*) ;; *) BRAIN_BACKUP_PATH="" ;; esac
@@ -187,13 +203,27 @@ ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"
 BRAIN_STT_URL="$BRAIN_STT_URL"
 BRAIN_BACKUP_PATH="$BRAIN_BACKUP_PATH"
 BRAIN_PORT="${BRAIN_PORT:-8765}"
-BRAIN_PUBLIC_URL="http://$NAS_IP:${BRAIN_PORT:-8765}"
+BRAIN_PUBLIC_URL="$BRAIN_PUBLIC_URL"
+BRAIN_WEB_SEARCH="$BRAIN_WEB_SEARCH"
+BRAIN_SEARCH_URL="$BRAIN_SEARCH_URL"
+BRAIN_REMINDERS="$BRAIN_REMINDERS"
+BRAIN_NTFY_URL="$BRAIN_NTFY_URL"
+BRAIN_NTFY_TOPIC="$BRAIN_NTFY_TOPIC"
+BRAIN_BRIEFING_TIME="${BRAIN_BRIEFING_TIME:-08:00}"
+BRAIN_NTFY_PORT="${BRAIN_NTFY_PORT:-8090}"
 EOF
   umask 022
   ok "Settings saved to $ENV (only root can read it)"
 fi
 
 cp "$SCRIPT_DIR/docker-compose.yml" "$DATA/docker-compose.yml"
+# Web search settings: JSON answers for the brain, a random secret, no rate limiter (only the brain uses it).
+if [ ! -f "$DATA/searxng/settings.yml" ]; then
+  mkdir -p "$DATA/searxng"
+  printf 'use_default_settings: true\nserver:\n  secret_key: "%s"\n  limiter: false\n  image_proxy: false\nsearch:\n  safe_search: 0\n  formats:\n    - html\n    - json\n' \
+    "$(newtoken)" > "$DATA/searxng/settings.yml"
+fi
+mkdir -p "$DATA/ntfy"
 # Make sure Syncthing never syncs the search index or caches.
 [ -f "$BRAIN_PATH/.stignore" ] || printf '.brain\n.brain-history\n.git\n.DS_Store\n__pycache__\n.obsidian/workspace*\n#recycle\n@eaDir\n#snapshot\n' > "$BRAIN_PATH/.stignore"
 chown "$PUID:$PGID" "$BRAIN_PATH/.stignore" 2>/dev/null || true
@@ -212,11 +242,14 @@ port_user() {  # prints "brain" if one of our containers has it, "other" if some
     echo other
   fi
 }
-for P in "${BRAIN_PORT:-8765}" 8384 22000; do
+_NTFY_P=""; [ "${BRAIN_REMINDERS:-no}" = yes ] && _NTFY_P="${BRAIN_NTFY_PORT:-8090}"
+for P in "${BRAIN_PORT:-8765}" 8384 22000 $_NTFY_P; do
   [ "$(port_user "$P")" = other ] || continue
   case "$P" in
     8384|22000) die "Port $P is already used on the NAS, probably by another Syncthing (e.g. from the App Center).
   Stop or uninstall that one first (the brain brings its own), then run this again." ;;
+    "$_NTFY_P") die "Port $P (phone reminders) is already used by another app on the NAS.
+  Pick another port: add  BRAIN_NTFY_PORT=\"8091\"  to $ENV  and run this again." ;;
     *) die "Port $P is already used by another app on the NAS.
   Pick another port: add  BRAIN_PORT=\"8766\"  to $ENV  and run this again." ;;
   esac
@@ -264,6 +297,14 @@ say "   $BRAIN_LOCAL_AI_TOKEN"
 say ""
 say " Daily backups go to: ${BRAIN_BACKUP_PATH:-$DATA/backups} (at 03:30)."
 [ "${BRAIN_VOICE:-no}" = yes ] && say " Voice notes are on: record in Obsidian (Audio recorder) or in the web app."
+[ "${BRAIN_WEB_SEARCH:-no}" = yes ] && say " Web search is on: press 🌐 in Brain Chat to let the AI look things up."
+if [ "${BRAIN_REMINDERS:-no}" = yes ]; then
+  say ""
+  say " Phone reminders: install the ntfy app (Play Store / App Store), then"
+  say "   ＋ → Use another server → http://$NAS_IP:${BRAIN_NTFY_PORT:-8090}  (or your Tailscale IP, to get them away from home)"
+  say "   Topic: $BRAIN_NTFY_TOPIC"
+  say "   Then press 'Test reminder' on the web app's Status page."
+fi
 say ""
 say " The AI models download in the background. Watch progress on the"
 say " Status page in the web app (side menu → ⚙ Status) or:  sudo docker logs -f brain-server"

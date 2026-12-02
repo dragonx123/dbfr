@@ -13,6 +13,7 @@ Vault location: $BRAIN_DIR, else the folder containing this script.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import hmac
 import datetime as dt
@@ -38,7 +39,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -59,6 +60,19 @@ STT_MODEL = os.environ.get("BRAIN_STT_MODEL", "Systran/faster-whisper-small")
 DIGEST_DAY = os.environ.get("BRAIN_DIGEST_DAY", "sunday").lower()
 DIGEST_TIME = os.environ.get("BRAIN_DIGEST_TIME", "18:00")
 VISION_MODEL = os.environ.get("BRAIN_VISION_MODEL", "").strip()
+SEARCH_URL = os.environ.get("BRAIN_SEARCH_URL", "").rstrip("/")   # web search for Brain Chat: SearXNG, e.g. http://searxng:8080
+NTFY_URL = os.environ.get("BRAIN_NTFY_URL", "").rstrip("/")       # phone reminders: an ntfy server, e.g. http://ntfy
+NTFY_TOPIC = os.environ.get("BRAIN_NTFY_TOPIC", "")               # the channel your phone subscribes to
+NTFY_TOKEN = os.environ.get("BRAIN_NTFY_TOKEN", "")
+BRIEFING_TIME = os.environ.get("BRAIN_BRIEFING_TIME", "08:00")   # morning briefing on your phone; "off" = none
+PUBLIC_URL = os.environ.get("BRAIN_PUBLIC_URL", "").rstrip("/")   # opened when you tap a notification
+CHATS_DIR = Path(os.environ.get("BRAIN_CHATS_DIR", VAULT / ".brain" / "chats")).expanduser()
+# Live data for Brain Chat (🔌 Connections). Free services that need no key; overridable for testing.
+WEATHER_URL = os.environ.get("BRAIN_WEATHER_URL", "https://api.open-meteo.com").rstrip("/")
+GEOCODE_URL = os.environ.get("BRAIN_GEOCODE_URL", "https://geocoding-api.open-meteo.com").rstrip("/")
+FX_URL = os.environ.get("BRAIN_FX_URL", "https://api.frankfurter.app").rstrip("/")
+CRYPTO_URL = os.environ.get("BRAIN_CRYPTO_URL", "https://api.coingecko.com").rstrip("/")
+CONN_FILE = VAULT / ".brain" / "connections.json"   # your API keys: on the NAS only, never synced
 # Claude (cloud, optional): needs ANTHROPIC_API_KEY. Claude only ever sees normal notes (cloud clearance).
 CLAUDE_MODELS = [m.strip() for m in os.environ.get("BRAIN_CLAUDE_MODELS", "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5").split(",") if m.strip()]
 CLAUDE_NAMES = {"claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-haiku-5-5": "Claude Haiku 5.5"}
@@ -714,7 +728,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "info" and method == "GET":
         return {"version": VERSION, "meaning": bool(OLLAMA), "autolink": AUTOLINK and bool(OLLAMA),
                 "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends()),
-                "vision": bool(VISION_MODEL and CHAT_PC_URL)}
+                "vision": bool(VISION_MODEL and CHAT_PC_URL),
+                "web_search": bool(SEARCH_URL), "reminders": ntfy_ready(), "ntfy_topic": NTFY_TOPIC if ntfy_ready() else ""}
     if route == "notes" and method == "GET":
         con = reindex()
         mt = dict(con.execute("SELECT path, mtime FROM files"))
@@ -780,7 +795,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             return toggle_task(body["path"], int(body["index"]), body.get("text"), body.get("done"))
     if route == "tasks/add" and method == "POST":
         with _lock:
-            return {"path": rel(add_task(body["text"], body.get("due") or None))}
+            return {"path": rel(add_task(body["text"], body.get("due") or None, body.get("time") or None))}
     if route == "history" and method == "GET":
         return {"versions": list_versions(rel(safe_path(arg("path", ""))))}
     if route == "history/version" and method == "GET":
@@ -841,6 +856,29 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return chat_status()
     if route == "chat/save" and method == "POST":
         return {"path": rel(save_chat(body.get("messages", []), body.get("title")))}
+    if route.startswith("connections"):
+        return conn_api(method, route, body, q)
+    if route == "chats" and method == "GET":
+        return {"chats": list_chats()}
+    if route == "chats/one" and method == "GET":
+        return load_chat(arg("id", ""))
+    if route == "chats" and method == "PUT":
+        return store_chat(body.get("id"), body.get("messages", []), body.get("title"), body.get("backend"))
+    if route == "chats" and method == "DELETE":
+        return {"deleted": delete_chat(arg("id", ""))}
+    if route == "notify/test" and method == "POST":
+        if not ntfy_ready():
+            raise ApiError(400, "Phone reminders aren't set up. Re-run the installer and turn them on.")
+        notify("🧠 Brain test", "Reminders reach this phone. You're all set.", tags=["white_check_mark"])
+        return {"message": "Sent. It should pop up on your phone in a few seconds."}
+    if route == "notify/briefing" and method == "POST":
+        if not ntfy_ready():
+            raise ApiError(400, "Phone reminders aren't set up. Re-run the installer and turn them on.")
+        send_briefing()
+        return {"message": "Sent your briefing to your phone."}
+    if route == "import" and method == "POST":
+        with _lock:
+            return import_files(body.get("files", []), body.get("into", ""))
     if route == "wake" and method == "POST":
         return {"message": wake_pc()}
     if route == "connections" and method == "GET":
@@ -851,6 +889,43 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
 # ---------------------------------------------------------------- brain chat
 
 CHAT_TOOLS = ["search_brain", "read_note", "connections", "remember", "journal", "add_task", "list_tasks"]
+WEB_TOOL = {"name": "web_search",
+            "description": "Search the web (privately, through the user's own SearXNG). Use it for facts that aren't in the "
+                           "user's notes: news, prices, people, characters, how-tos. Write a short query without any private "
+                           "details from the notes. Mention the sources you used as links.",
+            "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}
+
+
+def chat_tools(web: bool = False) -> list[dict]:
+    return [t for t in TOOLS if t["name"] in CHAT_TOOLS] + ([WEB_TOOL] if web and SEARCH_URL else []) + live_tools()
+
+
+def web_search(query: str, limit: int = 6) -> str:
+    """Results from the SearXNG on the NAS, as short text for the AI."""
+    if not SEARCH_URL:
+        return "Web search isn't set up."
+    url = SEARCH_URL + "/search?" + urllib.parse.urlencode({"q": query[:300], "format": "json", "safesearch": 0})
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "brain"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.loads(r.read())
+    hits = [h for h in data.get("results", []) if h.get("url")][:limit]
+    lines = []
+    for i, h in enumerate(hits, 1):
+        snippet = re.sub(r"\s+", " ", h.get("content") or "").strip()[:400]
+        lines.append(f"{i}. {(h.get('title') or '').strip()}\n   {h['url']}\n   {snippet}")
+    answers = [a if isinstance(a, str) else a.get("answer", "") for a in data.get("answers", [])]
+    return ("\n".join(f"Answer: {a}" for a in answers if a) + "\n" if any(answers) else "") + ("\n".join(lines) or "No results.")
+
+
+def run_chat_tool(name: str, args: dict, level: int, web: bool) -> str:
+    if name == "web_search" and web and SEARCH_URL:
+        return web_search(str(args.get("query", "")))
+    if name in {t["name"] for t in live_tools()}:
+        return run_live_tool(name, args)
+    if name not in CHAT_TOOLS:
+        return f"Tool {name} is not available here."
+    with _lock:
+        return call_tool(name, args, level)
 _health: dict[str, tuple[float, dict]] = {}
 
 
@@ -977,10 +1052,10 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
     return system, sources
 
 
-def openai_tools() -> list[dict]:
+def openai_tools(web: bool = False) -> list[dict]:
     return [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                               "parameters": t["inputSchema"]}}
-            for t in TOOLS if t["name"] in CHAT_TOOLS]
+            for t in chat_tools(web)]
 
 
 def pick_backend(want: str = "auto") -> tuple[dict | None, str]:
@@ -1042,10 +1117,16 @@ def pc_model_sees(b: dict, model: str) -> bool | None:
     return _sees[model]
 
 
-def chat_stream(messages: list[dict], want: str = "auto"):
-    """Yield chat events (dicts). `want`: "auto" (PC, else NAS), "pc", "nas", "pc:<model>", or "claude:<model>"."""
+WEB_NOTE = ("\n\nYou can also search the web with the web_search tool. Use it when the answer isn't in the notes "
+            "or may have changed recently, and cite the links you used.")
+
+
+def chat_stream(messages: list[dict], want: str = "auto", web: bool = False):
+    """Yield chat events (dicts). `want`: "auto" (PC, else NAS), "pc", "nas", "pc:<model>", or "claude:<model>".
+    `web`: let the AI search the web (only if SearXNG is set up)."""
+    web = bool(web and SEARCH_URL)
     if want.startswith("claude"):
-        yield from claude_stream(messages, want.split(":", 1)[1] if ":" in want else CLAUDE_MODELS[0])
+        yield from claude_stream(messages, want.split(":", 1)[1] if ":" in want else CLAUDE_MODELS[0], web)
         return
     pc_model = want.split(":", 1)[1] if want.startswith("pc:") else ""
     if pc_model:
@@ -1095,13 +1176,13 @@ def chat_stream(messages: list[dict], want: str = "auto"):
     if images and history and history[-1]["role"] == "user":
         history[-1] = {"role": "user", "content": [{"type": "text", "text": history[-1]["content"] or "What's in this picture?"}] +
                        [{"type": "image_url", "image_url": {"url": u}} for u in images]}
-    convo = [{"role": "system", "content": system}] + history
     use_tools = chosen["tools"]
+    convo = [{"role": "system", "content": system + (WEB_NOTE if web and use_tools else "")}] + history
 
     for _round in range(5):  # model may call brain tools a few times before answering
         payload = {"model": chosen["model"], "messages": convo, "stream": True, "temperature": 0.6}
         if use_tools:
-            payload["tools"] = openai_tools()
+            payload["tools"] = openai_tools(web)
         try:
             resp = http_json(chosen["url"] + "/chat/completions", payload, chosen["key"], timeout=300, stream=True)
         except urllib.error.HTTPError as e:
@@ -1152,21 +1233,17 @@ def chat_stream(messages: list[dict], want: str = "auto"):
             except json.JSONDecodeError:
                 args = {}
             yield {"type": "tool", "name": c["name"], "args": args}
-            if c["name"] not in CHAT_TOOLS:
-                result = f"Tool {c['name']} is not available here."
-            else:
-                try:
-                    with _lock:
-                        result = call_tool(c["name"], args, CHAT_LEVEL)
-                except Exception as e:
-                    result = f"Error: {e}"
+            try:
+                result = run_chat_tool(c["name"], args if isinstance(args, dict) else {}, CHAT_LEVEL, web)
+            except Exception as e:
+                result = f"Error: {e}"
             convo.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:6000]})
     yield {"type": "done"}
 
 
 def _tool_input_ok(name: str, args) -> bool:
     """Tool inputs stream eagerly, so check them against the tool's schema before running."""
-    spec = next((t for t in TOOLS if t["name"] == name), None)
+    spec = next((t for t in TOOLS + [WEB_TOOL] + live_tools() if t["name"] == name), None)
     if not spec or not isinstance(args, dict):
         return False
     props = spec["inputSchema"].get("properties", {})
@@ -1183,7 +1260,7 @@ def _tool_input_ok(name: str, args) -> bool:
     return True
 
 
-def claude_stream(messages: list[dict], model: str):
+def claude_stream(messages: list[dict], model: str, web: bool = False):
     """Brain Chat through Claude (Anthropic's API, official SDK). Claude is a cloud AI, so it gets
     cloud clearance: only normal notes, never local-only or private ones."""
     ok, why = claude_ready()
@@ -1217,7 +1294,9 @@ def claude_stream(messages: list[dict], model: str):
     if sources:
         yield {"type": "sources", "items": sources}
     tools = [{"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"],
-              "eager_input_streaming": True} for t in TOOLS if t["name"] in CHAT_TOOLS]
+              "eager_input_streaming": True} for t in chat_tools(web)]
+    if web:
+        system += WEB_NOTE
     client = anthropic.Anthropic()
     convo = list(history)
     kwargs = dict(model=model, max_tokens=64000, system=system, tools=tools,
@@ -1277,13 +1356,12 @@ def claude_stream(messages: list[dict], model: str):
         for block in tool_uses:
             args = block.input
             yield {"type": "tool", "name": block.name, "args": args if isinstance(args, dict) else {}}
-            if block.name not in CHAT_TOOLS or not _tool_input_ok(block.name, args):
+            if block.name not in [t["name"] for t in chat_tools(web)] or not _tool_input_ok(block.name, args):
                 results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
                                 "content": json.dumps({"INVALID_JSON": json.dumps(args, default=str)})})
                 continue
             try:
-                with _lock:
-                    out = call_tool(block.name, args, PUBLIC)  # cloud clearance
+                out = run_chat_tool(block.name, args, PUBLIC, web)  # cloud clearance
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": out[:6000]})
             except Exception as e:
                 results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True, "content": f"Error: {e}"})
@@ -1652,7 +1730,7 @@ def toggle_task(path: str, index: int, expect: str | None = None, done: bool | N
     raise ApiError(404, "task not found")
 
 
-def add_task(text: str, due: str | None = None) -> Path:
+def add_task(text: str, due: str | None = None, at: str | None = None) -> Path:
     p = VAULT / TASKS_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     if not p.exists():
@@ -1662,6 +1740,10 @@ def add_task(text: str, due: str | None = None) -> Path:
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
             raise ValueError("due must look like 2026-12-31")
         text += f" 📅 {due}"
+    if at and not TIME_RE.search(text):
+        if not re.fullmatch(r"\d{1,2}:\d{2}", at) or not DUE_RE.search(text):
+            raise ValueError("a reminder time needs a due date, and looks like 14:30")
+        text += f" ⏰ {at}"
     with p.open("a", encoding="utf-8") as fh:
         fh.write(f"- [ ] {text}\n")
     return p
@@ -2478,6 +2560,11 @@ def housekeeping_worker(interval: int = 20) -> None:
                 worker_status(**{f"{name}_error": str(e)})
     while True:
         run("history", history_scan)
+        run("reminders", reminder_scan)
+        if ntfy_ready() and BRIEFING_TIME.lower() not in ("off", "no", "none", ""):
+            last = last_job("briefing")
+            if _due(BRIEFING_TIME, last[0] if last else None, 20) and briefing_window():
+                run("briefing", send_briefing)
         run("voice", lambda: voice_scan(log))
         last = last_job("backup")
         if _due(BACKUP_TIME, last[0] if last else None, 20):
@@ -2488,6 +2575,464 @@ def housekeeping_worker(interval: int = 20) -> None:
         if DIGEST_DAY in days and now().weekday() == days.index(DIGEST_DAY) and _due(DIGEST_TIME, last[0] if last else None, 24):
             run("digest", lambda: log(f"weekly digest: {make_digest()}"))
         time.sleep(interval)
+
+
+# ---------------------------------------------------------------- connections: live data and your own APIs
+
+WEATHER_CODES = {0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
+                 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "freezing drizzle",
+                 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain",
+                 71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains", 80: "light showers", 81: "showers",
+                 82: "heavy showers", 85: "snow showers", 86: "heavy snow showers", 95: "thunderstorm",
+                 96: "thunderstorm with hail", 99: "thunderstorm with heavy hail"}
+API_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,30}")
+HEADER_RE = re.compile(r"[A-Za-z0-9-]{1,40}")
+_conn_lock = threading.Lock()
+
+
+def load_conn() -> dict:
+    try:
+        c = json.loads(CONN_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        c = {}
+    c.setdefault("live", True)
+    c.setdefault("units", "metric")
+    c.setdefault("location", None)
+    c.setdefault("apis", [])
+    return c
+
+
+def save_conn(c: dict) -> None:
+    CONN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONN_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(c, indent=1), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(CONN_FILE)
+
+
+def public_conn() -> dict:
+    """Connections for the web app: keys are never sent back, only whether one is saved."""
+    c = load_conn()
+    return {"live": c["live"], "units": c["units"], "location": c["location"],
+            "apis": [{k: v for k, v in a.items() if k != "key"} | {"has_key": bool(a.get("key"))} for a in c["apis"]]}
+
+
+def get_json(url: str, headers: dict | None = None, timeout: float = 12):
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "brain/" + VERSION, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read(1_000_000)
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw.decode("utf-8", errors="replace")
+
+
+def geocode(place: str) -> dict:
+    data = get_json(GEOCODE_URL + "/v1/search?" + urllib.parse.urlencode({"name": place[:100], "count": 1, "language": "en"}))
+    hits = (data or {}).get("results") or []
+    if not hits:
+        raise ValueError(f"Couldn't find a place called {place!r}.")
+    h = hits[0]
+    name = ", ".join(x for x in (h.get("name"), h.get("admin1"), h.get("country")) if x)
+    return {"name": name, "lat": round(float(h["latitude"]), 4), "lon": round(float(h["longitude"]), 4)}
+
+
+def weather(place: str = "", days: int = 1) -> str:
+    c = load_conn()
+    loc = geocode(place) if place.strip() else c["location"]
+    if not loc:
+        return "No home location is set. Ask the user for a place, or they can set one in 🔌 Connections."
+    days = max(1, min(int(days or 1), 7))
+    imperial = c["units"] == "imperial"
+    q = {"latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "forecast_days": days,
+         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
+         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"}
+    if imperial:
+        q.update(temperature_unit="fahrenheit", wind_speed_unit="mph", precipitation_unit="inch")
+    d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode(q))
+    t, w, pr = ("°F", "mph", "in") if imperial else ("°C", "km/h", "mm")
+    cur = d.get("current", {})
+    lines = [f"Weather for {loc['name']} (now {cur.get('time', '').replace('T', ' ')}):",
+             f"Now: {WEATHER_CODES.get(cur.get('weather_code'), 'unknown')}, {cur.get('temperature_2m')}{t} "
+             f"(feels like {cur.get('apparent_temperature')}{t}), humidity {cur.get('relative_humidity_2m')}%, "
+             f"wind {cur.get('wind_speed_10m')} {w}, precipitation {cur.get('precipitation')} {pr}"]
+    dl = d.get("daily", {})
+    for i, day in enumerate(dl.get("time", [])):
+        g = lambda k: (dl.get(k) or [None] * (i + 1))[i]
+        lines.append(f"{day}: {WEATHER_CODES.get(g('weather_code'), 'unknown')}, {g('temperature_2m_min')}–{g('temperature_2m_max')}{t}, "
+                     f"rain chance {g('precipitation_probability_max')}%, sunrise {str(g('sunrise'))[-5:]}, sunset {str(g('sunset'))[-5:]}")
+    return "\n".join(lines)
+
+
+def weather_line() -> str:
+    """One line for the morning briefing, e.g. '🌦 Leeds: light rain, 4–9°C, rain chance 70%'."""
+    c = load_conn()
+    if not c["location"] or not c["live"]:
+        return ""
+    try:
+        d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode({
+            "latitude": c["location"]["lat"], "longitude": c["location"]["lon"], "timezone": "auto", "forecast_days": 1,
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            **({"temperature_unit": "fahrenheit"} if c["units"] == "imperial" else {})}), timeout=8)["daily"]
+        t = "°F" if c["units"] == "imperial" else "°C"
+        return (f"🌦 {c['location']['name'].split(',')[0]}: {WEATHER_CODES.get(d['weather_code'][0], '?')}, "
+                f"{round(d['temperature_2m_min'][0])}–{round(d['temperature_2m_max'][0])}{t}, "
+                f"rain chance {d['precipitation_probability_max'][0]}%")
+    except Exception:
+        return ""
+
+
+def exchange_rate(base: str, to: str, amount: float = 1) -> str:
+    base, to = base.strip().upper()[:3], ",".join(x.strip().upper()[:3] for x in to.split(",") if x.strip())
+    d = get_json(FX_URL + "/latest?" + urllib.parse.urlencode({"from": base, "to": to, "amount": amount or 1}))
+    rates = ", ".join(f"{v} {k}" for k, v in (d.get("rates") or {}).items())
+    return f"{d.get('amount', amount)} {base} = {rates} (rates from {d.get('date', 'today')}, European Central Bank)" if rates \
+        else f"No rate found for {base} → {to}."
+
+
+def crypto_price(coins: str, currency: str = "usd") -> str:
+    ids = ",".join(x.strip().lower().replace(" ", "-") for x in coins.split(",") if x.strip())[:200]
+    cur = (currency or "usd").strip().lower()[:5]
+    d = get_json(CRYPTO_URL + "/api/v3/simple/price?" + urllib.parse.urlencode(
+        {"ids": ids, "vs_currencies": cur, "include_24hr_change": "true"}))
+    out = [f"{k}: {v.get(cur)} {cur.upper()} ({v.get(cur + '_24h_change', 0):+.1f}% in 24 h)" for k, v in (d or {}).items() if cur in v]
+    return "\n".join(out) or f"No prices found for {coins}. Use CoinGecko ids like bitcoin, ethereum, solana."
+
+
+def call_api(name: str, path: str = "", params: dict | None = None) -> str:
+    """GET from one of the user's own APIs, with its key added. Only under the base address they saved."""
+    a = next((x for x in load_conn()["apis"] if x["id"] == name or x["name"].lower() == str(name).lower()), None)
+    if not a:
+        return f"No connection called {name!r}."
+    path = str(path or "").strip()
+    if "://" in path or ".." in path or path.startswith("//") or any(ch in path for ch in "\r\n"):
+        return "That path isn't allowed: give a path under the connection's address, like /states."
+    url = a["base"].rstrip("/") + ("/" + path.lstrip("/") if path else "")
+    if params:
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode({str(k): str(v) for k, v in params.items()})
+    if urllib.parse.urlparse(url).netloc != urllib.parse.urlparse(a["base"]).netloc:
+        return "That address isn't allowed."
+    headers = {}
+    if a.get("key"):
+        if a.get("header") == "?":   # the key goes in the address, e.g. ?apikey=…
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode({a.get("param") or "apikey": a["key"]})
+        else:
+            headers[a.get("header") or "Authorization"] = ((a.get("prefix") or "").strip() + " " + a["key"]).strip()
+    try:
+        d = get_json(url, headers, timeout=15)
+    except urllib.error.HTTPError as e:
+        return f"{a['name']} answered with error {e.code}: {e.read(300).decode(errors='replace')}"
+    text = d if isinstance(d, str) else json.dumps(d, ensure_ascii=False)
+    return text[:6000] + (" …(cut short)" if len(text) > 6000 else "")
+
+
+def live_tools() -> list[dict]:
+    c = load_conn()
+    if not c["live"]:
+        return []
+    tools = [
+        {"name": "get_weather", "description": "Current weather and forecast (up to 7 days). Leave place empty for the user's home"
+                                               + ("" if c["location"] else " (not set yet: ask the user for a place)") + ".",
+         "inputSchema": {"type": "object", "properties": {"place": {"type": "string", "description": "City, optional"},
+                                                           "days": {"type": "integer", "description": "1-7, default 1"}}}},
+        {"name": "exchange_rate", "description": "Today's currency exchange rates, e.g. from USD to EUR,GBP.",
+         "inputSchema": {"type": "object", "properties": {"base": {"type": "string", "description": "3-letter code, e.g. USD"},
+                                                           "to": {"type": "string", "description": "one or more codes, comma separated"},
+                                                           "amount": {"type": "number"}}, "required": ["base", "to"]}},
+        {"name": "crypto_price", "description": "Live cryptocurrency prices and 24 h change.",
+         "inputSchema": {"type": "object", "properties": {"coins": {"type": "string", "description": "CoinGecko ids, e.g. bitcoin,ethereum"},
+                                                           "currency": {"type": "string", "description": "e.g. usd, eur"}}, "required": ["coins"]}},
+    ]
+    if c["apis"]:
+        listing = "; ".join(f"{a['id']}: {a.get('desc') or a['name']} (base {a['base']})" for a in c["apis"])
+        tools.append({"name": "call_api", "description": "Read data from one of the user's own connected services (a GET request). "
+                                                        "Available: " + listing,
+                      "inputSchema": {"type": "object", "properties": {
+                          "name": {"type": "string", "description": "the connection id"},
+                          "path": {"type": "string", "description": "path under its base address, e.g. /states/sensor.temp"},
+                          "params": {"type": "object", "description": "query parameters"}}, "required": ["name"]}})
+    return tools
+
+
+def run_live_tool(name: str, a: dict) -> str:
+    try:
+        if name == "get_weather":
+            return weather(str(a.get("place") or ""), int(a.get("days") or 1))
+        if name == "exchange_rate":
+            return exchange_rate(str(a["base"]), str(a["to"]), float(a.get("amount") or 1))
+        if name == "crypto_price":
+            return crypto_price(str(a["coins"]), str(a.get("currency") or "usd"))
+        if name == "call_api":
+            return call_api(str(a["name"]), str(a.get("path") or ""), a.get("params") if isinstance(a.get("params"), dict) else None)
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        return f"Couldn't reach the service: {e}"
+    except (ValueError, KeyError) as e:
+        return f"Error: {e}"
+    return f"unknown tool {name}"
+
+
+def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
+    with _conn_lock:
+        c = load_conn()
+        if route == "connections" and method == "GET":
+            return public_conn()
+        if route == "connections" and method == "PUT":
+            if "live" in body:
+                c["live"] = bool(body["live"])
+            if body.get("units") in ("metric", "imperial"):
+                c["units"] = body["units"]
+            if "place" in body:
+                try:
+                    c["location"] = geocode(str(body["place"])) if str(body["place"]).strip() else None
+                except (urllib.error.URLError, OSError) as e:
+                    raise ApiError(502, f"Couldn't look up that place: {e}")
+                except ValueError as e:
+                    raise ApiError(400, str(e))
+            save_conn(c)
+            return public_conn()
+        if route == "connections/api" and method == "POST":
+            name = str(body.get("name") or "").strip()[:40]
+            base = str(body.get("base") or "").strip()
+            if not name or not re.match(r"https?://[^/\s]+", base):
+                raise ApiError(400, "Give it a name and an address starting with http:// or https://")
+            aid = str(body.get("id") or "") or re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-")[:30] or "api"
+            if not API_ID_RE.fullmatch(aid):
+                raise ApiError(400, "bad id")
+            old = next((x for x in c["apis"] if x["id"] == aid), None) or {}
+            pick = lambda k, d="": str(body[k] if k in body else old.get(k, d)).strip()   # edits keep what you leave out
+            header = pick("header", "Authorization") or "Authorization"
+            if header != "?" and not HEADER_RE.fullmatch(header):
+                raise ApiError(400, "The header name can only have letters, digits and dashes.")
+            entry = {"id": aid, "name": name, "base": base.rstrip("/"), "desc": pick("desc")[:300],
+                     "header": header, "prefix": pick("prefix")[:20], "param": pick("param")[:30],
+                     "key": str(body["key"]).strip() if body.get("key") else old.get("key", "")}
+            c["apis"] = [x for x in c["apis"] if x["id"] != aid] + [entry]
+            save_conn(c)
+            return public_conn()
+        if route == "connections/api" and method == "DELETE":
+            aid = (q.get("id") or [""])[0]
+            c["apis"] = [x for x in c["apis"] if x["id"] != aid]
+            save_conn(c)
+            return public_conn()
+        if route == "connections/test" and method == "POST":
+            if body.get("id"):
+                out = call_api(str(body["id"]), str(body.get("path") or ""))
+            else:
+                out = weather() if c["location"] else exchange_rate("EUR", "USD")
+            ok = not re.match(r"(Couldn't|No connection|That |.* answered with error)", out)
+            return {"ok": ok, "result": out[:600]}
+    raise ApiError(404, "no such API")
+
+
+# ---------------------------------------------------------------- chat history (kept on the NAS, never synced)
+
+CHAT_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{5,40}")
+
+
+def _chat_file(cid: str) -> Path:
+    if not CHAT_ID_RE.fullmatch(cid or ""):
+        raise ApiError(400, "bad chat id")
+    return CHATS_DIR / f"{cid}.json"
+
+
+def store_chat(cid: str | None, messages: list, title: str | None = None, backend: str | None = None) -> dict:
+    """Save a Brain Chat so every device can reopen it. Pictures aren't kept (just how many there were)."""
+    clean = []
+    for m in messages[-300:]:
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+            continue
+        c = {"role": m["role"], "content": str(m.get("content") or "")[:40000]}
+        pics = len(m.get("images") or []) + int(m.get("pics") or 0)
+        if pics:
+            c["pics"] = pics
+        for k in ("via", "sources", "error"):
+            if m.get(k):
+                c[k] = m[k]
+        clean.append(c)
+    if not any(m["content"].strip() or m.get("pics") for m in clean):
+        raise ApiError(400, "nothing to save")
+    cid = cid or f"{now():%Y%m%d-%H%M%S}-{os.urandom(3).hex()}"
+    p = _chat_file(cid)
+    old = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    first = next((m["content"] for m in clean if m["role"] == "user" and m["content"].strip()), "Picture chat")
+    chat = {"id": cid, "title": (title or old.get("title") or first.strip().splitlines()[0])[:80],
+            "created": old.get("created") or time.time(), "updated": time.time(),
+            "backend": backend or old.get("backend") or "auto", "messages": clean}
+    CHATS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(chat, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(p)
+    return {"id": cid, "title": chat["title"]}
+
+
+def list_chats() -> list[dict]:
+    out = []
+    for p in CHATS_DIR.glob("*.json") if CHATS_DIR.exists() else []:
+        try:
+            c = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        last = next((m["content"] for m in reversed(c.get("messages", [])) if m.get("content")), "")
+        out.append({"id": c["id"], "title": c.get("title", "Chat"), "updated": c.get("updated", 0),
+                    "count": len(c.get("messages", [])), "preview": re.sub(r"\s+", " ", last)[:120]})
+    return sorted(out, key=lambda c: c["updated"], reverse=True)
+
+
+def load_chat(cid: str) -> dict:
+    p = _chat_file(cid)
+    if not p.exists():
+        raise ApiError(404, "That chat was deleted.")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def delete_chat(cid: str) -> str:
+    """Delete a chat for good (it isn't kept in history or backups)."""
+    p = _chat_file(cid)
+    if not p.exists():
+        raise ApiError(404, "That chat was already deleted.")
+    p.unlink()
+    return cid
+
+
+# ---------------------------------------------------------------- import from the web app
+
+IMPORT_TEXT = {".md", ".markdown", ".txt"}
+IMPORT_SKIP = {".obsidian", ".trash", ".git", ".brain", ".brain-history", ".stfolder", "__MACOSX", "node_modules"}
+
+
+def import_files(files: list, into: str) -> dict:
+    """Add files picked in the web app (a batch at a time). Never overwrites: a clash gets a new name."""
+    into = (into or "notes/imported").strip("/ ")
+    top = into.split("/")[0]
+    if top.startswith(".") or top in SKIP_DIRS or top == "private":
+        raise ApiError(400, "Pick a normal folder to import into.")
+    safe_path(into + "/x")
+    added, skipped = [], []
+    for f in files:
+        name = str(f.get("path") or "").replace("\\", "/").strip("/")
+        parts = [x for x in name.split("/") if x not in ("", ".")]
+        if not parts or ".." in parts or any(x in IMPORT_SKIP or x.startswith(".") for x in parts):
+            skipped.append(name)
+            continue
+        ext = Path(parts[-1]).suffix.lower()
+        if ext not in IMPORT_TEXT and ext not in IMAGE_EXT and ext != ".pdf":
+            skipped.append(name)
+            continue
+        target = (VAULT / into / "/".join(parts)).resolve()
+        if VAULT not in target.parents:
+            skipped.append(name)
+            continue
+        if ext == ".txt":
+            target = target.with_suffix(".md")
+        if target.exists():
+            stem, n = target.stem, 2
+            while target.exists():
+                target = target.with_name(f"{stem} ({n}){target.suffix}")
+                n += 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if "text" in f:
+            target.write_text(str(f["text"]), encoding="utf-8")
+        else:
+            data = re.sub(r"^data:[^,]*,", "", str(f.get("data") or ""))
+            target.write_bytes(base64.b64decode(data))
+        added.append(rel(target))
+    return {"added": added, "skipped": skipped}
+
+
+# ---------------------------------------------------------------- phone reminders (ntfy)
+
+TIME_RE = re.compile(r"⏰\s*(\d{1,2}):(\d{2})")
+REMINDER_STATE = VAULT / ".brain" / "reminders.json"
+
+
+def ntfy_ready() -> bool:
+    return bool(NTFY_URL and NTFY_TOPIC)
+
+
+def notify(title: str, message: str, tags: list | None = None, priority: int = 3, click: str = "") -> None:
+    """Send a push notification to your phone through ntfy (JSON publishing, so emoji are fine)."""
+    msg = {"topic": NTFY_TOPIC, "title": title[:200], "message": message[:3500] or title,
+           "tags": tags or [], "priority": priority}
+    if click or PUBLIC_URL:
+        msg["click"] = click or PUBLIC_URL
+    http_json(NTFY_URL, msg, key=NTFY_TOKEN, timeout=10).get("id")
+
+
+def _task_label(t: dict, levels_: dict) -> str:
+    """What a notification says about a task. Private notes' tasks stay vague."""
+    if levels_.get(t["path"], 0) >= PRIVATE:
+        return "🔒 a task in a private note"
+    text = TIME_RE.sub("", DUE_RE.sub("", t["text"])).strip()
+    return text or "(untitled task)"
+
+
+def briefing_text() -> tuple[str, str]:
+    ov = today_overview()
+    lv = levels(reindex())
+    tasks = ov["tasks"]
+    lines = [f"⚠️ {_task_label(t, lv)} (was due {t['due']})" for t in tasks["overdue"][:8]]
+    for t in tasks["today"][:12]:
+        m = TIME_RE.search(t["raw"])
+        lines.append(f"• {_task_label(t, lv)}" + (f" at {int(m.group(1)):02d}:{m.group(2)}" if m else ""))
+    wl = weather_line()
+    if wl:
+        lines.insert(0, wl)
+    if ov["inbox_count"]:
+        lines.append(f"📥 {ov['inbox_count']} note{'s' if ov['inbox_count'] != 1 else ''} in your inbox to sort")
+    n = len(tasks["today"]) + len(tasks["overdue"])
+    title = f"🧠 Good morning: {n} task{'s' if n != 1 else ''} today" if n else "🧠 Good morning: nothing due today"
+    return title, "\n".join(lines) or "Nothing due. Enjoy your day!"
+
+
+def briefing_window(t: dt.datetime | None = None, hours: float = 3) -> bool:
+    """Only send the morning briefing within a few hours of its time (not at 6 pm after a restart)."""
+    t = t or now()
+    try:
+        h, m = (int(x) for x in BRIEFING_TIME.split(":"))
+    except ValueError:
+        return False
+    at = t.replace(hour=h, minute=m, second=0, microsecond=0)
+    return at <= t < at + dt.timedelta(hours=hours)
+
+
+def send_briefing() -> None:
+    title, body = briefing_text()
+    notify(title, body, tags=["sunrise"])
+    hdb().execute("INSERT OR REPLACE INTO jobs VALUES('briefing', ?, ?)", (time.time(), title))
+    hdb().commit()
+
+
+def reminder_scan(t: dt.datetime | None = None) -> int:
+    """Notify for tasks with a date and a time (📅 2026-12-05 ⏰ 14:30) once that time comes (up to 6 h late)."""
+    if not ntfy_ready():
+        return 0
+    t = t or now()
+    try:
+        state = json.loads(REMINDER_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    lv, sent = levels(reindex()), 0
+    for task in list_tasks():
+        m = TIME_RE.search(task["raw"])
+        if not m or not task["due"]:
+            continue
+        try:
+            when = dt.datetime.fromisoformat(f'{task["due"]}T{int(m.group(1)):02d}:{m.group(2)}').replace(tzinfo=t.tzinfo)
+        except ValueError:
+            continue
+        key = f'{task["path"]}|{task["text"]}'
+        if when <= t < when + dt.timedelta(hours=6) and state.get(key) != when.isoformat():
+            notify(f"⏰ {_task_label(task, lv)}", f"Due now ({when:%H:%M}) · from {task['title']}", tags=["alarm_clock"], priority=4)
+            state[key] = when.isoformat()
+            sent += 1
+    if sent:
+        keep = dict(sorted(state.items(), key=lambda kv: kv[1])[-500:])
+        REMINDER_STATE.parent.mkdir(parents=True, exist_ok=True)
+        REMINDER_STATE.write_text(json.dumps(keep), encoding="utf-8")
+    return sent
 
 
 # ---------------------------------------------------------------- weekly review
@@ -2646,6 +3191,33 @@ def doctor() -> list[dict]:
             "" if ok else "The container installs the anthropic package at start; restart it once the NAS is online: sudo docker restart brain-server")
     if VISION_MODEL:
         add("Picture model", "ok", f"{VISION_MODEL} on the PC (used for pictures in Brain Chat and shared photos)")
+    lc = load_conn()
+    if lc["live"]:
+        add("Live data", "ok", "weather" + (f" (home: {lc['location']['name']})" if lc["location"] else " (no home set)")
+            + ", currency, crypto" + (f", {len(lc['apis'])} of your own API{'s' if len(lc['apis']) != 1 else ''}" if lc["apis"] else ""),
+            "" if lc["location"] else "Set your home in 🔌 Connections for weather and the briefing.")
+    else:
+        add("Live data", "ok", "off (turn it on in 🔌 Connections)")
+    if SEARCH_URL:
+        try:
+            web_search("test", 1)
+            add("Web search", "ok", f"SearXNG at {SEARCH_URL} (the 🌐 button in Brain Chat)")
+        except Exception as e:
+            add("Web search", "warn", f"can't reach SearXNG at {SEARCH_URL}: {e}",
+                "Is the brain-searxng container running? sudo docker ps")
+    if NTFY_URL or NTFY_TOPIC:
+        if not ntfy_ready():
+            add("Phone reminders", "warn", "half set up", "Re-run the installer to finish setting up reminders.")
+        else:
+            try:
+                urllib.request.urlopen(NTFY_URL + "/v1/health", timeout=5).read()
+                last = last_job("briefing")
+                when = "off" if BRIEFING_TIME.lower() in ("off", "no", "none", "") else f"daily at {BRIEFING_TIME}"
+                add("Phone reminders", "ok", f"ntfy, topic {NTFY_TOPIC} · morning briefing {when}"
+                    + (f" · last sent {dt.datetime.fromtimestamp(last[0]):%a %H:%M}" if last else ""))
+            except Exception as e:
+                add("Phone reminders", "warn", f"can't reach ntfy at {NTFY_URL}: {e}",
+                    "Is the brain-ntfy container running? sudo docker ps")
     if WOL_MAC:
         valid = len(re.sub(r"[^0-9a-fA-F]", "", WOL_MAC)) == 12
         add("Wake PC", "ok" if valid else "fail", f"{WOL_MAC} via {WOL_BROADCAST}", "" if valid else "BRAIN_WOL_MAC isn't a valid MAC address.")
@@ -2749,9 +3321,11 @@ TOOLS = [
      "description": "Show how a note connects to others: the notes it links to, notes linking to it (backlinks), and the most similar notes by meaning. Use it to explore related context.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
     {"name": "add_task",
-     "description": "Add a to-do for the user (e.g. when they say 'remind me to…'). Optional due date YYYY-MM-DD.",
+     "description": "Add a to-do for the user (e.g. when they say 'remind me to…'). Optional due date YYYY-MM-DD, and "
+                    "optional time HH:MM (needs a due date) to get a notification on their phone at that time.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string"},
-                                                       "due": {"type": "string", "description": "YYYY-MM-DD"}},
+                                                       "due": {"type": "string", "description": "YYYY-MM-DD"},
+                                                       "time": {"type": "string", "description": "HH:MM, 24-hour"}},
                      "required": ["text"]}},
     {"name": "list_tasks",
      "description": "List the user's open to-dos from all notes, soonest due first.",
@@ -2807,7 +3381,7 @@ def call_tool(name: str, a: dict, level: int = PUBLIC) -> str:
         return "\n".join(do_recent(int(a.get("limit", 10)), a.get("folder"), max_level=level)) or "(empty)"
     if name == "add_task":
         guard(VAULT / TASKS_FILE)
-        return f"Added task to {rel(add_task(a['text'], a.get('due')))}"
+        return f"Added task to {rel(add_task(a['text'], a.get('due'), a.get('time')))}"
     if name == "list_tasks":
         ts = list_tasks(bool(a.get("include_done")), max_level=level)
         return "\n".join(f"- [{'x' if t['done'] else ' '}] {t['text']}  ({t['path']})" for t in ts[:100]) or "No open tasks."
@@ -2987,7 +3561,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             self._cors()
             self.end_headers()
             try:
-                for ev in chat_stream(body.get("messages", []), body.get("backend", "auto")):
+                for ev in chat_stream(body.get("messages", []), body.get("backend", "auto"), bool(body.get("web"))):
                     self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):

@@ -3,8 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" id="themeColor" content="#000000">
 <title>Brain</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -17,18 +16,26 @@
   --code: #f2f1ee; --shadow: 0 8px 30px rgba(0,0,0,.12);
   --f-inbox: #d08b2c; --f-notes: #6d5bd0; --f-memory: #2f8f8a; --f-journal: #c25579; --f-other: #7b8088;
 }
+/* Themes: no data-theme = follow the device (light, or AMOLED black when it's in dark mode).
+   Picked in 🎨 Appearance: light, dark (soft grey) or black (AMOLED). */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme]) {
     --bg: #000000; --panel: #0b0b0c; --panel-2: #151517; --text: #e6e7ea; --muted: #949aa3;
     --border: #232326; --accent: #9d8df5; --accent-soft: #1f1b36; --danger: #e5675f; --ok: #5cc28a;
     --code: #121214; --shadow: 0 8px 30px rgba(0,0,0,.8);
     --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
   }
 }
-:root[data-theme="dark"] {
+:root[data-theme="black"] {
   --bg: #000000; --panel: #0b0b0c; --panel-2: #151517; --text: #e6e7ea; --muted: #949aa3;
   --border: #232326; --accent: #9d8df5; --accent-soft: #1f1b36; --danger: #e5675f; --ok: #5cc28a;
   --code: #121214; --shadow: 0 8px 30px rgba(0,0,0,.8);
+  --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
+}
+:root[data-theme="dark"] {
+  --bg: #14161a; --panel: #1b1e23; --panel-2: #22262c; --text: #e6e7ea; --muted: #949aa3;
+  --border: #2c3037; --accent: #9d8df5; --accent-soft: #2b2745; --danger: #e5675f; --ok: #5cc28a;
+  --code: #23272e; --shadow: 0 8px 30px rgba(0,0,0,.5);
   --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
 }
 * { box-sizing: border-box; }
@@ -49,7 +56,7 @@ header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; backgr
 .spacer { flex: 1; }
 .btn { border: 1px solid var(--border); background: var(--panel); padding: 7px 12px; border-radius: 9px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .btn:hover { background: var(--panel-2); }
-.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.ghost { border-color: transparent; background: transparent; }
 .btn.ghost:hover { background: var(--panel-2); }
@@ -229,7 +236,7 @@ textarea.field { min-height: 130px; resize: vertical; }
 .card a.row-link small { color: var(--muted); }
 .quick { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
 .quick input[type=text] { flex: 1; min-width: 140px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); outline: none; }
-.quick input[type=date] { padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); }
+.quick input[type=date], .quick input[type=time] { padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); }
 .task { display: flex; align-items: flex-start; gap: 9px; padding: 6px 0; font-size: 14px; }
 .task input { margin-top: 3px; width: 17px; height: 17px; accent-color: var(--accent); flex: none; cursor: pointer; }
 .task .tt { flex: 1; min-width: 0; }
@@ -347,7 +354,49 @@ select.move { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--bord
   .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 39; display: none; }
   .scrim.open { display: block; }
 }
+.swatches { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0 14px; }
+.swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--border); padding: 0; position: relative; }
+.swatch.on { outline: 2px solid var(--text); outline-offset: 2px; }
+.swatch input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+.look-label { font-weight: 600; margin: 4px 0 2px; }
+.chat-list { display: flex; flex-direction: column; gap: 4px; max-height: 60vh; overflow-y: auto; margin-bottom: 10px; }
+.chat-item { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); }
+.chat-item.cur { border-color: var(--accent); }
+.chat-item .open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0; }
+.chat-item .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-item .p { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.web-btn.on { background: var(--accent-soft); border-color: var(--accent); }
+.drop { border: 2px dashed var(--border); border-radius: 14px; padding: 22px; text-align: center; color: var(--muted); margin: 12px 0; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.imp-list { font-size: 13px; color: var(--muted); max-height: 220px; overflow-y: auto; background: var(--panel-2); border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
+.bar { height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; margin: 10px 0; }
+.bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .2s; }
 </style>
+<script>
+/* Appearance, applied before the page draws: theme (system / light / dark / black) and accent colour. */
+window.ACCENTS = { purple: ["#6d5bd0", "#9d8df5"], blue: ["#2f6fd8", "#5b8def"], teal: ["#0f8f8a", "#26a69a"],
+  green: ["#2f8f4e", "#3fae6a"], orange: ["#c46512", "#e8853a"], pink: ["#c2417e", "#e8609e"], red: ["#c2413b", "#e5675f"] };
+window.applyLook = function () {
+  var d = document.documentElement, t = "system", a = "purple";
+  try { t = localStorage.getItem("brain.theme") || "system"; a = localStorage.getItem("brain.accent") || "purple"; } catch (e) {}
+  if (t === "system") delete d.dataset.theme; else d.dataset.theme = t;
+  var dark = t === "dark" || t === "black" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  var pair = ACCENTS[a], c = pair ? pair[dark ? 1 : 0] : a;
+  ["--accent", "--accent-soft", "--f-notes", "--on-accent"].forEach(function (k) { d.style.removeProperty(k); });
+  if (a !== "purple" && /^#[0-9a-f]{6}$/i.test(c)) {
+    var n = parseInt(c.slice(1), 16), y = (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255;
+    d.style.setProperty("--accent", c);
+    d.style.setProperty("--f-notes", c);
+    d.style.setProperty("--accent-soft", "color-mix(in srgb, " + c + " " + (dark ? "22%" : "14%") + ", var(--bg))");
+    d.style.setProperty("--on-accent", y > 0.7 ? "#111" : "#fff");
+  }
+  var m = document.getElementById("themeColor");
+  if (m) m.content = getComputedStyle(d).getPropertyValue("--bg").trim() || (dark ? "#000000" : "#f7f7f5");
+  window.dispatchEvent(new Event("brain-look"));
+};
+applyLook();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyLook);
+</script>
 </head>
 <body>
 <div id="root"></div>
@@ -581,7 +630,7 @@ function renderSidebar() {
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
   $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>
-    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a></div>` +
+    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a><a href="#import" class="${S.view === "import" ? "on" : ""}" title="Import notes">📥</a><a href="#connections" class="${S.view === "connections" ? "on" : ""}" title="Connections: weather and your own APIs">🔌</a><a href="#look" title="Appearance: theme and colour">🎨</a></div>` +
     order.filter(f => groups[f]).map(f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
         <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
@@ -589,6 +638,7 @@ function renderSidebar() {
           .map(n => `<a class="note-link ${S.current?.path === n.path ? "current" : ""}" href="${noteHref(n.path)}" title="${esc(n.path)}">${levelIcon(n.level)}${esc(n.title)}</a>`).join("")}
       </details>`).join("");
   $("#newBtn").onclick = () => newNote();
+  $("#left a[href='#look']").onclick = e => { e.preventDefault(); closeDrawer(); showLook(); };
   $("#left").querySelectorAll("details").forEach(d => d.addEventListener("toggle", () => {
     const o = JSON.parse(store.get("brain.open") || "{}"); o[d.dataset.f] = d.open; store.set("brain.open", JSON.stringify(o));
   }));
@@ -631,11 +681,13 @@ function wireQuickTask(root, after) {
   const f = root.querySelector(".quick-task"); if (!f) return;
   f.onsubmit = async e => {
     e.preventDefault(); const text = f.querySelector("[type=text]").value.trim(); if (!text) return;
-    try { await api("POST", "tasks/add", { text, due: f.querySelector("[type=date]").value || null }); toast("Task added"); after(); }
+    const due = f.querySelector("[type=date]").value || null, time = f.querySelector("[type=time]")?.value || null;
+    if (time && !due) { toast("Pick a date for the reminder time"); return; }
+    try { await api("POST", "tasks/add", { text, due, time }); toast(time ? `Task added · ⏰ reminder at ${time}` : "Task added"); after(); }
     catch (err) { if (err.message !== "auth") toast(err.message); }
   };
 }
-const quickTaskForm = () => `<form class="quick quick-task"><input type="text" placeholder="Add a task…" aria-label="New task"><input type="date" aria-label="Due date"><button class="btn primary" type="submit">Add</button></form>`;
+const quickTaskForm = () => `<form class="quick quick-task"><input type="text" placeholder="Add a task…" aria-label="New task"><input type="date" aria-label="Due date">${S.info.reminders ? `<input type="time" aria-label="Reminder time" title="Phone reminder at this time (optional)">` : ""}<button class="btn primary" type="submit">Add</button></form>`;
 
 async function home() {
   S.view = "home"; S.current = null; setRight(false); renderSidebar();
@@ -940,7 +992,8 @@ function capture(kind = "note", opts = {}) {
     ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
     ${kind === "link" ? `<input class="field" id="capUrl" type="url" placeholder="https://…" value="${esc(opts.url || "")}">` : ""}
     <textarea class="field" id="capText" placeholder="${{ link: "A note about it (optional). Your AI adds a summary.", note: "What's on your mind?", task: "What needs doing?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
-    ${kind === "task" ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:10px">Due <input type="date" class="field" id="capDue" style="margin:0;width:auto"></label>` : ""}
+    ${kind === "task" ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">Due <input type="date" class="field" id="capDue" style="margin:0;width:auto">
+      ${S.info.reminders ? `⏰ <input type="time" class="field" id="capTime" style="margin:0;width:auto" title="Phone reminder at this time (optional)">` : ""}</label>` : ""}
     ${kind === "note" || kind === "memory" ? `<input class="field" id="capTags" placeholder="Tags, comma separated (optional)">` : ""}
     ${kind === "note" ? `<select class="field" id="capPriv">${LEVELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
     ${kind === "memory" ? `<select class="field" id="capPriv">${LEVELS.slice(0, 2).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
@@ -963,7 +1016,11 @@ function capture(kind = "note", opts = {}) {
         try {
           let r;
           if (kind === "note") r = await api("POST", "new", { folder: "inbox", title: $("#capTitle").value.trim(), text, tags: $("#capTags").value, privacy: $("#capPriv").value });
-          else if (kind === "task") r = await api("POST", "tasks/add", { text, due: $("#capDue").value || null });
+          else if (kind === "task") {
+            const time = $("#capTime")?.value || null;
+            if (time && !$("#capDue").value) { $("#capSave").disabled = false; toast("Pick a date for the reminder time"); return $("#capDue").focus(); }
+            r = await api("POST", "tasks/add", { text, due: $("#capDue").value || null, time });
+          }
           else if (kind === "memory") r = await api("POST", "remember", { text, tags: $("#capTags").value, privacy: $("#capPriv").value });
           else r = await api("POST", "journal", { text });
           closeModal(); toast("Saved to " + r.path); await loadNotes();
@@ -1043,6 +1100,7 @@ function createGraph(canvas, data, opts = {}) {
   readColors();
   const scheme = matchMedia("(prefers-color-scheme: dark)"), onScheme = () => { readColors(); kick(); };
   scheme.addEventListener?.("change", onScheme);
+  window.addEventListener("brain-look", onScheme);
 
   // ---- data: folders start in their own area of the map, positions are stable between visits
   const folderList = [...new Set(data.nodes.map(n => n.folder || "other"))];
@@ -1313,7 +1371,7 @@ function createGraph(canvas, data, opts = {}) {
   kick();
 
   return {
-    stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); scheme.removeEventListener?.("change", onScheme); },
+    stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); scheme.removeEventListener?.("change", onScheme); window.removeEventListener("brain-look", onScheme); },
     set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color")); },  // colour changes don't move nodes
     state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
     zoom(f) { const k = Math.max(.1, Math.min(6, view.k * f)); flyTo(-view.x / view.k, -view.y / view.k, k, 250); },
@@ -1417,9 +1475,17 @@ async function showStatus() {
     <p class="sub">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to look at` : "Everything is working 🎉"} · <a href="#status" id="recheck">check again</a></p>
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
       <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}</div></div>`).join("")}</div>
-    <div class="row" style="justify-content:flex-start;margin-top:12px"><button class="btn" id="backupNow">💾 Back up now</button><a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a></div>
+    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="backupNow">💾 Back up now</button><a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
+    ${S.info.reminders ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🔔 Phone reminders</b>
+      <p class="hint" style="margin:6px 0 10px">On each phone: install the free <b>ntfy</b> app → ＋ → <i>Use another server</i>: <code>http://&lt;NAS Tailscale IP&gt;:8090</code> → topic <code>${esc(S.info.ntfy_topic || "")}</code>. Give a task a date and a ⏰ time to get a reminder, plus a morning briefing each day.</p>
+      <div class="row" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn" id="testNotify">🔔 Test reminder</button><button class="btn" id="briefNow">🌅 Send today's briefing now</button></div></div>` : ""}
     <p class="empty" style="margin-top:14px">Same check from the NAS: <code>sudo docker exec brain-server python3 /brain/brain.py doctor</code></p></div>`;
   $("#recheck").onclick = e => { e.preventDefault(); showStatus(); };
+  $("#lookBtn").onclick = showLook;
+  for (const [id, route] of [["testNotify", "notify/test"], ["briefNow", "notify/briefing"]]) {
+    const b = $("#" + id); if (!b) continue;
+    b.onclick = async () => { b.disabled = true; try { toast((await api("POST", route)).message); } catch (e) { if (e.message !== "auth") toast(e.message); } b.disabled = false; };
+  }
   $("#backupNow").onclick = async () => {
     const b = $("#backupNow"); b.disabled = true; b.textContent = "Backing up…";
     try { const r = await api("POST", "backup"); toast("Backup saved: " + r.path.split("/").pop()); showStatus(); }
@@ -1574,8 +1640,255 @@ async function suggestMemories() {
   });
 }
 
+/* ------------------------------------------------------------------ appearance */
+function showLook() {
+  const get = (k, d) => store.get(k) || d;
+  const themes = [["system", "📱 Match device"], ["light", "☀️ Light"], ["dark", "🌙 Dark"], ["black", "⚫ Black (AMOLED)"]];
+  const paint = () => {
+    const t = get("brain.theme", "system"), a = get("brain.accent", "purple");
+    const dark = document.documentElement.dataset.theme ? ["dark", "black"].includes(t) : matchMedia("(prefers-color-scheme: dark)").matches;
+    $("#modal .box").innerHTML = `<h3>🎨 Appearance</h3>
+      <div class="look-label">Theme</div>
+      <div class="seg">${themes.map(([v, l]) => `<button class="btn ${t === v ? "active" : ""}" data-t="${v}">${l}</button>`).join("")}</div>
+      <p class="hint" style="margin-top:-6px">“Match device” is light by day and black when your phone or PC is in dark mode.</p>
+      <div class="look-label">Accent colour</div>
+      <div class="swatches">${Object.entries(ACCENTS).map(([n, c]) => `<button class="swatch ${a === n ? "on" : ""}" data-a="${n}" title="${n}" style="background:${c[dark ? 1 : 0]}"></button>`).join("")}
+        <label class="swatch ${ACCENTS[a] ? "" : "on"}" title="Pick any colour" style="background:${ACCENTS[a] ? "conic-gradient(red,yellow,lime,cyan,blue,magenta,red)" : a}"><input type="color" id="accentPick" value="${ACCENTS[a] ? "#6d5bd0" : a}"></label></div>
+      <p class="hint">Saved on this device. Buttons, links and the graph follow it.</p>
+      <div class="row"><button class="btn primary" id="lookDone">Done</button></div>`;
+    $("#modal").querySelectorAll("[data-t]").forEach(b => b.onclick = () => { store.set("brain.theme", b.dataset.t); applyLook(); paint(); });
+    $("#modal").querySelectorAll("[data-a]").forEach(b => b.onclick = () => { store.set("brain.accent", b.dataset.a); applyLook(); paint(); });
+    $("#accentPick").oninput = e => { store.set("brain.accent", e.target.value); applyLook(); };
+    $("#accentPick").onchange = () => paint();
+    $("#lookDone").onclick = closeModal;
+  };
+  modal(`<div class="box"></div>`, paint);
+}
+
+/* ------------------------------------------------------------------ connections */
+const API_PRESETS = {
+  custom: { name: "", base: "https://", header: "Authorization", prefix: "Bearer", desc: "" },
+  homeassistant: { name: "Home Assistant", base: "http://homeassistant.local:8123/api", header: "Authorization", prefix: "Bearer",
+    desc: "Smart home: GET /states lists every device; /states/<entity_id> reads one (e.g. sensor.living_room_temperature)",
+    help: "In Home Assistant: your profile → Security → Long-lived access tokens → Create token." },
+  newsapi: { name: "NewsAPI", base: "https://newsapi.org/v2", header: "X-Api-Key", prefix: "",
+    desc: "News headlines: GET /top-headlines?country=us or /everything?q=topic&sortBy=publishedAt",
+    help: "Free key at newsapi.org (100 requests a day)." },
+  openweather: { name: "OpenWeatherMap", base: "https://api.openweathermap.org/data/2.5", header: "?", param: "appid", prefix: "",
+    desc: "Weather alerts and air quality: GET /air_pollution?lat=..&lon=..", help: "Only if you want air quality; normal weather needs no key." },
+};
+async function showConnections() {
+  S.view = "connections"; S.current = null; setRight(false); renderSidebar();
+  let C; try { C = await api("GET", "connections"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  if (S.view !== "connections") return;
+  const paint = () => {
+    $("#content").innerHTML = `<div class="list"><h2>🔌 Connections</h2>
+      <p class="sub">Live information your AI can look up while it answers: weather, money, and services you connect with an API key.</p>
+      <div class="card" style="padding:14px 16px">
+        <label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="liveOn" ${C.live ? "checked" : ""}> Let Brain Chat use live data</label>
+        <p class="hint" style="margin:4px 0 0">Built in, no key needed: 🌦 weather and forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko). The AI sends only what it looks up, like a city name or “USD to EUR”, never your notes.</p></div>
+      <div class="card" style="padding:14px 16px;margin-top:12px"><div class="look-label">🏠 Home, for the weather</div>
+        <form class="quick" id="placeForm" style="margin-top:6px"><input type="text" id="place" placeholder="Your town, e.g. Leeds" value=""><button class="btn primary">Save</button></form>
+        <p class="hint" style="margin:6px 0 0">${C.location ? `Set to <b>${esc(C.location.name)}</b>. Your morning briefing includes its weather.` : "Not set yet."}
+          ${C.location ? ` <a href="#" id="placeClear">Remove</a>` : ""}</p>
+        <div class="seg" style="margin:10px 0 0">${[["metric", "°C · km/h"], ["imperial", "°F · mph"]].map(([v, l]) => `<button class="btn ${C.units === v ? "active" : ""}" data-u="${v}">${l}</button>`).join("")}</div>
+        <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="liveTest">Try it</button></div><div class="hint" id="liveOut" style="white-space:pre-wrap"></div></div>
+      <h3 style="margin:22px 0 6px">Your APIs</h3>
+      <p class="hint" style="margin-top:0">Connect any web service with a key: your smart home, news, sports, anything with a JSON API. The key stays on your NAS: it's never shown again, never synced, and never given to the AI. The AI can only <b>read</b> (GET) from the address you enter.</p>
+      ${C.apis.map(a => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <b style="flex:1">${esc(a.name)}</b><span class="hint">${a.has_key ? "🔑 key saved" : "no key"}</span>
+          <button class="btn" data-test="${esc(a.id)}">Test</button><button class="btn" data-edit="${esc(a.id)}">Edit</button><button class="btn ghost" data-del="${esc(a.id)}" title="Remove">🗑</button></div>
+          <div class="hint">${esc(a.base)}${a.desc ? " · " + esc(a.desc) : ""}</div><div class="hint" id="out-${esc(a.id)}" style="white-space:pre-wrap"></div></div>`).join("") || `<p class="empty">None yet.</p>`}
+      <div class="row" style="justify-content:flex-start"><button class="btn primary" id="addApi">${ICON.plus} Add an API</button></div></div>`;
+    const put = async body => { try { C = await api("PUT", "connections", body); paint(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
+    $("#liveOn").onchange = e => put({ live: e.target.checked });
+    $("#placeForm").onsubmit = e => { e.preventDefault(); const v = $("#place").value.trim(); if (v) put({ place: v }); };
+    $("#placeClear") && ($("#placeClear").onclick = e => { e.preventDefault(); put({ place: "" }); });
+    $("#content").querySelectorAll("[data-u]").forEach(b => b.onclick = () => put({ units: b.dataset.u }));
+    $("#liveTest").onclick = async () => { $("#liveOut").textContent = "Checking…"; try { const r = await api("POST", "connections/test", {}); $("#liveOut").textContent = r.result; } catch (e) { $("#liveOut").textContent = e.message; } };
+    $("#addApi").onclick = () => editApi(null);
+    $("#content").querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editApi(C.apis.find(a => a.id === b.dataset.edit)));
+    $("#content").querySelectorAll("[data-test]").forEach(b => b.onclick = async () => {
+      const out = $("#out-" + b.dataset.test); out.textContent = "Testing…";
+      try { const r = await api("POST", "connections/test", { id: b.dataset.test }); out.textContent = (r.ok ? "✅ " : "❌ ") + r.result; } catch (e) { out.textContent = e.message; }
+    });
+    $("#content").querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!confirm("Remove this connection and its saved key?")) return;
+      try { C = await api("DELETE", "connections/api?" + q({ id: b.dataset.del })); paint(); } catch (e) { if (e.message !== "auth") toast(e.message); }
+    });
+  };
+  const editApi = a => {
+    const form = preset => {
+      const p = a || API_PRESETS[preset];
+      modal(`<h3>${a ? "Edit " + esc(a.name) : "Add an API"}</h3>
+        ${a ? "" : `<div class="seg">${Object.entries({ custom: "Any API", homeassistant: "Home Assistant", newsapi: "NewsAPI", openweather: "OpenWeatherMap" }).map(([k, l]) => `<button class="btn ${k === preset ? "active" : ""}" data-p="${k}">${l}</button>`).join("")}</div>`}
+        ${API_PRESETS[preset]?.help && !a ? `<p class="hint">💡 ${esc(API_PRESETS[preset].help)}</p>` : ""}
+        <input class="field" id="apiName" placeholder="Name, e.g. My weather station" value="${esc(p.name)}">
+        <input class="field" id="apiBase" placeholder="Address, e.g. https://api.example.com/v1" value="${esc(p.base)}">
+        <textarea class="field" id="apiDesc" style="min-height:70px" placeholder="What it's for and how to use it (the AI reads this), e.g. 'Football scores: GET /matches?date=YYYY-MM-DD'">${esc(p.desc || "")}</textarea>
+        <input class="field" id="apiKey" type="password" autocomplete="off" placeholder="${a?.has_key ? "Key saved. Type a new one to replace it" : "API key or token (optional)"}">
+        <details style="margin-bottom:10px"><summary class="hint">How the key is sent</summary>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <label class="hint">Header <input class="field" id="apiHeader" style="margin:4px 0;width:170px" value="${esc(p.header || "Authorization")}"></label>
+          <label class="hint">Before the key <input class="field" id="apiPrefix" style="margin:4px 0;width:110px" value="${esc(p.prefix ?? "")}"></label>
+          <label class="hint">or in the address as <input class="field" id="apiParam" style="margin:4px 0;width:110px" placeholder="e.g. apikey" value="${esc(p.param || "")}"></label></div>
+          <p class="hint">Most APIs: header <code>Authorization</code> with <code>Bearer</code>. Some want a header like <code>X-Api-Key</code>, or <code>?apikey=…</code> in the address (fill in the last box).</p></details>
+        <div class="row"><button class="btn" id="apiCancel">Cancel</button><button class="btn primary" id="apiSave">Save</button></div>`, m => {
+        m.querySelectorAll("[data-p]").forEach(b => b.onclick = () => form(b.dataset.p));
+        $("#apiCancel").onclick = closeModal;
+        $("#apiSave").onclick = async () => {
+          const param = $("#apiParam").value.trim();
+          const body = { id: a?.id, name: $("#apiName").value.trim(), base: $("#apiBase").value.trim(), desc: $("#apiDesc").value.trim(),
+            header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param };
+          const key = $("#apiKey").value.trim(); if (key) body.key = key;
+          try { C = await api("POST", "connections/api", body); closeModal(); paint(); toast("Saved. Press Test to check it works"); }
+          catch (e) { if (e.message !== "auth") toast(e.message); }
+        };
+      });
+    };
+    form("custom");
+  };
+  paint();
+}
+
+/* ------------------------------------------------------------------ import */
+const IMPORT_SKIP = [".obsidian", ".trash", ".git", ".brain", ".brain-history", ".stfolder", "__MACOSX", "node_modules"];
+const IMPORT_OK = /\.(md|markdown|txt|png|jpe?g|gif|webp|heic|bmp|svg|pdf)$/i;
+function importKind(path) {
+  const parts = path.split("/").filter(Boolean);
+  if (parts.some(p => p.startsWith(".") || IMPORT_SKIP.includes(p))) return "settings";
+  if (!IMPORT_OK.test(path)) return "other";
+  return /\.(md|markdown|txt)$/i.test(path) ? "note" : "file";
+}
+function showImport() {
+  S.view = "import"; S.current = null; setRight(false); renderSidebar();
+  const IMP = { files: [] };
+  $("#content").innerHTML = `<div class="list"><h2>📥 Import notes</h2>
+    <p class="sub">Bring in an old Obsidian vault or any folder of notes. Markdown and text become notes; pictures and PDFs come along so embeds keep working. Nothing is overwritten.</p>
+    <div class="drop" id="drop">Drop a folder or files here, or<br><br>
+      <label class="btn primary">📁 Choose a folder<input type="file" id="impDir" webkitdirectory multiple hidden></label>
+      <label class="btn">📄 Choose files<input type="file" id="impFiles" multiple accept=".md,.markdown,.txt,image/*,.pdf" hidden></label></div>
+    <div id="impPreview"></div></div>`;
+  const preview = () => {
+    const by = { note: [], file: [], settings: [], other: [] };
+    IMP.files.forEach(f => by[importKind(f.path)].push(f));
+    const go = [...by.note, ...by.file], inFolder = IMP.files.some(f => f.path.includes("/"));
+    if (!IMP.files.length) { $("#impPreview").innerHTML = ""; return; }
+    const mb = go.reduce((a, f) => a + f.file.size, 0) / 2 ** 20;
+    $("#impPreview").innerHTML = `<div class="card" style="padding:14px 16px">
+      <b>${by.note.length} note${by.note.length === 1 ? "" : "s"}</b> and <b>${by.file.length} picture/PDF file${by.file.length === 1 ? "" : "s"}</b> (${mb.toFixed(1)} MB)
+      ${by.settings.length ? `<div class="hint">Skipping ${by.settings.length} app settings file${by.settings.length === 1 ? "" : "s"} (.obsidian, trash…)</div>` : ""}
+      ${by.other.length ? `<div class="hint">Skipping ${by.other.length} other file${by.other.length === 1 ? "" : "s"} (not notes or pictures)</div>` : ""}
+      <div class="imp-list">${go.slice(0, 200).map(f => esc(f.path)).join("<br>")}${go.length > 200 ? `<br>…and ${go.length - 200} more` : ""}</div>
+      <label class="look-label" for="impInto">Put them in</label>
+      <input class="field" id="impInto" value="${inFolder ? "notes" : "notes/imported"}">
+      <p class="hint">${inFolder ? `The folder keeps its name, e.g. <b>${esc(IMP.files[0].path.split("/")[0])}</b> ends up in <b>notes/${esc(IMP.files[0].path.split("/")[0])}</b>. ` : ""}Your notes are then indexed for search, linked to related notes, and synced to your devices.</p>
+      <div class="bar" id="impBar" hidden><i></i></div>
+      <div class="row"><button class="btn" id="impClear">Clear</button><button class="btn primary" id="impGo" ${go.length ? "" : "disabled"}>Import ${go.length} file${go.length === 1 ? "" : "s"}</button></div></div>`;
+    $("#impClear").onclick = () => { IMP.files = []; preview(); };
+    $("#impGo").onclick = () => runImport(go, $("#impInto").value.trim());
+  };
+  const runImport = async (list, into) => {
+    const btn = $("#impGo"), bar = $("#impBar"); btn.disabled = true; $("#impClear").disabled = true; bar.hidden = false;
+    const read = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error);
+      importKind(f.path) === "note" ? r.readAsText(f.file) : r.readAsDataURL(f.file); });
+    let done = 0, added = 0, skipped = 0, batch = [], size = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const r = await api("POST", "import", { files: batch, into });
+      added += r.added.length; skipped += r.skipped.length; batch = []; size = 0;
+    };
+    try {
+      for (const f of list) {
+        if (f.file.size > 30 * 2 ** 20) { skipped++; done++; continue; }  // too big for one upload
+        const data = await read(f);
+        batch.push(importKind(f.path) === "note" ? { path: f.path, text: data } : { path: f.path, data });
+        size += data.length;
+        if (size > 8 * 2 ** 20 || batch.length >= 200) await flush();
+        done++; bar.firstChild.style.width = (done / list.length * 100) + "%";
+      }
+      await flush(); bar.firstChild.style.width = "100%";
+      toast(`Imported ${added} file${added === 1 ? "" : "s"}` + (skipped ? `, skipped ${skipped}` : ""));
+      await loadNotes(); GRAPH.at = 0;
+      $("#impPreview").innerHTML = `<div class="card" style="padding:14px 16px">✅ Imported <b>${added}</b> file${added === 1 ? "" : "s"} into <b>${esc(into)}</b>${skipped ? ` (skipped ${skipped})` : ""}.
+        <p class="hint">Meaning search and Related links catch up in the background over the next few minutes.</p>
+        <div class="row" style="justify-content:flex-start"><a class="btn" href="#graph" style="text-decoration:none">${ICON.graph} See the graph</a><a class="btn" href="#import" id="impMore" style="text-decoration:none">Import more</a></div></div>`;
+      $("#impMore").onclick = e => { e.preventDefault(); showImport(); };
+    } catch (e) {
+      btn.disabled = false; $("#impClear").disabled = false;
+      if (e.message !== "auth") toast(`Stopped after ${added} files: ${e.message}`);
+    }
+  };
+  const take = files => { IMP.files = files.filter(f => f.path); preview(); };
+  $("#impDir").onchange = e => take([...e.target.files].map(file => ({ file, path: file.webkitRelativePath || file.name })));
+  $("#impFiles").onchange = e => take([...e.target.files].map(file => ({ file, path: file.name })));
+  const drop = $("#drop");
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = async e => {
+    e.preventDefault(); drop.classList.remove("over");
+    const out = [], walk = (entry, path) => new Promise(res => {
+      if (entry.isFile) entry.file(file => { out.push({ file, path: path + file.name }); res(); }, () => res());
+      else if (entry.isDirectory) {
+        const rd = entry.createReader(), all = [];
+        const more = () => rd.readEntries(async ents => { if (ents.length) { all.push(...ents); more(); } else { for (const x of all) await walk(x, path + entry.name + "/"); res(); } }, () => res());
+        more();
+      } else res();
+    });
+    const items = [...(e.dataTransfer.items || [])].map(i => i.webkitGetAsEntry?.()).filter(Boolean);
+    if (items.length) { for (const it of items) await walk(it, ""); take(out); }
+    else take([...e.dataTransfer.files].map(file => ({ file, path: file.name })));
+  };
+}
+
 /* ------------------------------------------------------------------ chat */
-const CHAT = { pics: [], messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null };
+const CHAT = { pics: [], messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
+  id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1" };
+const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
+// Every chat is kept on the NAS (🕘 Chats), so you can reopen it on any device or delete it for good.
+async function storeChat() {
+  const msgs = CHAT.messages.filter(m => (m.content || "").trim() || m.images?.length || m.picCount)
+    .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
+                 pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error }));
+  if (!msgs.some(m => m.role === "user")) return;
+  try { const r = await api("PUT", "chats", { id: CHAT.id, messages: msgs, backend: CHAT.backend }); setChatId(r.id); } catch { }
+}
+async function showChats() {
+  let chats = [];
+  try { ({ chats } = await api("GET", "chats")); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  const paint = () => {
+    $("#modal .box").innerHTML = `<h3>🕘 Your chats</h3>
+      ${chats.length ? `<div class="chat-list">${chats.map(c => `<div class="chat-item ${c.id === CHAT.id ? "cur" : ""}">
+        <button class="open" data-id="${esc(c.id)}"><div class="t">${esc(c.title)}</div><div class="p">${esc(ago(c.updated))} · ${esc(c.preview)}</div></button>
+        <button class="btn ghost" data-del="${esc(c.id)}" title="Delete for good" aria-label="Delete">🗑</button></div>`).join("")}</div>`
+        : `<p class="empty">No saved chats yet. Chats are kept here automatically after each answer.</p>`}
+      <p class="hint">Chats are kept on your NAS (not synced as notes). 🗑 deletes a chat for good.</p>
+      <div class="row"><button class="btn" id="chatsClose">Close</button><button class="btn primary" id="chatsNew">${ICON.plus} New chat</button></div>`;
+    $("#chatsClose").onclick = closeModal;
+    $("#chatsNew").onclick = () => { closeModal(); newChat(); };
+    $("#modal").querySelectorAll("[data-id]").forEach(b => b.onclick = async () => {
+      try {
+        const c = await api("GET", "chats/one?" + q({ id: b.dataset.id }));
+        if (CHAT.busy) CHAT.abort?.abort();
+        CHAT.messages = c.messages.map(({ pics, ...m }) => pics ? { ...m, picCount: pics } : m);
+        setChatId(c.id); saveChatLocal(); closeModal();
+        if (S.view !== "chat") go("#chat"); else { renderMsgs(); renderChatTop(); }
+      } catch (e) { if (e.message !== "auth") toast(e.message); }
+    });
+    $("#modal").querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      const c = chats.find(x => x.id === b.dataset.del);
+      if (!confirm(`Delete “${c?.title || "this chat"}” for good? It can't be undone.`)) return;
+      try {
+        await api("DELETE", "chats?" + q({ id: b.dataset.del }));
+        chats = chats.filter(x => x.id !== b.dataset.del);
+        if (b.dataset.del === CHAT.id) newChat();
+        toast("Chat deleted"); paint();
+      } catch (e) { if (e.message !== "auth") toast(e.message); }
+    });
+  };
+  modal(`<div class="box"></div>`, paint);
+}
+function newChat() { if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; setChatId(null); saveChatLocal(); renderMsgs(); renderChatTop(); }
 // pictures aren't kept in the browser's storage (too big); the conversation text is
 const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60).map(({ images, ...m }) => images ? { ...m, picCount: images.length } : m)));
 
@@ -1638,11 +1951,13 @@ function renderChatTop() {
     ${st ? `<select id="backendSel" class="model-sel" title="Which AI answers">${modelOptions(st).map(([v, l]) => `<option value="${esc(v)}" ${CHAT.backend === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}
     ${st?.wake && pcDown ? `<button class="btn" id="wakeBtn" title="Wake PC">⏻<span class="hide-mobile"> Wake PC</span></button>` : ""}
     <span class="spacer"></span>
+    <button class="btn" id="chatsBtn" title="Your past chats">🕘<span class="hide-mobile"> Chats</span></button>
     <button class="btn" id="saveChatBtn" title="Save this chat as a note" ${CHAT.messages.length ? "" : "disabled"}>💾<span class="hide-mobile"> Save to brain</span></button>
     <button class="btn" id="newChatBtn" title="New chat">${ICON.plus}<span class="hide-mobile">New chat</span></button>`;
   $("#backendSel")?.addEventListener("change", e => { CHAT.backend = e.target.value; store.set("brain.backend", CHAT.backend); renderCloudNote(); });
   renderCloudNote();
-  $("#newChatBtn").onclick = () => { if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; saveChatLocal(); renderMsgs(); renderChatTop(); };
+  $("#newChatBtn").onclick = newChat;
+  $("#chatsBtn").onclick = showChats;
   $("#saveChatBtn").onclick = async () => { try { const r = await api("POST", "chat/save", { messages: CHAT.messages }); toast("Saved to " + r.path); loadNotes(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
   $("#wakeBtn") && ($("#wakeBtn").onclick = async () => {
     try { const r = await api("POST", "wake"); toast(r.message); let n = 0; const t = setInterval(async () => { await refreshChatStatus(); if (++n > 24 || CHAT.status?.backends.find(b => b.name === "pc")?.up || S.view !== "chat") clearInterval(t); }, 10000); }
@@ -1658,6 +1973,7 @@ function showChat() {
     <div class="msgs" id="msgs"><div class="msgs-inner" id="msgsInner"></div></div>
     <form class="composer" id="composer"><div class="thumbs" id="thumbs"></div><div class="composer-inner">
       <label class="btn" title="Attach a picture" style="height:44px;display:grid;place-items:center">📎<input type="file" id="chatPic" accept="image/*" multiple hidden></label>
+      ${S.info.web_search ? `<button type="button" class="btn web-btn ${CHAT.web ? "on" : ""}" id="webBtn" style="height:44px" title="Let the AI search the web" aria-pressed="${CHAT.web}">🌐</button>` : ""}
       <textarea id="chatInput" rows="1" placeholder="Ask your brain…" enterkeyhint="send"></textarea>
       <button class="btn primary" id="sendBtn" type="submit" aria-label="Send">${ICON.send}</button>
     </div></form></div>`;
@@ -1675,6 +1991,11 @@ function showChat() {
     renderThumbs();
   };
   $("#chatPic").onchange = e => { addPics([...e.target.files]); e.target.value = ""; };
+  $("#webBtn") && ($("#webBtn").onclick = () => {
+    CHAT.web = !CHAT.web; store.set("brain.web", CHAT.web ? "1" : "0");
+    $("#webBtn").classList.toggle("on", CHAT.web); $("#webBtn").setAttribute("aria-pressed", CHAT.web);
+    toast(CHAT.web ? "🌐 Web search on: the AI can look things up" : "Web search off: answers come from your notes only");
+  });
   inp.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addPics(fs); } });
   renderThumbs();
   if (matchMedia("(hover: hover)").matches) inp.focus();
@@ -1702,7 +2023,7 @@ async function sendChat() {
     // only the newest message carries its pictures; older turns are text
     const sent = CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend }), signal: CHAT.abort.signal });
+    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search }), signal: CHAT.abort.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
     if (!r.ok || !r.body) throw new Error("Server error " + r.status);
     const reader = r.body.getReader(), dec = new TextDecoder();
@@ -1723,7 +2044,11 @@ async function sendChat() {
         else if (ev.type === "tool") {
           const a = ev.args || {};
           ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
-            remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
+            remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`,
+            web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
+            list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
+            exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
+            call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
         else if (ev.type === "error") ai.error = ev.message;
@@ -1737,6 +2062,7 @@ async function sendChat() {
     CHAT.busy = false; CHAT.abort = null;
     if (!ai.content && !ai.error) ai.error = "No answer came back.";
     saveChatLocal(); updateSendBtn(); renderMsgs(); refreshChatStatus();  // shows Wake PC if it fell back
+    storeChat();
   }
 }
 
@@ -1757,6 +2083,9 @@ async function route() {
   if (k === "status") return showStatus();
   if (k === "deleted") return showDeleted();
   if (k === "review") return showReview();
+  if (k === "import") return showImport();
+  if (k === "connections") return showConnections();
+  if (k === "look") { history.replaceState(null, "", location.pathname); home(); return showLook(); }
   if (k === "new") { home(); return newNote(v); }
   home();
 }
@@ -1790,6 +2119,13 @@ async function start() {
     shell(); await loadNotes(); route();
     // opened from the phone's share menu (installed app): ?title=…&text=…&url=…
     const sp = new URLSearchParams(location.search);
+    // home-screen shortcuts (long-press the app icon): ?go=capture | task | chat | voice
+    const goTo = sp.get("go");
+    if (goTo) {
+      history.replaceState(null, "", location.pathname + (goTo === "chat" ? "#chat" : location.hash));
+      if (goTo === "chat") route();
+      else capture({ capture: "note", task: "task", voice: S.info.voice ? "voice" : "note", memory: "memory", journal: "journal" }[goTo] || "note");
+    }
     if (sp.has("url") || sp.has("text") || sp.has("title")) {
       history.replaceState(null, "", location.pathname + location.hash);
       capture("link", { url: sp.get("url") || "", text: sp.get("text") || "", title: sp.get("title") || "" });

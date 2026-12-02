@@ -123,7 +123,9 @@ The web app opens on **Today**:
 
 ## Importing old notes
 
-Copy the folder to the NAS's `brain` share (e.g. into an `import` folder next to your notes), then:
+**Easiest:** in the web app, open **📥 Import** (side menu), pick a folder (for example an old Obsidian vault) or drop it on the page, check the preview, and press **Import**. Notes, pictures and PDFs come in; `.obsidian` settings and trash are skipped, and nothing is ever overwritten.
+
+From the command line instead: copy the folder to the NAS's `brain` share (e.g. into an `import` folder next to your notes), then:
 ```bash
 docker exec brain-server python3 /brain/brain.py import /brain/import/Takeout
 ```
@@ -260,6 +262,41 @@ To set it up: create an API key at console.anthropic.com (usage is billed by Ant
   - With a **🖥 PC** model selected, pictures go to the **vision model** on your PC (`BRAIN_VISION_MODEL`, asked by the installer). Your 12 GB graphics card can't hold the chat model and a vision model at once, so the first picture answer waits a few seconds while Ollama swaps them.
   - With **☁️ Claude** selected, Claude looks at the picture itself.
 - **Shared photos** (from your phone's share menu) get a short description and any text in them written into the note by the vision model, so you can find them by searching.
+
+## Phone reminders and the morning briefing
+
+Turn on **reminders** in the installer. It starts a small ntfy server on the NAS (port 8090) and picks a private topic name for you.
+
+On each phone:
+1. Install the free **ntfy** app (Play Store / App Store).
+2. **＋** → **Use another server** → `http://<NAS Tailscale IP>:8090` (with Tailscale on, this works away from home too).
+3. Topic: the one the installer printed (also shown on the web app's **Status** page).
+4. Press **🔔 Test reminder** on the Status page.
+
+Give a task a date **and a time** to be reminded: `- [ ] Call the vet 📅 2026-12-05 ⏰ 14:30`, or use the ⏰ box when adding a task, or tell Brain Chat "remind me tomorrow at 2 pm to call the vet". Every morning (08:00 by default, `BRAIN_BRIEFING_TIME`, or `off`) you get a briefing: what's due today, anything overdue, and how many notes wait in your inbox. Tasks from 🔒 private notes only say "a task in a private note".
+
+## Web search in Brain Chat
+
+Turn on **web search** in the installer. It starts SearXNG on the NAS: a private search engine with no account or tracking. In Brain Chat, press **🌐** to let the AI look things up (news, people, prices, "who is this character?"). It cites the links it used. With 🌐 off, answers come only from your notes. The AI writes the search words; your notes themselves are never sent anywhere.
+
+## Live data and your own APIs (🔌 Connections)
+
+Brain Chat can look things up while it answers. Open **🔌 Connections** in the side menu:
+
+- **Built in, no key needed:** 🌦 weather and 7-day forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko). Set your **home town** for "what's the weather?", and it's added to your morning briefing too.
+- **Your APIs:** add any service with a key (presets for Home Assistant, NewsAPI and OpenWeatherMap, or any JSON API). Describe what it's for, e.g. "Football scores: GET /matches?date=YYYY-MM-DD", and the AI uses it when it fits. **Test** checks it works.
+
+Your keys stay on the NAS (`.brain/connections.json`, readable only by the brain): they're never shown again, never synced, and never given to the AI, which can only read (GET) from the address you entered. The AI only sends what it looks up (a city, "USD to EUR"), never your notes. Your home town is used on the NAS and isn't told to cloud AIs like Claude. Turn it all off with the switch at the top.
+
+## Your chats
+
+Every Brain Chat is kept on the NAS after each answer, so you can reopen it on any device: **🕘 Chats** in the web app, or **Chats** / "Brain: Open a past chat" in Obsidian. **🗑** deletes a chat for good. Chats are not notes: they don't sync, aren't searched, and aren't in backups. Use **Save to brain** to keep one as a note.
+
+## Look, and home-screen shortcuts
+
+**🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device.
+
+On Android, after **Add to Home screen**, long-press the Brain icon for shortcuts: **Quick capture**, **New task**, **Brain Chat** and **Journal**. Drag one onto your home screen to get a one-tap button.
 
 ## Weekly digest
 
