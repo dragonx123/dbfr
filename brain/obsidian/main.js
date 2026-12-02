@@ -6,6 +6,18 @@ const { Plugin, ItemView, Modal, SuggestModal, PluginSettingTab, Setting, Notice
 const VIEW = "brain-chat";
 const DEFAULTS = { url: "", token: "", backend: "auto" };
 const debounce = (fn, ms) => { let t; return (...a) => new Promise(res => { clearTimeout(t); t = setTimeout(() => res(fn(...a)), ms); }); };
+// Shrink a photo before sending it to the AI (smaller and faster). Returns a data: URL.
+const shrinkImage = (file, max = 1600) => new Promise((res, rej) => {
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => {
+    const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas");
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+    res(c.toDataURL("image/jpeg", 0.85));
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Can't read that picture")); };
+  img.src = url;
+});
 const splitThink = text => {
   let think = "";
   const answer = text.replace(/<think>([\s\S]*?)(<\/think>|$)/g, (_, t) => { think += t; return ""; }).replace(/^\s+/, "");
@@ -197,6 +209,9 @@ class ChatView extends ItemView {
     root.empty(); root.addClass("brain-chat");
     const top = root.createDiv("brain-top");
     top.createSpan({ text: "Brain Chat", cls: "brain-title" });
+    this.modelSel = top.createEl("select", { cls: "dropdown brain-model", attr: { title: "Which AI answers" } });
+    this.modelSel.onchange = async () => { this.plugin.settings.backend = this.modelSel.value; await this.plugin.saveSettings(); this.renderCloudNote(); };
+    this.refreshModels();
     const newBtn = top.createEl("button", { text: "New", cls: "brain-small" });
     newBtn.onclick = () => { if (this.busy) this.abort && this.abort.abort(); this.plugin.chat = []; this.render(); };
     const saveBtn = top.createEl("button", { text: "Save", cls: "brain-small" });
@@ -206,9 +221,18 @@ class ChatView extends ItemView {
       try { const r = await this.plugin.api("POST", "chat/save", { messages: this.plugin.chat }); new Notice("🧠 Saved → " + r.path); }
       catch (e) { new Notice("🧠 " + e.message); }
     };
+    this.cloudNote = root.createDiv("brain-cloud");
     this.list = root.createDiv("brain-msgs");
+    this.pics = [];
+    this.thumbs = root.createDiv("brain-thumbs");
     const form = root.createEl("form", { cls: "brain-compose" });
+    const picBtn = form.createEl("button", { text: "📎", cls: "brain-pic", attr: { type: "button", title: "Attach a picture" } });
+    const picIn = form.createEl("input", { attr: { type: "file", accept: "image/*", multiple: "" } });
+    picIn.style.display = "none";
+    picBtn.onclick = () => picIn.click();
+    picIn.onchange = async () => { await this.addPics([...picIn.files]); picIn.value = ""; };
     this.input = form.createEl("textarea", { attr: { rows: "2", placeholder: "Ask your brain…" } });
+    this.input.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); this.addPics(fs); } });
     this.send = form.createEl("button", { text: "Send", cls: "mod-cta", attr: { type: "submit" } });
     form.onsubmit = e => { e.preventDefault(); this.busy ? this.abort && this.abort.abort() : this.ask(); };
     this.input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.ask(); } });
@@ -221,6 +245,44 @@ class ChatView extends ItemView {
       if (href) this.plugin.openNote(/\.md$/.test(href) ? href : href + ".md");
     });
     this.render();
+  }
+
+  async refreshModels() {
+    let st;
+    try { st = await this.plugin.api("GET", "chat/status"); } catch (e) { st = { backends: [], claude: { models: [] } }; }
+    const opts = [["auto", "Auto (PC, else NAS)"]];
+    const pc = st.backends.find(b => b.name === "pc"), nas = st.backends.find(b => b.name === "nas");
+    for (const m of pc?.models || []) opts.push(["pc:" + m, "🖥 " + m.split("/").pop()]);
+    if (pc && !(pc.models || []).length) opts.push(["pc", "🖥 PC" + (pc.up ? "" : " (off)")]);
+    if (nas) opts.push(["nas", "🗄 NAS · " + String(nas.model || "").split("/").pop()]);
+    for (const m of st.claude?.models || []) opts.push(["claude:" + m.id, "☁️ " + m.name]);
+    const cur = this.plugin.settings.backend || "auto";
+    if (!opts.some(([v]) => v === cur)) opts.push([cur, cur.replace(/^\w+:/, "") + " (unavailable)"]);
+    this.modelSel.empty();
+    for (const [v, l] of opts) { const o = this.modelSel.createEl("option", { text: l, attr: { value: v } }); if (v === cur) o.selected = true; }
+    this.renderCloudNote();
+  }
+
+  renderCloudNote() {
+    const cloud = (this.plugin.settings.backend || "").startsWith("claude:");
+    this.cloudNote.setText(cloud ? "☁️ Claude is a cloud AI: it sees only 🌐 normal notes, never 🏠 local or 🔒 private ones." : "");
+  }
+
+  async addPics(files) {
+    for (const f of files.filter(f => f.type.startsWith("image/")).slice(0, 4 - this.pics.length)) {
+      try { this.pics.push(await shrinkImage(f)); } catch (e) { new Notice("🧠 " + e.message); }
+    }
+    this.renderThumbs();
+  }
+
+  renderThumbs() {
+    this.thumbs.empty();
+    this.pics.forEach((u, i) => {
+      const t = this.thumbs.createDiv("brain-th");
+      t.createEl("img", { attr: { src: u, alt: "attached picture" } });
+      const x = t.createEl("button", { text: "×", attr: { type: "button", "aria-label": "Remove" } });
+      x.onclick = () => { this.pics.splice(i, 1); this.renderThumbs(); };
+    });
   }
 
   async render() {
@@ -239,7 +301,12 @@ class ChatView extends ItemView {
     for (let i = 0; i < msgs.length; i++) {
       const m = msgs[i];
       const row = this.list.createDiv("brain-msg " + (m.role === "user" ? "is-user" : "is-ai"));
-      if (m.role === "user") { row.createDiv({ cls: "brain-bubble", text: m.content }); continue; }
+      if (m.role === "user") {
+        const bub = row.createDiv({ cls: "brain-bubble" });
+        if (m.images?.length) { const ps = bub.createDiv("brain-pics"); m.images.forEach(u => ps.createEl("img", { attr: { src: u, alt: "" } })); }
+        bub.createSpan({ text: m.content });
+        continue;
+      }
       if (m.via) row.createDiv({ cls: "brain-via", text: m.via });
       for (const t of m.tools || []) row.createDiv({ cls: "brain-tool", text: t });
       const { think, answer } = splitThink(m.content || "");
@@ -279,11 +346,12 @@ class ChatView extends ItemView {
 
   async ask() {
     const text = this.input.value.trim();
-    if (!text || this.busy) return;
+    if ((!text && !this.pics.length) || this.busy) return;
     if (!this.plugin.base()) { new Notice("🧠 Add your brain's address and token in Settings → Brain first."); return; }
     this.input.value = "";
-    const chat = this.plugin.chat;
-    chat.push({ role: "user", content: text });
+    const chat = this.plugin.chat, pics = this.pics.splice(0);
+    this.renderThumbs();
+    chat.push(pics.length ? { role: "user", content: text, images: pics } : { role: "user", content: text });
     const ai = { role: "assistant", content: "", think: "", tools: [], sources: [] };
     chat.push(ai);
     this.busy = true; this.send.setText("Stop"); this.abort = new AbortController();
@@ -295,7 +363,9 @@ class ChatView extends ItemView {
       list_tasks: "☑ Looked at your tasks", connections: `🕸️ Looked at connections of ${a.path || ""}`,
     }[name] || "🛠️ " + name);
     try {
-      const history = chat.slice(0, -1).map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content }));
+      const sent = chat.slice(0, -1), lastIx = sent.length - 1;  // only the newest message carries its pictures
+      const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content,
+                                             ...(i === lastIx && m.images ? { images: m.images } : {}) }));
       await this.plugin.chatStream(history, ev => {
         if (ev.type === "backend") ai.via = `${ev.label} · ${String(ev.model).split("/").pop()}`;
         else if (ev.type === "sources") ai.sources = ev.items;
@@ -454,9 +524,7 @@ class BrainSettings extends PluginSettingTab {
     new Setting(el).setName("Token").setDesc("Your BRAIN_TOKEN. Stored in this vault's plugin settings.")
       .addText(t => { t.inputEl.type = "password"; t.setValue(this.plugin.settings.token)
         .onChange(async v => { this.plugin.settings.token = v.trim(); await this.plugin.saveSettings(); }); });
-    new Setting(el).setName("Which AI answers in Brain Chat")
-      .addDropdown(d => d.addOptions({ auto: "Auto (PC if on, else NAS)", pc: "PC only", nas: "NAS only" })
-        .setValue(this.plugin.settings.backend).onChange(async v => { this.plugin.settings.backend = v; await this.plugin.saveSettings(); }));
+    new Setting(el).setName("Which AI answers in Brain Chat").setDesc("Pick it at the top of the Brain Chat panel: Auto, any model on your PC, the NAS, or Claude (cloud, if set up).");
     new Setting(el).setName("Test the connection").addButton(b => b.setButtonText("Test").onClick(async () => {
       try { const i = await this.plugin.api("GET", "info"); new Notice(`🧠 Connected to brain ${i.version}` + (i.chat ? " · Brain Chat ready" : "")); }
       catch (e) { new Notice("🧠 " + e.message, 8000); }

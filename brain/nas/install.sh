@@ -94,6 +94,18 @@ if [ -f "$ENV" ]; then
   case "$KEEP" in y|Y|yes|YES|Yes) KEEP=yes ;; *) KEEP=no ;; esac
 fi
 
+ask_secret() {  # like ask, but nothing is shown while typing
+  _var=$1 _q=$2 _cur=${3-}
+  if [ "$YES" = 1 ] || [ ! -r /dev/tty ]; then eval "$_var=\$_cur"; return; fi
+  if [ -n "$_cur" ]; then printf '\n%s\n  (one is saved; press Enter to keep it, or type "none" to remove it) > ' "$_q"; else printf '\n%s\n  > ' "$_q"; fi
+  stty -echo </dev/tty 2>/dev/null || true
+  read -r _ans </dev/tty || _ans=""
+  stty echo </dev/tty 2>/dev/null || true
+  printf '\n'
+  case "$_ans" in "") _ans=$_cur ;; none|NONE) _ans="" ;; esac
+  eval "$_var=\$_ans"
+}
+
 newtoken() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
 if [ "$KEEP" = no ]; then
@@ -133,6 +145,13 @@ if [ "$KEEP" = no ]; then
   fi
   case "$NAS_IP" in *.*.*.*) BRAIN_WOL_BROADCAST="${NAS_IP%.*}.255" ;; *) BRAIN_WOL_BROADCAST=255.255.255.255 ;; esac
 
+  BRAIN_VISION_MODEL=${BRAIN_VISION_MODEL:-}
+  if [ -n "$BRAIN_CHAT_PC_URL" ]; then
+    ask BRAIN_VISION_MODEL "Optional: a picture (vision) model on that PC, so Brain Chat can look at photos (e.g. thox-ai/thoxopen-vision-heretic:latest). Leave empty to skip." "$BRAIN_VISION_MODEL"
+  fi
+  ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+  ask_secret ANTHROPIC_API_KEY "Optional: an Anthropic API key, to also pick Claude (cloud) in Brain Chat. Claude only ever sees your normal notes. Leave empty to skip." "$ANTHROPIC_API_KEY"
+
   if [ "${MEM_GB:-0}" -ge 6 ] 2>/dev/null; then VOICE_DEF=${BRAIN_VOICE:-yes}; else VOICE_DEF=${BRAIN_VOICE:-no}; fi
   ask VOICE "Turn voice recordings into text on the NAS (local Whisper, about 1 GB of RAM while working)? (yes/no)" "$VOICE_DEF"
   case "$VOICE" in y|Y|yes|YES|Yes) BRAIN_VOICE=yes; BRAIN_STT_URL="http://whisper:8000/v1" ;; *) BRAIN_VOICE=no; BRAIN_STT_URL="" ;; esac
@@ -163,6 +182,8 @@ BRAIN_CHAT_NAS_MODEL="$BRAIN_CHAT_NAS_MODEL"
 BRAIN_WOL_MAC="$BRAIN_WOL_MAC"
 BRAIN_WOL_BROADCAST="$BRAIN_WOL_BROADCAST"
 BRAIN_VOICE="$BRAIN_VOICE"
+BRAIN_VISION_MODEL="$BRAIN_VISION_MODEL"
+ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"
 BRAIN_STT_URL="$BRAIN_STT_URL"
 BRAIN_BACKUP_PATH="$BRAIN_BACKUP_PATH"
 BRAIN_PORT="${BRAIN_PORT:-8765}"

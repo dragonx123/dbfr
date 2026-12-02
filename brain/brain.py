@@ -58,6 +58,12 @@ STT_PC_URL = os.environ.get("BRAIN_STT_PC_URL", "").rstrip("/")  # optional, fas
 STT_MODEL = os.environ.get("BRAIN_STT_MODEL", "Systran/faster-whisper-small")
 DIGEST_DAY = os.environ.get("BRAIN_DIGEST_DAY", "sunday").lower()
 DIGEST_TIME = os.environ.get("BRAIN_DIGEST_TIME", "18:00")
+VISION_MODEL = os.environ.get("BRAIN_VISION_MODEL", "").strip()
+# Claude (cloud, optional): needs ANTHROPIC_API_KEY. Claude only ever sees normal notes (cloud clearance).
+CLAUDE_MODELS = [m.strip() for m in os.environ.get("BRAIN_CLAUDE_MODELS", "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5").split(",") if m.strip()]
+CLAUDE_NAMES = {"claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-haiku-5-5": "Claude Haiku 5.5"}
+# server-side refusal fallbacks exist for these (not for Haiku)
+CLAUDE_FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5"}   # picture model on the PC, e.g. a Qwen-VL/Gemma vision model
 WOL_MAC = os.environ.get("BRAIN_WOL_MAC", "")                          # PC's network card, for "Wake PC"
 WOL_BROADCAST = os.environ.get("BRAIN_WOL_BROADCAST", "255.255.255.255")
 # Automatic "Related" links (written by the NAS server; see autolink()).
@@ -338,11 +344,13 @@ which who why will with would you your about any all am been being into just mor
 tell know get got want please""".split())
 
 
+def meaningful_words(text: str) -> list[str]:
+    return [t for t in re.findall(r"\w+", text) if len(t) > 1 and t.lower() not in STOPWORDS]
+
+
 def keyword_search(con, query: str, limit: int, folder: str | None) -> list[dict]:
-    terms = re.findall(r"\w+", query)
-    meaningful = [t for t in terms if t.lower() not in STOPWORDS]
-    terms = meaningful or terms  # "what do I have" → "have"... unless it's all filler
-    if not terms:
+    terms = meaningful_words(query)
+    if not terms:  # only filler ("what's this?"): nothing worth searching for
         return []
     fts = " OR ".join(f'"{t}"*' for t in terms)
     sql = ("SELECT path, title, snippet(docs, 2, '**', '**', ' … ', 16) FROM docs "
@@ -705,7 +713,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     arg = lambda k, d=None: (q.get(k) or [d])[0] if k in q else body.get(k, d)
     if route == "info" and method == "GET":
         return {"version": VERSION, "meaning": bool(OLLAMA), "autolink": AUTOLINK and bool(OLLAMA),
-                "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends())}
+                "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends()),
+                "vision": bool(VISION_MODEL and CHAT_PC_URL)}
     if route == "notes" and method == "GET":
         con = reindex()
         mt = dict(con.execute("SELECT path, mtime FROM files"))
@@ -783,6 +792,12 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return {"notes": deleted_notes()}
     if route == "backup" and method == "POST":
         return {"path": str(do_backup())}
+    if route == "upload" and method == "POST":
+        folder = (body.get("folder") or "attachments").strip("/")
+        if folder.split("/")[0].startswith(".") or folder.split("/")[0] in SKIP_DIRS:
+            raise ValueError("can't upload there")
+        safe_path(folder + "/x")  # inside the vault
+        return {"path": save_attachment(body.get("name") or "file", body["data"], folder)}
     if route == "share" and method == "POST":
         p = save_share(body.get("title", ""), body.get("text", ""), body.get("url", ""), body.get("file"), body.get("privacy"))
         return {"path": rel(p)}
@@ -876,14 +891,27 @@ def backend_status(b: dict, fresh: bool = False) -> dict:
         else:
             st["up"] = True
             st["model"] = b["model"] or chat_models[0]
+            st["models"] = chat_models
     except Exception as e:
         st["note"] = "offline" if isinstance(e, (urllib.error.URLError, OSError)) else str(e)
     _health[b["name"]] = (time.time(), st)
     return st
 
 
+def claude_ready() -> tuple[bool, str]:
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return False, "no API key (set ANTHROPIC_API_KEY)"
+    try:
+        import anthropic  # noqa: F401
+    except ImportError:
+        return False, "the anthropic package isn't installed"
+    return True, ""
+
+
 def chat_status() -> dict:
-    return {"backends": [backend_status(b) for b in chat_backends()], "wake": bool(WOL_MAC)}
+    ok, why = claude_ready()
+    return {"backends": [backend_status(b) for b in chat_backends()], "wake": bool(WOL_MAC),
+            "claude": {"up": ok, "note": why, "models": [{"id": m, "name": CLAUDE_NAMES.get(m, m)} for m in CLAUDE_MODELS] if ok else []}}
 
 
 def wake_pc() -> str:
@@ -908,14 +936,16 @@ def read_snippet(path: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + " …"
 
 
-def build_context(messages: list[dict], budget: int) -> tuple[str, list[dict]]:
-    """System prompt: who/when + the user's memories + notes relevant to the conversation."""
-    users = [m["content"] for m in messages if m.get("role") == "user"]
+def build_context(messages: list[dict], budget: int, level: int | None = None) -> tuple[str, list[dict]]:
+    """System prompt: who/when + the user's memories + notes relevant to the conversation.
+    `level`: the AI's clearance (cloud AIs only get normal notes)."""
+    level = CHAT_LEVEL if level is None else level
+    users = [m["content"] if isinstance(m["content"], str) else "" for m in messages if m.get("role") == "user"]
     query = " ".join(users[-2:])[-500:]
     sources, parts, used = [], [], 0
     try:
-        hits = [h for h in search(query, 10, max_level=CHAT_LEVEL)
-                if not h["path"].startswith("notes/chats/")][:6] if query.strip() else []
+        hits = [h for h in search(query, 10, max_level=level)
+                if not h["path"].startswith("notes/chats/")][:6] if meaningful_words(query) else []
     except Exception:
         hits = []
     for h in hits:
@@ -926,7 +956,7 @@ def build_context(messages: list[dict], budget: int) -> tuple[str, list[dict]]:
         sources.append({"path": h["path"], "title": h["title"]})
         parts.append(f'### [[{h["path"][:-3]}|{h["title"]}]]\n{snip}')
     mems = []
-    for p in do_recent(40, "memory", max_level=CHAT_LEVEL):
+    for p in do_recent(40, "memory", max_level=level):
         snip = read_snippet(p, 300).replace("\n", " ")
         snip = re.sub(r"^#\s+\S.*?\s{2,}", "", snip)
         if used + len(snip) > budget * 1.3:
@@ -998,24 +1028,52 @@ def json_from(text: str):
 
 
 def chat_stream(messages: list[dict], want: str = "auto"):
-    """Yield chat events (dicts). Picks the PC if it's up, otherwise the NAS."""
+    """Yield chat events (dicts). `want`: "auto" (PC, else NAS), "pc", "nas", "pc:<model>", or "claude:<model>"."""
+    if want.startswith("claude"):
+        yield from claude_stream(messages, want.split(":", 1)[1] if ":" in want else CLAUDE_MODELS[0])
+        return
+    pc_model = want.split(":", 1)[1] if want.startswith("pc:") else ""
+    if pc_model:
+        want = "pc"
     backends = chat_backends()
     if not backends:
         yield {"type": "error", "message": "No AI is set up yet. Set BRAIN_CHAT_PC_URL and/or BRAIN_CHAT_NAS_MODEL."}
         return
-    chosen, why = pick_backend(want)
+    images = [u for u in (messages[-1].get("images") or []) if isinstance(u, str) and u.startswith("data:image/")][:4] \
+        if messages and messages[-1].get("role") == "user" else []
+    if images:  # pictures go to the vision model on the PC
+        if not VISION_MODEL:
+            yield {"type": "error", "message": "To ask about pictures, set BRAIN_VISION_MODEL to a vision model on your PC "
+                                               "(see 'Pictures' in nas/README.md)."}
+            return
+        chosen, why = pick_backend("pc")
+        if not chosen or chosen["name"] != "pc":
+            yield {"type": "error", "message": "Pictures are answered by the vision model on your PC, and the PC is off right now."}
+            return
+        chosen = dict(chosen, model=VISION_MODEL, tools=False)
+    else:
+        chosen, why = pick_backend(want)
+        if chosen and pc_model and chosen["name"] == "pc":
+            chosen = dict(chosen, model=pc_model)
+        elif pc_model and (not chosen or chosen["name"] != "pc"):
+            yield {"type": "error", "message": f"{pc_model} runs on your PC, and the PC is off right now."}
+            return
     if not chosen:
         yield {"type": "error", "message": f"No AI is reachable right now ({why})."}
         return
     yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"]}
 
     history = [{"role": m["role"], "content": str(m.get("content", ""))[:8000]}
-               for m in messages[-12:] if m.get("role") in ("user", "assistant") and str(m.get("content", "")).strip()]
+               for m in messages[-12:] if m.get("role") in ("user", "assistant")
+               and (str(m.get("content", "")).strip() or (m is messages[-1] and m.get("images")))]
     system, sources = build_context(history, chosen["budget"])
     if sources:
         yield {"type": "sources", "items": sources}
     if chosen["no_think"] and "qwen3" in chosen["model"].lower() and history and history[-1]["role"] == "user":
         history[-1] = {"role": "user", "content": history[-1]["content"] + " /no_think"}
+    if images and history and history[-1]["role"] == "user":
+        history[-1] = {"role": "user", "content": [{"type": "text", "text": history[-1]["content"] or "What's in this picture?"}] +
+                       [{"type": "image_url", "image_url": {"url": u}} for u in images]}
     convo = [{"role": "system", "content": system}] + history
     use_tools = chosen["tools"]
 
@@ -1082,6 +1140,134 @@ def chat_stream(messages: list[dict], want: str = "auto"):
                 except Exception as e:
                     result = f"Error: {e}"
             convo.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:6000]})
+    yield {"type": "done"}
+
+
+def _tool_input_ok(name: str, args) -> bool:
+    """Tool inputs stream eagerly, so check them against the tool's schema before running."""
+    spec = next((t for t in TOOLS if t["name"] == name), None)
+    if not spec or not isinstance(args, dict):
+        return False
+    props = spec["inputSchema"].get("properties", {})
+    types = {"string": str, "integer": int, "boolean": bool, "array": list, "object": dict}
+    for key in spec["inputSchema"].get("required", []):
+        if key not in args:
+            return False
+    for key, val in args.items():
+        want = types.get(props.get(key, {}).get("type"))
+        if want is int and (not isinstance(val, int) or isinstance(val, bool)):
+            return False
+        if want and want is not int and not isinstance(val, want):
+            return False
+    return True
+
+
+def claude_stream(messages: list[dict], model: str):
+    """Brain Chat through Claude (Anthropic's API, official SDK). Claude is a cloud AI, so it gets
+    cloud clearance: only normal notes, never local-only or private ones."""
+    ok, why = claude_ready()
+    if not ok:
+        yield {"type": "error", "message": f"Claude isn't set up: {why}. See 'Claude' in nas/README.md."}
+        return
+    import anthropic
+    model = model if model in CLAUDE_MODELS or model.startswith("claude-") else CLAUDE_MODELS[0]
+    yield {"type": "backend", "name": "claude", "label": "☁️ Claude", "model": CLAUDE_NAMES.get(model, model), "cloud": True}
+    history = []
+    for m in messages[-12:]:
+        if m.get("role") not in ("user", "assistant"):
+            continue
+        text = str(m.get("content", ""))[:8000]
+        if m is messages[-1] and m.get("images"):
+            blocks = []
+            for u in m["images"][:4]:
+                mm = re.match(r"data:(image/[\w.+-]+);base64,(.+)", u or "", re.S)
+                if mm:
+                    blocks.append({"type": "image", "source": {"type": "base64", "media_type": mm.group(1), "data": mm.group(2)}})
+            history.append({"role": "user", "content": blocks + [{"type": "text", "text": text or "What's in this picture?"}]})
+        elif text.strip():
+            history.append({"role": m["role"], "content": text})
+    while history and history[0]["role"] != "user":  # a conversation must start with the user
+        history.pop(0)
+    if not history:
+        yield {"type": "error", "message": "Nothing to send."}
+        return
+    system, sources = build_context([h if isinstance(h["content"], str) else {"role": "user", "content": next(
+        (b["text"] for b in h["content"] if b["type"] == "text"), "")} for h in history], 14000, level=PUBLIC)
+    if sources:
+        yield {"type": "sources", "items": sources}
+    tools = [{"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"],
+              "eager_input_streaming": True} for t in TOOLS if t["name"] in CHAT_TOOLS]
+    client = anthropic.Anthropic()
+    convo = list(history)
+    kwargs = dict(model=model, max_tokens=64000, system=system, tools=tools,
+                  thinking={"type": "adaptive", "display": "summarized"}, output_config={"effort": "medium"})
+    use_fallbacks = model in CLAUDE_FALLBACK_MODELS
+    for _round in range(6):
+        try:
+            if use_fallbacks:  # if this model declines, the API re-runs the request on a suitable fallback model
+                try:
+                    ctx = client.beta.messages.stream(messages=convo, betas=["server-side-fallback-2026-07-01"],
+                                                      fallbacks="default", **kwargs)
+                except TypeError:  # an older SDK without the typed parameter
+                    ctx = client.beta.messages.stream(messages=convo, betas=["server-side-fallback-2026-07-01"],
+                                                      extra_body={"fallbacks": "default"}, **kwargs)
+            else:
+                ctx = client.messages.stream(messages=convo, **kwargs)
+            with ctx as stream:
+                for event in stream:
+                    if event.type == "content_block_delta":
+                        if event.delta.type == "text_delta":
+                            yield {"type": "text", "text": event.delta.text}
+                        elif event.delta.type == "thinking_delta" and event.delta.thinking:
+                            yield {"type": "think", "text": event.delta.thinking}
+                response = stream.get_final_message()
+        except ValueError:  # a tool input the SDK couldn't parse at all: ask again (bounded by the loop)
+            continue
+        except anthropic.AuthenticationError:
+            yield {"type": "error", "message": "Claude rejected the API key. Check ANTHROPIC_API_KEY on the NAS."}
+            return
+        except anthropic.PermissionDeniedError:
+            yield {"type": "error", "message": f"Your Anthropic account can't use {model}."}
+            return
+        except anthropic.RateLimitError:
+            yield {"type": "error", "message": "Claude is rate-limited right now. Try again in a minute."}
+            return
+        except anthropic.APIStatusError as e:
+            yield {"type": "error", "message": f"Claude error {e.status_code}: {getattr(e, 'message', e)}"}
+            return
+        except anthropic.APIConnectionError:
+            yield {"type": "error", "message": "Can't reach Claude. Is the NAS online?"}
+            return
+        if response.stop_reason == "refusal":
+            yield {"type": "error", "message": "Claude declined to answer this."}
+            return
+        if response.stop_reason == "pause_turn":
+            convo.append({"role": "assistant", "content": response.content})
+            continue
+        content = list(response.content)
+        # After a mid-answer fallback, blocks before the last "fallback" marker are echoed without
+        # thinking / tool_use (the API's rule); the marker itself stays where it is.
+        last_fb = max((i for i, b in enumerate(content) if b.type == "fallback"), default=-1)
+        echo = [b for i, b in enumerate(content) if i >= last_fb or b.type not in ("thinking", "redacted_thinking", "tool_use")]
+        tool_uses = [b for i, b in enumerate(content) if b.type == "tool_use" and i > last_fb]
+        if not tool_uses or response.stop_reason == "max_tokens":
+            break
+        results = []
+        for block in tool_uses:
+            args = block.input
+            yield {"type": "tool", "name": block.name, "args": args if isinstance(args, dict) else {}}
+            if block.name not in CHAT_TOOLS or not _tool_input_ok(block.name, args):
+                results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
+                                "content": json.dumps({"INVALID_JSON": json.dumps(args, default=str)})})
+                continue
+            try:
+                with _lock:
+                    out = call_tool(block.name, args, PUBLIC)  # cloud clearance
+                results.append({"type": "tool_result", "tool_use_id": block.id, "content": out[:6000]})
+            except Exception as e:
+                results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True, "content": f"Error: {e}"})
+        convo.append({"role": "assistant", "content": echo})
+        convo.append({"role": "user", "content": results})
     yield {"type": "done"}
 
 
@@ -1859,6 +2045,46 @@ def fetch_page(url: str) -> dict:
             "description": meta("og:description", "description"), "text": text[:6000]}
 
 
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".bmp", ".svg"}
+
+
+def vault_file(path: str) -> Path:
+    """A file in the vault for the web app to show (pictures, attachments). Accepts Obsidian's short
+    embeds too (![[photo.jpg]] with just the file name), like Obsidian does."""
+    clean = urllib.parse.unquote(path or "").strip().lstrip("/\\")
+    p = (VAULT / clean).resolve()
+    if VAULT not in p.parents:
+        raise ValueError("outside the brain folder")
+    if any(part.startswith(".") or part in SKIP_DIRS for part in p.relative_to(VAULT).parts):
+        raise ValueError("that folder is off limits")
+    if p.is_file():
+        return p
+    name = Path(clean).name
+    for root, dirs, files in os.walk(VAULT):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS)
+        if name in files:
+            return Path(root) / name
+    raise ApiError(404, f"no file called {name}")
+
+
+def describe_image(p: Path) -> str:
+    """A short description of a picture plus any text in it, from the vision model on the PC."""
+    import base64
+    import mimetypes
+    b, why = pick_backend("pc")
+    if not VISION_MODEL or not b or b["name"] != "pc":
+        raise RuntimeError("no vision model reachable" + (f" ({why})" if why else ""))
+    mime = mimetypes.guess_type(p.name)[0] or "image/jpeg"
+    url = f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
+    r = http_json(b["url"] + "/chat/completions", {"model": VISION_MODEL, "stream": False, "temperature": 0.2, "max_tokens": 500,
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "Describe this picture in 2-3 sentences for a personal notes app, so it can be found by "
+                                     "searching later. Then, if there is readable text in it, write it out under a line 'Text:'."},
+            {"type": "image_url", "image_url": {"url": url}}]}]}, b["key"], timeout=300)
+    text = (r.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    return re.sub(r"<think>.*?(</think>|$)", "", text, flags=re.S).strip()
+
+
 def save_attachment(name: str, data_b64: str, folder: str = "attachments") -> str:
     import base64
     data = base64.b64decode(data_b64.split(",", 1)[-1])
@@ -1885,14 +2111,28 @@ def save_share(title: str = "", text: str = "", url: str = "", file: dict | None
         if url:  # remember the source in the frontmatter, for Obsidian's Properties
             t = read_raw(p)
             write_raw(p, t.replace("\n---\n", f"\nsource: {url}\n---\n", 1))
-    if url or len(text) > 200:
-        threading.Thread(target=enrich_share, args=(rel(p), url), daemon=True).start()
+    picture = attach if attach and Path(attach).suffix.lower() in IMAGE_EXT and VISION_MODEL else ""
+    if url or len(text) > 200 or picture:
+        threading.Thread(target=enrich_share, args=(rel(p), url, picture), daemon=True).start()
     return p
 
 
-def enrich_share(path: str, url: str) -> None:
-    """Add the page's description, an AI summary and tags to a shared note (in the background)."""
+def enrich_share(path: str, url: str, picture: str = "") -> None:
+    """Add the page's description, an AI summary and tags to a shared note (in the background).
+    Shared photos get a description and their text from the vision model, so they can be searched."""
     log = lambda m: print(f"[brain] {m}", file=sys.stderr, flush=True)
+    if picture:
+        try:
+            desc = describe_image(VAULT / picture)
+            if desc:
+                with _lock:
+                    t = read_raw(VAULT / path)
+                    if "## Picture" not in t:
+                        write_raw(VAULT / path, t.rstrip("\n") + f"\n\n## Picture\n\n{desc}\n")
+        except Exception as e:
+            log(f"no picture description for {path}: {e}")
+        if not url:
+            return
     page = {}
     if url:
         try:
@@ -2378,6 +2618,13 @@ def doctor() -> list[dict]:
             "'Serve on Local Network'; allow the port through the PC's firewall; check the IP hasn't changed.")
     else:
         add("PC chat", "warn", "not set up", "Re-run install.sh and enter your PC's IP to use your graphics card for Brain Chat.")
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        ok, why = claude_ready()
+        add("Claude (cloud)", "ok" if ok else "warn",
+            ("available: " + ", ".join(CLAUDE_NAMES.get(m, m) for m in CLAUDE_MODELS) + " (sees normal notes only)") if ok else why,
+            "" if ok else "The container installs the anthropic package at start; restart it once the NAS is online: sudo docker restart brain-server")
+    if VISION_MODEL:
+        add("Picture model", "ok", f"{VISION_MODEL} on the PC (used for pictures in Brain Chat and shared photos)")
     if WOL_MAC:
         valid = len(re.sub(r"[^0-9a-fA-F]", "", WOL_MAC)) == 12
         add("Wake PC", "ok" if valid else "fail", f"{WOL_MAC} via {WOL_BROADCAST}", "" if valid else "BRAIN_WOL_MAC isn't a valid MAC address.")
@@ -2604,7 +2851,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     from urllib.parse import parse_qs, urlsplit
-    MAX_BODY = 20 * 2**20  # 20 MB is far more than any note
+    MAX_BODY = 40 * 2**20  # room for a phone photo (sent as text, so ~1/3 bigger)
     OBSIDIAN_ORIGINS = {"app://obsidian.md", "capacitor://localhost", "http://localhost"}
     web_dir = Path(__file__).resolve().parent / "web"
 
@@ -2668,6 +2915,20 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             path = urlsplit(self.path).path
             if path == "/health":
                 return self._send(200, {"ok": True, "vault": str(VAULT)})
+            if path == "/api/file":  # pictures and attachments for the web app
+                if not self._authed():
+                    return
+                import mimetypes
+                try:
+                    f = vault_file(parse_qs(urlsplit(self.path).query).get("path", [""])[0])
+                except ApiError as e:
+                    return self._send(e.code, {"error": str(e)})
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                mime = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                if mime == "image/svg+xml" or not mime.startswith(("image/", "audio/", "video/", "application/pdf")):
+                    mime = "application/octet-stream"  # never run anything from a note's attachments in the page
+                return self._send(200, f.read_bytes(), mime)
             if path.startswith("/api/"):
                 return self._api("GET")
             static = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript",

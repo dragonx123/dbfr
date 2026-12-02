@@ -55,6 +55,8 @@ Open the command palette (Ctrl/Cmd+P, or swipe down on mobile) and type "Brain":
 - **Remember something:** saves a memory your AI will always know.
 - **Check brain status:** the same check as the web app's Status page.
 
+The menu at the top of the chat panel picks **who answers**: Auto, any model on your PC, the NAS, or ☁️ Claude (if set up; Claude only sees 🌐 normal notes). **📎** attaches pictures to ask about.
+
 On Windows and Linux, answers appear word by word. On phones they may arrive all at once.
 
 ### Voice notes

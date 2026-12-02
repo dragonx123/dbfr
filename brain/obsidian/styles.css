@@ -44,3 +44,14 @@
 .brain-diff .is-rem { background: rgba(var(--color-red-rgb), .15); }
 .brain-diff .is-hunk { color: var(--text-muted); }
 .brain-mem { display: flex; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--background-modifier-border); }
+.brain-model { max-width: 55%; font-size: var(--font-ui-smaller); }
+.brain-cloud { font-size: var(--font-ui-smaller); color: var(--text-muted); padding: 4px 12px 0; text-align: center; }
+.brain-cloud:empty { display: none; }
+.brain-thumbs { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px; }
+.brain-thumbs:empty { display: none; }
+.brain-th { position: relative; margin-top: 8px; }
+.brain-th img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; display: block; }
+.brain-th button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; padding: 0; font-size: 12px; line-height: 1; }
+.brain-pic { padding: 4px 10px; }
+.brain-pics { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.brain-pics img { width: 110px; max-height: 110px; object-fit: cover; border-radius: 8px; }

@@ -242,6 +242,25 @@ A recording inside a note gets a **Transcript** under it. Others become an inbox
 
 On a slow NAS, transcribing takes roughly as long as the recording itself or longer. To use your PC's graphics card instead, run a Whisper server there that understands the OpenAI speech-to-text API (for example speaches' GPU image) and set `BRAIN_STT_PC_URL=http://<pc-ip>:8000/v1`. The NAS is then the fallback.
 
+## Choosing the AI, and Claude
+
+At the top of Brain Chat (web app and Obsidian) a menu picks who answers:
+- **Auto:** your PC if it's on, else the NAS model (if you have one)
+- **🖥 any chat model on your PC:** every Ollama or LM Studio model it has, e.g. `qwen3-14b-abliterated:iq4_xs` or `qwen3-abliterated:8b`
+- **☁️ Claude Opus 5.5 / Sonnet 5.5 / Haiku 5.5:** Anthropic's models, if you add an API key
+
+**Claude is a cloud AI**, so the brain treats it that way. It sees only 🌐 normal notes, never 🏠 local-only or 🔒 private ones, and the chat shows a ☁️ notice while it's selected. What you type to it goes to Anthropic. It can search and read your normal notes with the same tools as your PC's model, and look at pictures you attach. If Opus or Sonnet declines a request, it's automatically retried on another Claude model ("refusal fallback").
+
+To set it up: create an API key at console.anthropic.com (usage is billed by Anthropic), then re-run the installer and paste it at the Claude question. It isn't shown while you type, and it's stored in the settings file only the NAS's administrator can read. Change which Claude models are offered with `BRAIN_CLAUDE_MODELS` (a comma-separated list of model IDs).
+
+## Pictures
+
+- **In notes:** in Obsidian, paste or drag a picture into a note; it's saved in `attachments/` and syncs everywhere. In the web app, use **📎** while editing, or paste or drag a picture into the text. Notes show their pictures in both.
+- **In Brain Chat:** attach with **📎** (or paste) and ask about it. Photos are shrunk to 1600 px on your device first.
+  - With a **🖥 PC** model selected, pictures go to the **vision model** on your PC (`BRAIN_VISION_MODEL`, asked by the installer). Your 12 GB graphics card can't hold the chat model and a vision model at once, so the first picture answer waits a few seconds while Ollama swaps them.
+  - With **☁️ Claude** selected, Claude looks at the picture itself.
+- **Shared photos** (from your phone's share menu) get a short description and any text in them written into the note by the vision model, so you can find them by searching.
+
 ## Weekly digest
 
 Every Sunday at 18:00 a note appears in `journal/` (`<year>-W<week>-digest.md`): what you worked on, open loops, notes that seem related but aren't linked, and a suggested focus. It's written by your PC's AI if it's on, otherwise the NAS model, otherwise a short version without AI. 🔒 private notes are never included. Change the day and time with `BRAIN_DIGEST_DAY` / `BRAIN_DIGEST_TIME`.

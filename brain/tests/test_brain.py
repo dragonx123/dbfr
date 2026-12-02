@@ -104,12 +104,67 @@ def start_server(handler):
 
 AI_SERVER, AI_URL = start_server(FakeAI)
 
+# ------------------------------------------------------------------ fake Anthropic Messages API (streams like the real one)
+CLAUDE_LOG: list[dict] = []
+
+
+class FakeClaude(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        CLAUDE_LOG.append({"path": self.path, "body": body, "key": self.headers.get("x-api-key") or self.headers.get("authorization", "").removeprefix("Bearer "),
+                           "beta": self.headers.get("anthropic-beta", "")})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def ev(name, data):
+            self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+        msgs = body["messages"]
+        last = msgs[-1]["content"]
+        has_result = isinstance(last, list) and any(b.get("type") == "tool_result" for b in last)
+        has_image = isinstance(last, list) and any(b.get("type") == "image" for b in last)
+        ev("message_start", {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+           "model": body["model"], "content": [], "stop_reason": None, "stop_sequence": None,
+           "usage": {"input_tokens": 10, "output_tokens": 1}}})
+        if not has_result and not has_image:  # first turn: think, then search the brain
+            ev("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}})
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "Let me search."}})
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}})
+            ev("content_block_stop", {"type": "content_block_stop", "index": 0})
+            ev("content_block_start", {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "search_brain", "input": {}}})
+            ev("content_block_delta", {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"query": "graphics card"}'}})
+            ev("content_block_stop", {"type": "content_block_stop", "index": 1})
+            ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 20}})
+        else:
+            answer = "I see a picture of a receipt." if has_image else "You have a graphics card."
+            ev("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+            for word in answer.split(" "):
+                ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": word + " "}})
+            ev("content_block_stop", {"type": "content_block_stop", "index": 0})
+            ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 9}})
+        ev("message_stop", {"type": "message_stop"})
+        self.wfile.flush()
+        self.close_connection = True
+
+    def log_message(self, *a):
+        pass
+
+
+CLAUDE_SERVER, CLAUDE_URL = start_server(FakeClaude)
+try:
+    import anthropic  # noqa: F401
+    HAVE_ANTHROPIC = True
+except ImportError:
+    HAVE_ANTHROPIC = False
+
 # ------------------------------------------------------------------ helpers
 
 
 def load_brain(vault: Path, **env):
     """(Re)import brain.py with a fresh vault and settings (it reads env at import time)."""
-    for k in [k for k in os.environ if k.startswith("BRAIN_")]:
+    for k in [k for k in os.environ if k.startswith(("BRAIN_", "ANTHROPIC_"))]:
         del os.environ[k]
     os.environ.update({"BRAIN_DIR": str(vault), "BRAIN_LINK_QUIET": "0", **env})
     import brain
@@ -197,6 +252,65 @@ class TestNotes(VaultTest):
         self.assertEqual(self.brain.rel(dest).split("/")[:2], ["notes", "projects"])
 
 
+# ------------------------------------------------------------------ Claude (cloud) in Brain Chat
+
+
+@unittest.skipUnless(HAVE_ANTHROPIC, "the anthropic SDK isn't installed")
+class TestClaude(VaultTest):
+    env = {"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_BASE_URL": CLAUDE_URL, "BRAIN_OLLAMA": AI_URL}
+
+    def setUp(self):
+        super().setUp()
+        CLAUDE_LOG.clear()
+        write(self.vault, "notes/gpu.md", "# GPU\nMy graphics card is an RTX 4070 Super.")
+        write(self.vault, "notes/bank.md", "---\nprivate: local\n---\n# Bank\ngraphics card budget zebra")
+        write(self.vault, "notes/diary.md", "---\nprivate: true\n---\n# Diary\ngraphics card flamingo")
+
+    def test_tool_loop_streams_and_only_sees_normal_notes(self):
+        b = self.brain
+        events = list(b.chat_stream([{"role": "user", "content": "what graphics card do I have?"}], "claude:claude-opus-5-5"))
+        kinds = [e["type"] for e in events]
+        self.assertEqual(events[0]["model"], "Claude Opus 5.5")
+        self.assertTrue(events[0]["cloud"])
+        self.assertIn("think", kinds)
+        self.assertIn({"type": "tool", "name": "search_brain", "args": {"query": "graphics card"}}, events)
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "text").strip(), "You have a graphics card.")
+        self.assertEqual(kinds[-1], "done")
+        first, second = CLAUDE_LOG[0]["body"], CLAUDE_LOG[1]["body"]
+        # refusal fallbacks are on for Opus 5.5, through the beta endpoint
+        self.assertEqual(first.get("fallbacks"), "default")
+        self.assertIn("server-side-fallback-2026-07-01", CLAUDE_LOG[0]["beta"])
+        self.assertEqual(CLAUDE_LOG[0]["key"], "test-key")
+        self.assertTrue(all(t.get("eager_input_streaming") for t in first["tools"]))
+        self.assertEqual(first["thinking"], {"type": "adaptive", "display": "summarized"})
+        # the tool result went back, after the assistant turn with its thinking + tool_use, unchanged
+        self.assertEqual([b_["type"] for b_ in second["messages"][-2]["content"]], ["thinking", "tool_use"])
+        result = second["messages"][-1]["content"][0]
+        self.assertEqual(result["tool_use_id"], "toolu_1")
+        # cloud clearance: neither the prompt nor the tool result contains local or private notes
+        everything = json.dumps(CLAUDE_LOG)
+        self.assertIn("4070", everything)
+        self.assertNotIn("zebra", everything)
+        self.assertNotIn("flamingo", everything)
+
+    def test_haiku_has_no_fallbacks_and_pictures_go_to_claude(self):
+        b = self.brain
+        img = "data:image/png;base64,iVBORw0KGgo="
+        events = list(b.chat_stream([{"role": "user", "content": "what's this?", "images": [img]}], "claude:claude-haiku-5-5"))
+        self.assertIn("receipt", "".join(e.get("text", "") for e in events))
+        body = CLAUDE_LOG[-1]["body"]
+        self.assertNotIn("fallbacks", body)
+        blocks = body["messages"][-1]["content"]
+        self.assertEqual(blocks[0], {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}})
+
+    def test_without_key_it_says_how_to_set_it_up(self):
+        b = load_brain(self.vault)  # no ANTHROPIC_API_KEY
+        events = list(b.chat_stream([{"role": "user", "content": "hi"}], "claude:claude-opus-5-5"))
+        self.assertEqual(events[0]["type"], "error")
+        self.assertIn("ANTHROPIC_API_KEY", events[0]["message"])
+        self.assertFalse(b.chat_status()["claude"]["up"])
+
+
 # ------------------------------------------------------------------ Obsidian
 
 
@@ -241,6 +355,7 @@ class TestObsidian(VaultTest):
         write(self.vault, "notes/trip.md", "# Trip\nWhat do I have to pack? I have no idea.")
         hits = [h["path"] for h in b.search("what do I have for a GPU", mode="keyword")]
         self.assertEqual(hits, ["notes/gpu.md"])
+        self.assertEqual(b.search("what's this?", mode="keyword"), [])  # nothing but filler: no random matches
 
 
 # ------------------------------------------------------------------ history, backups, share, voice, memories, digest
@@ -794,7 +909,7 @@ class TestServer(VaultTest):
 
     def test_huge_request_refused(self):
         try:
-            code, _ = self.call("/api/new", "owner-token", {"text": "x" * (21 * 2**20)}, "POST")
+            code, _ = self.call("/api/new", "owner-token", {"text": "x" * (41 * 2**20)}, "POST")
         except urllib.error.URLError:
             code = "connection closed"  # the server refused without reading the whole upload: also fine
         self.assertIn(code, (400, "connection closed"))

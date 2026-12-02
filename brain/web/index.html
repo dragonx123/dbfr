@@ -255,6 +255,19 @@ textarea.field { min-height: 130px; resize: vertical; }
 .md input.task-cb { cursor: pointer; accent-color: var(--accent); }
 select.move { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; max-width: 150px; }
 
+/* pictures */
+.md img.att, .md img.ext { max-width: 100%; border-radius: 10px; border: 1px solid var(--border); display: block; margin: 8px 0; background: var(--panel-2); min-height: 40px; }
+.md audio.att { width: 100%; margin: 6px 0; }
+.thumbs { display: flex; gap: 6px; flex-wrap: wrap; max-width: 760px; margin: 0 auto 8px; }
+.thumbs .th { position: relative; }
+.thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); display: block; }
+.thumbs button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); font-size: 13px; line-height: 1; }
+.msg.user .bubble .pics { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.msg.user .bubble .pics img { width: 120px; max-height: 120px; object-fit: cover; border-radius: 10px; }
+.cloud-note { font-size: 12px; color: var(--muted); padding: 6px 16px 0; text-align: center; }
+.drop-hint { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.model-sel { max-width: 260px; }
+
 /* history, deleted, voice, memories */
 .vers { display: flex; flex-direction: column; gap: 2px; max-height: 55vh; overflow-y: auto; margin: 0 -6px; }
 .ver { display: flex; gap: 10px; align-items: center; border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: 9px; width: 100%; }
@@ -419,6 +432,17 @@ function inline(s) {
   const codes = [];
   s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
   s = esc(s);
+  // ![[photo.jpg]] / ![[photo.jpg|300]] (Obsidian embeds) and ![alt](path): pictures and recordings
+  const unesc = x => x.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+  const embed = (path, alt, width) => {
+    const p = unesc(path).trim(), ext = (p.split(".").pop() || "").toLowerCase();
+    if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"].includes(ext))
+      return `<img class="att" data-src="${esc(p)}" alt="${esc(alt || p.split("/").pop())}"${/^\d+$/.test(width || "") ? ` style="width:${width}px"` : ""}>`;
+    if (["m4a", "mp3", "wav", "webm", "ogg", "opus", "aac", "flac"].includes(ext)) return `<audio class="att" controls data-src="${esc(p)}"></audio>`;
+    return null;
+  };
+  s = s.replace(/!\[\[([^\]|#\n]+)(?:\|([^\]\n]*))?\]\]/g, (m, t, w) => embed(t, "", w) ?? m.slice(1));  // other ![[note]] embeds show as links
+  s = s.replace(/!\[([^\]]*)\]\(<?([^)\s>]+)>?\)/g, (m, alt, url) => /^https?:/i.test(unesc(url)) ? `<img class="ext" src="${url}" alt="${alt}" loading="lazy">` : (embed(url, alt) ?? m));
   s = s.replace(/\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]/g, (_, t, label) => {
     const raw = t.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
     const p = resolveLink(raw);
@@ -477,6 +501,44 @@ function md(text, tasks) {  // tasks = {i: 0} numbers checkboxes so they can be 
     out.push(`<p>${buf.map(inline).join("<br>")}</p>`);
   }
   return out.join("\n");
+}
+
+/* ------------------------------------------------------------------ pictures & attachments */
+const FILES = new Map();  // path -> object URL, so a picture is downloaded once
+async function loadAttachments(root) {
+  for (const el of (root || document).querySelectorAll("[data-src]:not([data-loaded])")) {
+    el.dataset.loaded = "1";
+    const path = el.dataset.src;
+    try {
+      if (!FILES.has(path)) {
+        const r = await fetch("api/file?" + q({ path }), { headers: S.token ? { Authorization: "Bearer " + S.token } : {} });
+        if (!r.ok) throw new Error(r.status === 404 ? "not found" : "error " + r.status);
+        FILES.set(path, URL.createObjectURL(await r.blob()));
+      }
+      el.src = FILES.get(path);
+    } catch (e) { el.replaceWith(Object.assign(document.createElement("span"), { className: "chip", textContent: `🖼 ${path.split("/").pop()} (${e.message})` })); }
+  }
+}
+// Shrink a photo before sending (keeps uploads and AI requests small). Returns a data: URL.
+function shrinkImage(file, max = 1600, quality = 0.85) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      res(c.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("not a picture this browser can read")); };
+    img.src = url;
+  });
+}
+const readAsDataURL = file => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(file); });
+async function uploadPicture(file) {
+  const isImg = file.type.startsWith("image/") && !/svg|gif/.test(file.type);
+  const data = isImg ? await shrinkImage(file, 2400, 0.9) : await readAsDataURL(file);
+  const name = isImg ? (file.name || "picture").replace(/\.\w+$/, "") + ".jpg" : (file.name || "file");
+  return (await api("POST", "upload", { name, data })).path;
 }
 
 /* ------------------------------------------------------------------ shell */
@@ -671,7 +733,7 @@ function renderNote(conflict) {
     <div class="note-bar">
       <span class="path" title="${esc(n.path)}">${esc(n.path)}</span>
       <span class="status" id="status"></span>
-      ${S.editing ? `<button class="btn" id="cancelBtn">Done</button><button class="btn primary" id="saveBtn">Save</button>`
+      ${S.editing ? `<label class="btn" title="Add a picture or file (or paste / drag it into the text)">📎<input type="file" id="attachIn" accept="image/*,audio/*,application/pdf" multiple hidden></label><button class="btn" id="cancelBtn">Done</button><button class="btn primary" id="saveBtn">Save</button>`
                   : `<select class="privacy" id="privSel" ${n.locked ? "disabled" : ""} title="${n.locked ? "Private because of its folder or a #private tag" : "Who can see this note"}">${LEVELS.map(([v, l], i) => `<option value="${v}" ${(n.level || 0) === i ? "selected" : ""}>${l}</option>`).join("")}</select>
                      <select class="move" id="moveSel" title="Move to another folder"><option value="">📁 Move…</option></select>
                      <button class="btn" id="histBtn" title="Version history">🕘</button>
@@ -690,6 +752,22 @@ function renderNote(conflict) {
     ed.oninput = () => { S.dirty = true; setStatus("Unsaved", "dirty"); linkHelp(ed); };
     ["keyup", "click", "focus"].forEach(ev => ed.addEventListener(ev, e => { if (!(ev === "keyup" && ["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key) && LINKPOP.open)) linkHelp(ed); }));
     ed.addEventListener("scroll", () => LINKPOP.open && linkHelp(ed));
+    const addFiles = async files => {
+      for (const f of files) {
+        setStatus("Uploading " + (f.name || "picture") + "…");
+        try {
+          const path = await uploadPicture(f);
+          ed.setRangeText(`\n![[${path}]]\n`, ed.selectionStart, ed.selectionEnd, "end");
+          S.dirty = true; setStatus("Unsaved", "dirty");
+        } catch (e) { if (e.message !== "auth") toast("Couldn't add it: " + e.message); setStatus("Unsaved", "dirty"); }
+      }
+      ed.focus();
+    };
+    $("#attachIn").onchange = e => { addFiles([...e.target.files]); e.target.value = ""; };
+    ed.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
+    ed.addEventListener("dragover", e => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); ed.classList.add("drop-hint"); } });
+    ed.addEventListener("dragleave", () => ed.classList.remove("drop-hint"));
+    ed.addEventListener("drop", e => { ed.classList.remove("drop-hint"); const fs = [...e.dataTransfer.files]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
     linkHelp(ed);
     ed.onkeydown = e => {
       if (LINKPOP.open && linkPopKey(e, ed)) return;
@@ -701,6 +779,7 @@ function renderNote(conflict) {
     $("#cancelBtn").onclick = async () => { if (S.dirty && !confirm("Discard unsaved changes?")) return; S.editing = false; S.dirty = false; renderNote(); loadConnections(n.path); };
   } else {
     $("#editBtn").onclick = () => { S.editing = true; renderNote(); };
+    loadAttachments($("#content"));
     $("#histBtn").onclick = () => showHistory(n.path);
     $("#content").querySelectorAll(".md input.task-cb").forEach(cb => cb.onchange = async () => {
       try { await api("POST", "tasks/toggle", { path: n.path, index: +cb.dataset.i, text: cb.dataset.raw, done: cb.checked }); showNote(n.path); }
@@ -1495,8 +1574,9 @@ async function suggestMemories() {
 }
 
 /* ------------------------------------------------------------------ chat */
-const CHAT = { messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null };
-const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60)));
+const CHAT = { pics: [], messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null };
+// pictures aren't kept in the browser's storage (too big); the conversation text is
+const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60).map(({ images, ...m }) => images ? { ...m, picCount: images.length } : m)));
 
 function splitThink(text) {  // some models put their reasoning inside <think>…</think>
   let think = "", answer = text;
@@ -1505,7 +1585,7 @@ function splitThink(text) {  // some models put their reasoning inside <think>�
 }
 
 function renderMsg(m, live) {
-  if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>`;
+  if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div></div>`;
   const { think, answer } = splitThink(m.content || "");
   const th = (m.think || "") + think;
   return `<div class="msg ai"><div class="bubble">
@@ -1531,17 +1611,36 @@ function renderMsgs(scroll = true) {
   if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
 }
 
+// Everything Brain Chat can use: Auto, each chat model on the PC, the NAS model, and Claude (cloud).
+function modelOptions(st) {
+  const out = [["auto", "Auto (PC, else NAS)"]];
+  const pc = st.backends.find(b => b.name === "pc"), nas = st.backends.find(b => b.name === "nas");
+  for (const m of pc?.models || []) out.push(["pc:" + m, "🖥 " + m.split("/").pop()]);
+  if (pc && !(pc.models || []).length) out.push(["pc", "🖥 PC" + (pc.up ? "" : " (off)")]);
+  if (nas) out.push(["nas", "🗄 NAS · " + String(nas.model || "").split("/").pop()]);
+  for (const m of st.claude?.models || []) out.push(["claude:" + m.id, "☁️ " + m.name]);
+  if (!out.some(([v]) => v === CHAT.backend)) {  // a saved choice that's gone (PC off, key removed): keep it visible
+    if (CHAT.backend && CHAT.backend !== "auto") out.push([CHAT.backend, CHAT.backend.replace(/^\w+:/, "") + " (unavailable)"]);
+  }
+  return out;
+}
+function renderCloudNote() {
+  const box = $("#cloudNote"); if (!box) return;
+  box.innerHTML = CHAT.backend.startsWith("claude:") ? "☁️ Cloud AI: Claude sees only 🌐 normal notes, never 🏠 local or 🔒 private ones. Your messages go to Anthropic." : "";
+}
+
 function renderChatTop() {
   const st = CHAT.status, top = $("#chatTop"); if (!top) return;
   const pills = st ? st.backends.map(b => `<span class="pill ${b.up ? "up" : "down"}" title="${esc(b.note || b.model || "")}"><i></i>${esc(b.label)}<span class="m">${b.up ? ` · ${esc(b.model.split("/").pop())}` : ` · ${esc(b.note || "offline")}`}</span></span>`).join("") : `<span class="pill">checking…</span>`;
   const pcDown = st && st.backends.some(b => b.name === "pc" && !b.up);
   top.innerHTML = `${pills}
-    ${st && st.backends.length > 1 ? `<select id="backendSel" title="Which AI to use">${[["auto", "Auto"], ["pc", "PC only"], ["nas", "NAS only"]].map(([v, l]) => `<option value="${v}" ${CHAT.backend === v ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
+    ${st ? `<select id="backendSel" class="model-sel" title="Which AI answers">${modelOptions(st).map(([v, l]) => `<option value="${esc(v)}" ${CHAT.backend === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}
     ${st?.wake && pcDown ? `<button class="btn" id="wakeBtn" title="Wake PC">⏻<span class="hide-mobile"> Wake PC</span></button>` : ""}
     <span class="spacer"></span>
     <button class="btn" id="saveChatBtn" title="Save this chat as a note" ${CHAT.messages.length ? "" : "disabled"}>💾<span class="hide-mobile"> Save to brain</span></button>
     <button class="btn" id="newChatBtn" title="New chat">${ICON.plus}<span class="hide-mobile">New chat</span></button>`;
-  $("#backendSel")?.addEventListener("change", e => { CHAT.backend = e.target.value; store.set("brain.backend", CHAT.backend); });
+  $("#backendSel")?.addEventListener("change", e => { CHAT.backend = e.target.value; store.set("brain.backend", CHAT.backend); renderCloudNote(); });
+  renderCloudNote();
   $("#newChatBtn").onclick = () => { if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; saveChatLocal(); renderMsgs(); renderChatTop(); };
   $("#saveChatBtn").onclick = async () => { try { const r = await api("POST", "chat/save", { messages: CHAT.messages }); toast("Saved to " + r.path); loadNotes(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
   $("#wakeBtn") && ($("#wakeBtn").onclick = async () => {
@@ -1554,9 +1653,10 @@ async function refreshChatStatus() { try { CHAT.status = await api("GET", "chat/
 function showChat() {
   S.view = "chat"; S.current = null; setRight(false); renderSidebar();
   $("#content").innerHTML = `<div class="chat">
-    <div class="chat-top" id="chatTop"></div>
+    <div class="chat-top" id="chatTop"></div><div class="cloud-note" id="cloudNote"></div>
     <div class="msgs" id="msgs"><div class="msgs-inner" id="msgsInner"></div></div>
-    <form class="composer" id="composer"><div class="composer-inner">
+    <form class="composer" id="composer"><div class="thumbs" id="thumbs"></div><div class="composer-inner">
+      <label class="btn" title="Attach a picture" style="height:44px;display:grid;place-items:center">📎<input type="file" id="chatPic" accept="image/*" multiple hidden></label>
       <textarea id="chatInput" rows="1" placeholder="Ask your brain…" enterkeyhint="send"></textarea>
       <button class="btn primary" id="sendBtn" type="submit" aria-label="Send">${ICON.send}</button>
     </div></form></div>`;
@@ -1567,15 +1667,29 @@ function showChat() {
   $("#composer").onsubmit = e => { e.preventDefault(); CHAT.busy ? CHAT.abort?.abort() : sendChat(); };
   renderChatTop(); renderMsgs(); refreshChatStatus(); updateSendBtn();
   if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); }
+  const addPics = async files => {
+    for (const f of files.filter(f => f.type.startsWith("image/")).slice(0, 4 - CHAT.pics.length)) {
+      try { CHAT.pics.push(await shrinkImage(f)); } catch (e) { toast(e.message); }
+    }
+    renderThumbs();
+  };
+  $("#chatPic").onchange = e => { addPics([...e.target.files]); e.target.value = ""; };
+  inp.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addPics(fs); } });
+  renderThumbs();
   if (matchMedia("(hover: hover)").matches) inp.focus();
+}
+function renderThumbs() {
+  const box = $("#thumbs"); if (!box) return;
+  box.innerHTML = CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+  box.querySelectorAll("button").forEach(b => b.onclick = () => { CHAT.pics.splice(+b.dataset.i, 1); renderThumbs(); });
 }
 function updateSendBtn() { const b = $("#sendBtn"); if (b) { b.innerHTML = CHAT.busy ? "■" : ICON.send; b.title = CHAT.busy ? "Stop" : "Send"; } }
 
 async function sendChat() {
-  const inp = $("#chatInput"), text = inp.value.trim();
-  if (!text || CHAT.busy) return;
-  inp.value = ""; inp.style.height = "auto";
-  CHAT.messages.push({ role: "user", content: text });
+  const inp = $("#chatInput"), text = inp.value.trim(), pics = CHAT.pics.splice(0);
+  if ((!text && !pics.length) || CHAT.busy) return;
+  inp.value = ""; inp.style.height = "auto"; renderThumbs();
+  CHAT.messages.push(pics.length ? { role: "user", content: text, images: pics } : { role: "user", content: text });
   const ai = { role: "assistant", content: "", think: "", tools: [], sources: [] };
   CHAT.messages.push(ai); CHAT.busy = true; updateSendBtn(); renderMsgs();
   CHAT.abort = new AbortController();
@@ -1584,7 +1698,9 @@ async function sendChat() {
   try {
     const headers = { "Content-Type": "application/json" };
     if (S.token) headers.Authorization = "Bearer " + S.token;
-    const history = CHAT.messages.slice(0, -1).map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content }));
+    // only the newest message carries its pictures; older turns are text
+    const sent = CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
+    const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
     const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend }), signal: CHAT.abort.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
     if (!r.ok || !r.body) throw new Error("Server error " + r.status);
