@@ -323,6 +323,25 @@ Every Brain Chat is kept on the NAS after each answer, so you can reopen it on a
 
 On Android, after **Add to Home screen**, long-press the Brain icon for shortcuts: **Quick capture**, **New task**, **Brain Chat** and **Journal**. Drag one onto your home screen to get a one-tap button.
 
+## Study: flashcards and quizzes
+
+Web app → **🎓 Study** (also the 🎓 button on any note, or `?go=study` as a home-screen link).
+
+- **Flashcards live in your notes**, so they sync everywhere and you can edit them in Obsidian. Write them anywhere in a note:
+  ```
+  What is the capital of Japan? :: Tokyo
+
+  A longer question,
+  over several lines
+  ?
+  And its answer
+  ```
+  This is the same format as Obsidian's **Spaced Repetition** community plugin, so you can also review in Obsidian if you install it.
+- **✨ Make flashcards:** your own AI (PC, laptop or NAS, never Claude) reads a note, or your notes on a topic, and writes cards. You check and edit them, then they're added under a `## Flashcards` heading in that note.
+- **▶ Review:** cards come back just before you'd forget them (spaced repetition). After each answer press **Again / Hard / Good / Easy** (keys 1–4, space to flip). Up to 20 new cards a session. **All** goes through a whole deck, due or not.
+- **❓ Quiz me:** multiple-choice questions written from a note or a topic. At the end, one tap turns the ones you missed into flashcards.
+- Your progress is kept on the NAS (`.brain/study.json`). It only has numbers, never the card text. The morning briefing tells you how many cards are due.
+
 ## Weekly digest
 
 Every Sunday at 18:00 a note appears in `journal/` (`<year>-W<week>-digest.md`): what you worked on, open loops, notes that seem related but aren't linked, and a suggested focus. It's written by your PC's AI if it's on, otherwise the NAS model, otherwise a short version without AI. 🔒 private notes are never included. Change the day and time with `BRAIN_DIGEST_DAY` / `BRAIN_DIGEST_TIME`.
