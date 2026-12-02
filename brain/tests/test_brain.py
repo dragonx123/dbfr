@@ -182,6 +182,14 @@ class TestNotes(VaultTest):
         (self.vault / "web/index.html").unlink()
         self.assertIn("web/notes-about-websites.md", [b.rel(p) for p in b.all_notes()])
 
+    def test_nas_recycle_bin_is_not_notes(self):
+        write(self.vault, "#recycle/old.md", "# Deleted on the NAS")
+        write(self.vault, "@eaDir/x.md", "# thumbnail junk")
+        write(self.vault, "notes/real.md", "# Real")
+        self.assertEqual([self.brain.rel(p) for p in self.brain.all_notes()], ["notes/real.md"])
+        self.brain.ensure_ignores()
+        self.assertIn("#recycle", (self.vault / ".stignore").read_text().split())
+
     def test_move(self):
         p = self.brain.write_new("inbox", "Sort me", "x")
         dest = self.brain.move_note(self.brain.rel(p), "notes/projects")

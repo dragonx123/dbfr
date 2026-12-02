@@ -169,7 +169,7 @@ fi
 
 cp "$SCRIPT_DIR/docker-compose.yml" "$DATA/docker-compose.yml"
 # Make sure Syncthing never syncs the search index or caches.
-[ -f "$BRAIN_PATH/.stignore" ] || printf '.brain\n.git\n.DS_Store\n__pycache__\n.obsidian/workspace*\n' > "$BRAIN_PATH/.stignore"
+[ -f "$BRAIN_PATH/.stignore" ] || printf '.brain\n.brain-history\n.git\n.DS_Store\n__pycache__\n.obsidian/workspace*\n#recycle\n@eaDir\n#snapshot\n' > "$BRAIN_PATH/.stignore"
 chown "$PUID:$PGID" "$BRAIN_PATH/.stignore" 2>/dev/null || true
 # The brain server writes its index into .brain/ as your user.
 mkdir -p "$BRAIN_PATH/.brain" && chown -R "$PUID:$PGID" "$BRAIN_PATH/.brain" 2>/dev/null || true

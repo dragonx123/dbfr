@@ -35,7 +35,9 @@ from pathlib import Path
 VAULT = Path(os.environ.get("BRAIN_DIR", Path(__file__).resolve().parent)).expanduser().resolve()
 FOLDERS = ["inbox", "notes", "memory", "journal"]
 INDEX = VAULT / ".brain" / "index.db"
-SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"}
+# NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
+NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
+SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
 VERSION = "0.9.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
@@ -1169,7 +1171,8 @@ def embed_worker(interval: int = 30) -> None:
 # ---------------------------------------------------------------- actions
 
 IGNORE_LINES = {
-    ".stignore": [".brain", ".brain-history", ".git", ".DS_Store", "__pycache__", ".obsidian/workspace*"],  # Syncthing
+    ".stignore": [".brain", ".brain-history", ".git", ".DS_Store", "__pycache__", ".obsidian/workspace*",
+                  "#recycle", "@eaDir", "#snapshot"],  # Syncthing: never copy the NAS's recycle bin etc.
     ".gitignore": [".brain/", ".brain-history/", ".obsidian/workspace*", ".trash/", ".DS_Store", "__pycache__/"],
 }
 
@@ -1225,7 +1228,7 @@ def setup_obsidian() -> list[str]:
             p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
             changed.append(f".obsidian/{name}")
 
-    hide = ["templates/"] + (["nas/", "web/", "tests/", "obsidian/", "README.md", "OBSIDIAN.md", "INSTALL.md", "brain.py"]
+    hide = ["templates/", "#recycle/", "@eaDir/"] + (["nas/", "web/", "tests/", "obsidian/", "README.md", "OBSIDIAN.md", "INSTALL.md", "brain.py"]
                              if (VAULT / "brain.py").exists() else [])
     merge("app.json", {"newFileLocation": "folder", "newFileFolderPath": "inbox", "attachmentFolderPath": "attachments",
                        "alwaysUpdateLinks": True, "userIgnoreFilters": hide}, lists=("userIgnoreFilters",))
