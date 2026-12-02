@@ -36,7 +36,7 @@ VAULT = Path(os.environ.get("BRAIN_DIR", Path(__file__).resolve().parent)).expan
 FOLDERS = ["inbox", "notes", "memory", "journal"]
 INDEX = VAULT / ".brain" / "index.db"
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"}
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -48,6 +48,14 @@ CHAT_PC_MODEL = os.environ.get("BRAIN_CHAT_PC_MODEL", "")              # empty =
 CHAT_PC_KEY = os.environ.get("BRAIN_CHAT_PC_KEY", "")
 CHAT_NAS_MODEL = os.environ.get("BRAIN_CHAT_NAS_MODEL", "")            # e.g. qwen3:1.7b (runs in the NAS's Ollama)
 CHAT_NAS_URL = os.environ.get("BRAIN_CHAT_NAS_URL", (OLLAMA + "/v1") if OLLAMA and CHAT_NAS_MODEL else "").rstrip("/")
+HISTORY_DIR = Path(os.environ.get("BRAIN_HISTORY_DIR", VAULT / ".brain-history")).expanduser()
+BACKUP_DIR = os.environ.get("BRAIN_BACKUP_DIR", "").strip()
+BACKUP_TIME = os.environ.get("BRAIN_BACKUP_TIME", "03:30")
+STT_URL = os.environ.get("BRAIN_STT_URL", "").rstrip("/")        # OpenAI-compatible speech-to-text, e.g. http://whisper:8000/v1
+STT_PC_URL = os.environ.get("BRAIN_STT_PC_URL", "").rstrip("/")  # optional, faster: one on the PC's graphics card
+STT_MODEL = os.environ.get("BRAIN_STT_MODEL", "Systran/faster-whisper-small")
+DIGEST_DAY = os.environ.get("BRAIN_DIGEST_DAY", "sunday").lower()
+DIGEST_TIME = os.environ.get("BRAIN_DIGEST_TIME", "18:00")
 WOL_MAC = os.environ.get("BRAIN_WOL_MAC", "")                          # PC's network card, for "Wake PC"
 WOL_BROADCAST = os.environ.get("BRAIN_WOL_BROADCAST", "255.255.255.255")
 # Automatic "Related" links (written by the NAS server; see autolink()).
@@ -695,7 +703,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     arg = lambda k, d=None: (q.get(k) or [d])[0] if k in q else body.get(k, d)
     if route == "info" and method == "GET":
         return {"version": VERSION, "meaning": bool(OLLAMA), "autolink": AUTOLINK and bool(OLLAMA),
-                "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC)}
+                "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends())}
     if route == "notes" and method == "GET":
         con = reindex()
         mt = dict(con.execute("SELECT path, mtime FROM files"))
@@ -726,6 +734,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
                     raise ApiError(409, "This note changed on another device since you opened it.",
                                    {"text": p.read_text(encoding="utf-8", errors="replace"),
                                     "mtime": p.stat().st_mtime})
+                if p.exists():
+                    snapshot(rel(p))
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(body.get("text", ""), encoding="utf-8")
             return {"path": rel(p), "mtime": p.stat().st_mtime, "hash": content_hash(body.get("text", ""))}
@@ -735,7 +745,9 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             dest = VAULT / ".trash" / f"{now():%Y%m%d-%H%M%S}-{p.name}"
             dest.parent.mkdir(parents=True, exist_ok=True)
             with _lock:
+                snapshot(rel(p))
                 p.rename(dest)
+                snapshot(rel(p), "deleted")
             return {"trashed": rel(p)}
     if route == "new" and method == "POST":
         folder = (body.get("folder") or "inbox").strip("/")
@@ -758,6 +770,33 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "tasks/add" and method == "POST":
         with _lock:
             return {"path": rel(add_task(body["text"], body.get("due") or None))}
+    if route == "history" and method == "GET":
+        return {"versions": list_versions(rel(safe_path(arg("path", ""))))}
+    if route == "history/version" and method == "GET":
+        return version_diff(int(arg("id", 0)))
+    if route == "history/restore" and method == "POST":
+        with _lock:
+            return {"path": restore_version(int(body["id"]))}
+    if route == "history/deleted" and method == "GET":
+        return {"notes": deleted_notes()}
+    if route == "backup" and method == "POST":
+        return {"path": str(do_backup())}
+    if route == "share" and method == "POST":
+        p = save_share(body.get("title", ""), body.get("text", ""), body.get("url", ""), body.get("file"), body.get("privacy"))
+        return {"path": rel(p)}
+    if route == "voice" and method == "POST":
+        if not stt_backends():
+            raise ApiError(400, "Voice notes need a speech-to-text server (BRAIN_STT_URL). Re-run the installer and turn it on.")
+        path = save_attachment(body.get("name") or "voice.webm", body["data"], "attachments/voice")
+        threading.Thread(target=voice_scan, daemon=True).start()
+        return {"path": path, "message": "Saved. The transcript appears in your inbox in a minute or two."}
+    if route == "chat/memories" and method == "POST":
+        try:
+            return {"suggestions": suggest_memories(body.get("messages", []), body.get("sources", []))}
+        except RuntimeError as e:
+            raise ApiError(503, str(e))
+    if route == "digest" and method == "POST":
+        return {"path": rel(make_digest(int(body.get("offset", 0))))}
     if route == "doctor" and method == "GET":
         return {"checks": doctor()}
     if route == "review" and method == "GET":
@@ -910,24 +949,58 @@ def openai_tools() -> list[dict]:
             for t in TOOLS if t["name"] in CHAT_TOOLS]
 
 
+def pick_backend(want: str = "auto") -> tuple[dict | None, str]:
+    """The AI to use right now: the PC if it's up, else the NAS. Returns (backend, reason if none)."""
+    backends = chat_backends()
+    if want in ("pc", "nas"):
+        backends = [b for b in backends if b["name"] == want] or backends
+    for b in backends:
+        hit = _health.get(b["name"])
+        recently_down = hit and not hit[1]["up"] and time.time() - hit[0] < 10
+        st = hit[1] if recently_down else backend_status(b, fresh=True)  # skip a 2 s wait on a PC we know is off
+        if st["up"]:
+            return dict(b, model=st["model"]), ""
+    if not backends:
+        return None, "no AI is set up"
+    return None, "; ".join(f'{b["label"]}: {_health.get(b["name"], (0, {}))[1].get("note", "offline")}' for b in backends)
+
+
+def chat_complete(messages: list[dict], want: str = "auto", max_tokens: int = 900, timeout: float = 300) -> str:
+    """One whole answer (no streaming), for background jobs. Raises RuntimeError if no AI is reachable."""
+    b, why = pick_backend(want)
+    if not b:
+        raise RuntimeError(f"no AI reachable ({why})")
+    msgs = [dict(m) for m in messages]
+    if b["no_think"] and "qwen3" in b["model"].lower() and msgs and msgs[-1]["role"] == "user":
+        msgs[-1]["content"] += " /no_think"
+    r = http_json(b["url"] + "/chat/completions", {"model": b["model"], "messages": msgs, "stream": False,
+                                                    "temperature": 0.4, "max_tokens": max_tokens}, b["key"], timeout=timeout)
+    text = (r.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    return re.sub(r"<think>.*?(</think>|$)", "", text, flags=re.S).strip()
+
+
+def json_from(text: str):
+    """Pull the first JSON object/array out of an AI answer (they like to add chatter around it)."""
+    # whichever bracket comes first is the outer one: {"tags": [...]} is an object, [{...}] a list
+    pairs = sorted((text.find(o), o, c) for o, c in (("[", "]"), ("{", "}")) if text.find(o) >= 0)
+    for i, opener, closer in pairs:
+        j = text.rfind(closer)
+        if j > i:
+            try:
+                return json.loads(text[i:j + 1])
+            except ValueError:
+                continue
+    return None
+
+
 def chat_stream(messages: list[dict], want: str = "auto"):
     """Yield chat events (dicts). Picks the PC if it's up, otherwise the NAS."""
     backends = chat_backends()
     if not backends:
         yield {"type": "error", "message": "No AI is set up yet. Set BRAIN_CHAT_PC_URL and/or BRAIN_CHAT_NAS_MODEL."}
         return
-    if want in ("pc", "nas"):
-        backends = [b for b in backends if b["name"] == want] or backends
-    chosen = None
-    for b in backends:
-        hit = _health.get(b["name"])
-        recently_down = hit and not hit[1]["up"] and time.time() - hit[0] < 10
-        st = hit[1] if recently_down else backend_status(b, fresh=True)  # skip a 2 s wait on a PC we know is off
-        if st["up"]:
-            chosen = dict(b, model=st["model"])
-            break
+    chosen, why = pick_backend(want)
     if not chosen:
-        why = "; ".join(f'{b["label"]}: {_health[b["name"]][1].get("note", "offline")}' for b in backends)
         yield {"type": "error", "message": f"No AI is reachable right now ({why})."}
         return
     yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"]}
@@ -1093,18 +1166,30 @@ def embed_worker(interval: int = 30) -> None:
 
 # ---------------------------------------------------------------- actions
 
+IGNORE_LINES = {
+    ".stignore": [".brain", ".brain-history", ".git", ".DS_Store", "__pycache__", ".obsidian/workspace*"],  # Syncthing
+    ".gitignore": [".brain/", ".brain-history/", ".obsidian/workspace*", ".trash/", ".DS_Store", "__pycache__/"],
+}
+
+
+def ensure_ignores() -> None:
+    """Keep the search index and version history off phones/git, also in older setups."""
+    for name, wanted in IGNORE_LINES.items():
+        p = VAULT / name
+        have = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+        missing = [w for w in wanted if w not in have]
+        if missing:
+            with p.open("a", encoding="utf-8") as fh:
+                fh.write(("\n" if have and have[-1] != "" else "") + "\n".join(missing) + "\n")
+
+
 def do_init() -> str:
     VAULT.mkdir(parents=True, exist_ok=True)
     for f in FOLDERS:
         (VAULT / f).mkdir(exist_ok=True)
         keep = VAULT / f / ".gitkeep"
         keep.touch(exist_ok=True)
-    gi = VAULT / ".gitignore"
-    if not gi.exists():
-        gi.write_text(".brain/\n.obsidian/workspace*\n.trash/\n.DS_Store\n__pycache__/\n")
-    st = VAULT / ".stignore"  # Syncthing: each device keeps its own search index
-    if not st.exists():
-        st.write_text(".brain\n.git\n.DS_Store\n__pycache__\n.obsidian/workspace*\n")
+    ensure_ignores()
     reindex()
     return f"Brain ready at {VAULT}"
 
@@ -1335,6 +1420,7 @@ def list_tasks(include_done: bool = False, max_level: int = OWNER) -> list[dict]
 
 def toggle_task(path: str, index: int, expect: str | None = None, done: bool | None = None) -> dict:
     p = safe_path(path)
+    snapshot(rel(p))
     text = read_raw(p)
     lines = text.split("\n")
     for line_no, idx, is_done, t in task_lines(text):
@@ -1503,6 +1589,629 @@ def do_import(src: str, dest: str | None = None) -> str:
     return f"imported {import_folder(folder, d)} notes into {d}/"
 
 
+# ---------------------------------------------------------------- version history
+
+_hdb_local = threading.local()
+
+
+def hdb() -> sqlite3.Connection:
+    """The history database. Kept apart from the search index (which can be rebuilt any time)."""
+    con = getattr(_hdb_local, "con", None)
+    if con is not None and getattr(_hdb_local, "dir", None) == HISTORY_DIR and (HISTORY_DIR / "history.db").exists():
+        return con
+    (HISTORY_DIR / "objects").mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(HISTORY_DIR / "history.db", timeout=30)
+    _hdb_local.con, _hdb_local.dir = con, HISTORY_DIR
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE IF NOT EXISTS versions(id INTEGER PRIMARY KEY, path TEXT, ts REAL, hash TEXT, "
+                "chash TEXT, size INTEGER, event TEXT)")
+    con.execute("CREATE INDEX IF NOT EXISTS versions_path ON versions(path, ts)")
+    con.execute("CREATE TABLE IF NOT EXISTS seen(path TEXT PRIMARY KEY, mtime REAL)")
+    con.execute("CREATE TABLE IF NOT EXISTS audio(path TEXT PRIMARY KEY, status TEXT, tries INTEGER, note TEXT, ts REAL)")
+    con.execute("CREATE TABLE IF NOT EXISTS jobs(name TEXT PRIMARY KEY, last REAL, info TEXT)")
+    return con
+
+
+def _obj_path(h: str) -> Path:
+    return HISTORY_DIR / "objects" / h[:2] / (h[2:] + ".gz")
+
+
+def _store_obj(data: bytes) -> str:
+    import gzip
+    h = hashlib.sha1(data).hexdigest()
+    p = _obj_path(h)
+    if not p.exists():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_bytes(gzip.compress(data))
+        os.replace(tmp, p)
+    return h
+
+
+def _load_obj(h: str) -> bytes:
+    import gzip
+    return gzip.decompress(_obj_path(h).read_bytes())
+
+
+def snapshot(path: str, event: str = "changed") -> int | None:
+    """Save the note's current content as a version (if it differs from the last one)."""
+    con = hdb()
+    p = VAULT / path
+    last = con.execute("SELECT hash, chash, event FROM versions WHERE path=? ORDER BY ts DESC, id DESC LIMIT 1", (path,)).fetchone()
+    if event == "deleted":
+        if not last or last[2] == "deleted":
+            return None
+        cur = con.execute("INSERT INTO versions(path, ts, hash, chash, size, event) VALUES(?,?,?,?,?,?)",
+                          (path, time.time(), last[0], last[1], 0, "deleted"))
+        con.commit()
+        return cur.lastrowid
+    try:
+        data = p.read_bytes()
+    except OSError:
+        return None
+    h = hashlib.sha1(data).hexdigest()
+    ch = content_hash(data.decode("utf-8", errors="replace"))
+    if last and last[2] != "deleted" and (last[0] == h or last[1] == ch):
+        return None  # unchanged, or only the automatic Related section changed
+    _store_obj(data)
+    cur = con.execute("INSERT INTO versions(path, ts, hash, chash, size, event) VALUES(?,?,?,?,?,?)",
+                      (path, time.time(), h, ch, len(data), "restored" if last and last[2] == "deleted" else
+                       ("created" if not last else event)))
+    con.commit()
+    return cur.lastrowid
+
+
+def history_scan() -> int:
+    """Notice new, changed and deleted notes since last time. Returns versions saved."""
+    con = hdb()
+    seen = dict(con.execute("SELECT path, mtime FROM seen"))
+    now_paths, saved = set(), 0
+    for p in all_notes():
+        r = rel(p)
+        now_paths.add(r)
+        try:
+            m = p.stat().st_mtime
+        except OSError:
+            continue
+        if seen.get(r) == m:
+            continue
+        if snapshot(r):
+            saved += 1
+        con.execute("INSERT OR REPLACE INTO seen VALUES(?,?)", (r, m))
+    for r in set(seen) - now_paths:
+        if snapshot(r, "deleted"):
+            saved += 1
+        con.execute("DELETE FROM seen WHERE path=?", (r,))
+    con.commit()
+    return saved
+
+
+def _diffstat(a: str, b: str) -> tuple[int, int]:
+    import difflib
+    add = rem = 0
+    for line in difflib.ndiff(a.splitlines(), b.splitlines()):
+        if line.startswith("+ "):
+            add += 1
+        elif line.startswith("- "):
+            rem += 1
+    return add, rem
+
+
+def list_versions(path: str, limit: int = 100) -> list[dict]:
+    rows = hdb().execute("SELECT id, ts, hash, size, event FROM versions WHERE path=? ORDER BY ts DESC, id DESC LIMIT ?",
+                         (path, limit)).fetchall()
+    out, newer = [], None
+    texts = {}
+    load = lambda h: texts.setdefault(h, _load_obj(h).decode("utf-8", errors="replace"))
+    for i, (vid, ts, h, size, event) in enumerate(rows):
+        older = rows[i + 1][2] if i + 1 < len(rows) else None
+        try:
+            add, rem = _diffstat(load(older) if older else "", load(h)) if event != "deleted" else (0, 0)
+        except OSError:
+            add = rem = 0
+        out.append({"id": vid, "ts": ts, "event": event, "size": size, "added": add, "removed": rem})
+    return out
+
+
+def version_info(vid: int) -> tuple[str, str, str]:
+    row = hdb().execute("SELECT path, hash, event FROM versions WHERE id=?", (vid,)).fetchone()
+    if not row:
+        raise ApiError(404, "no such version")
+    return row[0], _load_obj(row[1]).decode("utf-8", errors="replace"), row[2]
+
+
+def version_diff(vid: int) -> dict:
+    """How this version differs from the note as it is now."""
+    import difflib
+    path, old, _ = version_info(vid)
+    try:
+        cur = (VAULT / path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        cur = ""
+    lines = list(difflib.unified_diff(cur.splitlines(), old.splitlines(), "now", "this version", lineterm="", n=2))[2:]
+    return {"path": path, "text": old, "diff": lines, "same": not lines}
+
+
+def restore_version(vid: int) -> str:
+    path, text, _ = version_info(vid)
+    p = safe_path(path)
+    if p.exists():
+        snapshot(path)  # keep what's there now, so restoring can be undone
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write_raw(p, text)
+    snapshot(path, "restored")
+    return path
+
+
+def deleted_notes(limit: int = 200) -> list[dict]:
+    con = hdb()
+    rows = con.execute("""SELECT v.path, v.ts, v.id, (SELECT id FROM versions w WHERE w.path=v.path AND w.event!='deleted'
+                          ORDER BY w.ts DESC, w.id DESC LIMIT 1) FROM versions v
+                          WHERE v.id = (SELECT id FROM versions x WHERE x.path=v.path ORDER BY x.ts DESC, x.id DESC LIMIT 1)
+                          AND v.event='deleted' ORDER BY v.ts DESC LIMIT ?""", (limit,)).fetchall()
+    out = []
+    for path, ts, _, last_good in rows:
+        if (VAULT / path).exists() or not last_good:
+            continue
+        _, text, _ = version_info(last_good)
+        out.append({"path": path, "title": title_of(text, Path(path)), "deleted": ts, "version": last_good,
+                    "level": text_level(text, path)})
+    return out
+
+
+def prune_history() -> int:
+    """Keep every version for 30 days, then one a day for a year, then one a week."""
+    con = hdb()
+    now_ts, drop = time.time(), []
+    for (path,) in con.execute("SELECT DISTINCT path FROM versions").fetchall():
+        keep_bucket = set()
+        for vid, ts, event in con.execute("SELECT id, ts, event FROM versions WHERE path=? ORDER BY ts DESC", (path,)).fetchall():
+            age = now_ts - ts
+            if age < 30 * 86400 or event == "deleted":
+                continue
+            bucket = ("d", int(ts // 86400)) if age < 365 * 86400 else ("w", int(ts // (7 * 86400)))
+            if bucket in keep_bucket:
+                drop.append(vid)
+            else:
+                keep_bucket.add(bucket)
+    for i in range(0, len(drop), 500):
+        chunk = drop[i:i + 500]
+        con.execute(f"DELETE FROM versions WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+    con.commit()
+    used = {h for (h,) in con.execute("SELECT DISTINCT hash FROM versions")}
+    for f in (HISTORY_DIR / "objects").glob("*/*.gz"):
+        if f.parent.name + f.name[:-3] not in used:
+            f.unlink(missing_ok=True)
+    return len(drop)
+
+
+# ---------------------------------------------------------------- backups
+
+def do_backup(dest: str | None = None) -> Path:
+    """A dated .tar.gz of the whole brain (notes, attachments, Obsidian settings, history)."""
+    import tarfile
+    target = Path(dest or BACKUP_DIR or (VAULT.parent / "brain-backups")).expanduser()
+    if VAULT == target or VAULT in target.parents:
+        raise RuntimeError("the backup folder can't be inside the brain folder")
+    target.mkdir(parents=True, exist_ok=True)
+    name = f"brain-{now():%Y-%m-%d-%H%M}.tar.gz"
+    tmp = target / (name + ".part")
+    skip = {".brain", "__pycache__", ".git"}
+    with tarfile.open(tmp, "w:gz") as tar:
+        def keep(info):
+            parts = Path(info.name).parts
+            return None if any(x in skip for x in parts[1:]) else info
+        tar.add(VAULT, arcname="brain", filter=keep)
+    final = target / name
+    os.replace(tmp, final)
+    prune_backups(target)
+    hdb().execute("INSERT OR REPLACE INTO jobs VALUES('backup', ?, ?)", (time.time(), str(final)))
+    hdb().commit()
+    return final
+
+
+def prune_backups(target: Path, daily: int = 14, weekly: int = 8) -> None:
+    files = sorted(target.glob("brain-*.tar.gz"), reverse=True)
+    keep, days, weeks = set(), set(), set()
+    for f in files:
+        m = re.match(r"brain-(\d{4}-\d{2}-\d{2})", f.name)
+        if not m:
+            continue
+        d = dt.date.fromisoformat(m.group(1))
+        if len(days) < daily and d not in days:
+            days.add(d); keep.add(f)
+        elif len(weeks) < weekly and d.isocalendar()[:2] not in weeks:
+            weeks.add(d.isocalendar()[:2]); keep.add(f)
+    for f in files:
+        if f not in keep:
+            f.unlink(missing_ok=True)
+
+
+def last_job(name: str) -> tuple[float, str] | None:
+    row = hdb().execute("SELECT last, info FROM jobs WHERE name=?", (name,)).fetchone()
+    return (row[0], row[1]) if row else None
+
+
+# ---------------------------------------------------------------- share to brain
+
+def fetch_page(url: str) -> dict:
+    """Title, description and some text of a web page (for shared links)."""
+    import html as htmllib
+    if not re.match(r"https?://", url, re.I):
+        return {}
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (brain note-taker)", "Accept": "text/html,*/*"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        if "html" not in (r.headers.get("Content-Type") or "html"):
+            return {}
+        raw = r.read(2_000_000).decode(r.headers.get_content_charset() or "utf-8", errors="replace")
+    meta = lambda *names: next((htmllib.unescape(m.group(1)).strip() for n in names for m in
+                                [re.search(r'<meta[^>]+(?:property|name)=["\']%s["\'][^>]+content=["\']([^"\']*)' % re.escape(n), raw, re.I)
+                                 or re.search(r'<meta[^>]+content=["\']([^"\']*)["\'][^>]+(?:property|name)=["\']%s["\']' % re.escape(n), raw, re.I)] if m), "")
+    t = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
+    body = re.sub(r"(?is)<(script|style|nav|header|footer|noscript|svg)[^>]*>.*?</\1>", " ", raw)
+    text = re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"(?s)<[^>]+>", " ", body))).strip()
+    return {"title": meta("og:title") or (htmllib.unescape(re.sub(r"\s+", " ", t.group(1))).strip() if t else ""),
+            "description": meta("og:description", "description"), "text": text[:6000]}
+
+
+def save_attachment(name: str, data_b64: str, folder: str = "attachments") -> str:
+    import base64
+    data = base64.b64decode(data_b64.split(",", 1)[-1])
+    stem, ext = os.path.splitext(os.path.basename(name or "file"))
+    p = VAULT / folder / f"{now():%Y-%m-%d-%H%M%S}-{slugify(stem, 40)}{ext.lower()[:8]}"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    return rel(p)
+
+
+def save_share(title: str = "", text: str = "", url: str = "", file: dict | None = None, privacy=None) -> Path:
+    """Something shared from a phone or browser: a link, text, or a photo/file. Lands in the inbox."""
+    text, url, title = (text or "").strip(), (url or "").strip(), (title or "").strip()
+    if not url:  # many apps put the link inside the text
+        m = re.search(r"https?://\S+", text)
+        if m:
+            url = m.group(0).rstrip(").,")
+            text = text.replace(m.group(0), "").strip()
+    attach = save_attachment(file["name"], file["data"]) if file and file.get("data") else ""
+    label = title or (text.splitlines()[0][:80] if text else "") or (re.sub(r"^https?://(www\.)?", "", url).split("/")[0] if url else "") or "Shared"
+    body = "\n\n".join(x for x in [f"<{url}>" if url else "", text, f"![[{attach}]]" if attach else ""] if x)
+    with _lock:
+        p = write_new("inbox", label, body, ["shared"], privacy)
+        if url:  # remember the source in the frontmatter, for Obsidian's Properties
+            t = read_raw(p)
+            write_raw(p, t.replace("\n---\n", f"\nsource: {url}\n---\n", 1))
+    if url or len(text) > 200:
+        threading.Thread(target=enrich_share, args=(rel(p), url), daemon=True).start()
+    return p
+
+
+def enrich_share(path: str, url: str) -> None:
+    """Add the page's description, an AI summary and tags to a shared note (in the background)."""
+    log = lambda m: print(f"[brain] {m}", file=sys.stderr, flush=True)
+    page = {}
+    if url:
+        try:
+            page = fetch_page(url)
+        except Exception as e:
+            log(f"couldn't fetch {url}: {e}")
+    note_text = read_raw(VAULT / path)
+    summary, tags, better_title = "", [], ""
+    try:
+        material = "\n".join(x for x in [f"URL: {url}", f"Page title: {page.get('title', '')}",
+                                          f"Description: {page.get('description', '')}", f"Page text: {page.get('text', '')[:4000]}",
+                                          f"What the user shared: {RELATED_RE.sub('', note_text)[:2000]}"] if x.split(': ', 1)[-1])
+        answer = chat_complete([
+            {"role": "system", "content": "You file things into a personal notes app. Reply with JSON only."},
+            {"role": "user", "content": material + '\n\nReturn {"title": short title (max 8 words), "summary": 2-4 sentence '
+                                                   'summary, "tags": 1-4 lowercase single-word tags}.'}], max_tokens=400)
+        data = json_from(answer) or {}
+        summary, tags, better_title = str(data.get("summary", "")).strip(), data.get("tags") or [], str(data.get("title", "")).strip()
+    except Exception as e:
+        log(f"no AI summary for {path}: {e}")
+    if not summary:
+        summary = page.get("description", "")
+    if not (summary or page.get("title") or tags):
+        return
+    with _lock:
+        t = read_raw(VAULT / path)
+        if page.get("title") or better_title:
+            nice = (better_title or page["title"])[:90].replace("\n", " ")
+            # replace the placeholder heading/title (the domain or link) with the real one
+            t = re.sub(r"^title: .*$", f"title: {nice}", t, count=1, flags=re.M)
+            t = re.sub(r"^# .*$", f"# {nice}", t, count=1, flags=re.M)
+        clean = [slugify(str(x), 24) for x in tags if str(x).strip()][:4]
+        if clean:
+            t = re.sub(r"^tags: \[(.*)\]$", lambda m: "tags: [" + ", ".join(dict.fromkeys([*filter(None, m.group(1).split(", ")), *clean])) + "]",
+                       t, count=1, flags=re.M)
+        if summary and "## Summary" not in t:
+            t = t.rstrip("\n") + f"\n\n## Summary\n\n{summary}\n"
+        write_raw(VAULT / path, t)
+
+
+# ---------------------------------------------------------------- voice notes
+
+AUDIO_EXT = {".m4a", ".mp3", ".wav", ".webm", ".ogg", ".oga", ".opus", ".aac", ".flac", ".3gp", ".mp4"}
+
+
+def stt_backends() -> list[str]:
+    return [u for u in (STT_PC_URL, STT_URL) if u]
+
+
+def transcribe(p: Path) -> str:
+    """Speech to text with a local Whisper server (OpenAI-compatible /audio/transcriptions)."""
+    import uuid
+    last = None
+    for base in stt_backends():
+        boundary = "brain" + uuid.uuid4().hex
+        data = p.read_bytes()
+        parts = [f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{STT_MODEL}\r\n".encode(),
+                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n".encode(),
+                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{p.name}\"\r\n"
+                 f"Content-Type: application/octet-stream\r\n\r\n".encode() + data + b"\r\n",
+                 f"--{boundary}--\r\n".encode()]
+        req = urllib.request.Request(base + "/audio/transcriptions", b"".join(parts),
+                                     {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        try:
+            with urllib.request.urlopen(req, timeout=900) as r:
+                return (json.loads(r.read()).get("text") or "").strip()
+        except Exception as e:
+            last = e
+    raise RuntimeError(f"no speech-to-text server answered ({last})" if last else "no speech-to-text server is set up")
+
+
+def audio_files():
+    for root, dirs, files in os.walk(VAULT):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS]
+        for f in files:
+            if os.path.splitext(f)[1].lower() in AUDIO_EXT:
+                yield Path(root) / f
+
+
+def notes_embedding(name: str) -> list[Path]:
+    hits = []
+    for p in all_notes():
+        try:
+            if name in p.read_text(encoding="utf-8", errors="replace"):
+                hits.append(p)
+        except OSError:
+            pass
+    return hits
+
+
+def voice_scan(log=None) -> int:
+    """Transcribe new recordings in the vault. Returns how many were done."""
+    if not stt_backends():
+        return 0
+    con, done = hdb(), 0
+    known = {p: (st, n) for p, st, n in con.execute("SELECT path, status, tries FROM audio")}
+    for p in audio_files():
+        r = rel(p)
+        st = known.get(r)
+        if st and (st[0] == "done" or (st[0] == "error" and st[1] >= 5)):
+            continue
+        try:
+            age = time.time() - p.stat().st_mtime
+        except OSError:
+            continue
+        if age < 15:  # still being written or synced
+            continue
+        try:
+            text = transcribe(p)
+            note = attach_transcript(p, text)
+            con.execute("INSERT OR REPLACE INTO audio VALUES(?,?,?,?,?)", (r, "done", (st[1] if st else 0) + 1, note, time.time()))
+            done += 1
+            if log:
+                log(f"transcribed {r} → {note}")
+        except Exception as e:
+            con.execute("INSERT OR REPLACE INTO audio VALUES(?,?,?,?,?)", (r, "error", (st[1] if st else 0) + 1, str(e)[:300], time.time()))
+            if log:
+                log(f"couldn't transcribe {r}: {e}")
+        con.commit()
+    return done
+
+
+def attach_transcript(audio: Path, text: str) -> str:
+    """Put the transcript where it belongs: under the recording in the note that embeds it
+    (Obsidian's recorder does that), or in a new inbox note."""
+    text = text.strip() or "(no speech found)"
+    embedders = [p for p in notes_embedding(audio.name) if not is_app_file(p.parent, p.name, False)]
+    if len(embedders) == 1:
+        p = embedders[0]
+        with _lock:
+            t = read_raw(p)
+            nl = "\r\n" if "\r\n" in t else "\n"
+            lines = t.split(nl)
+            for i, line in enumerate(lines):
+                if audio.name in line and "Transcript" not in (lines[i + 1] if i + 1 < len(lines) else ""):
+                    quote = [f"> [!quote]- Transcript"] + [f"> {x}" for x in text.splitlines() or [text]]
+                    lines[i + 1:i + 1] = quote
+                    write_raw(p, nl.join(lines))
+                    break
+        return rel(p)
+    words = " ".join(text.split()[:7])
+    body = f"![[{rel(audio)}]]\n\n{text}\n"
+    todos, summary = [], ""
+    try:  # tidy up with the AI if it's around: a title, a summary, and any to-dos that were said out loud
+        data = json_from(chat_complete([
+            {"role": "system", "content": "You turn voice memos into notes. Reply with JSON only."},
+            {"role": "user", "content": f"Voice memo transcript:\n{text[:6000]}\n\nReturn {{\"title\": max 7 words, "
+                                        f"\"summary\": one sentence or empty if the memo is short, \"todos\": [only things the "
+                                        f"speaker explicitly says they need to do, as short imperatives]}}."}], max_tokens=400)) or {}
+        words = str(data.get("title") or words)[:70]
+        summary = str(data.get("summary") or "").strip()
+        todos = [str(x).strip() for x in (data.get("todos") or []) if str(x).strip()][:10]
+    except Exception:
+        pass
+    if summary:
+        body += f"\n## Summary\n\n{summary}\n"
+    if todos:
+        body += "\n## To-dos\n\n" + "\n".join(f"- [ ] {x}" for x in todos) + "\n"
+    with _lock:
+        p = write_new("inbox", f"🎙 {words}", body, ["voice"])
+    return rel(p)
+
+
+# ---------------------------------------------------------------- automatic memories
+
+def suggest_memories(messages: list[dict], sources: list[str] | None = None) -> list[dict]:
+    """Facts about the user worth remembering, taken from a conversation. Nothing is saved here."""
+    import difflib
+    convo = "\n".join(f"{'USER' if m.get('role') == 'user' else 'AI'}: {str(m.get('content', ''))[:1500]}"
+                      for m in messages[-16:] if m.get("role") in ("user", "assistant") and m.get("content"))
+    if "USER:" not in convo:
+        return []
+    titles = dict(reindex().execute("SELECT path, title FROM docs"))
+    existing = [titles.get(p, "") for p in do_recent(200, "memory") if titles.get(p)]
+    answer = chat_complete([
+        {"role": "system", "content": "You maintain a short list of lasting facts about a person. Reply with a JSON array only."},
+        {"role": "user", "content": f"Conversation:\n{convo[-8000:]}\n\nAlready known:\n" + "\n".join(f"- {e}" for e in existing[:60]) +
+         "\n\nList up to 5 NEW lasting facts the USER stated about themselves (preferences, devices, people, plans, decisions). "
+         "Not things the AI said, not one-off questions, nothing already known. Short third-person sentences like "
+         "\"Has an iPhone 11\". Return [] if there are none."}], max_tokens=400)
+    items = json_from(answer)
+    if not isinstance(items, list):
+        return []
+    lv = levels(reindex())
+    privacy = "local" if any(lv.get(s, 0) >= LOCAL for s in (sources or [])) else "normal"
+    known = [e.lower() for e in existing]
+    out = []
+    for it in items[:5]:
+        fact = str(it.get("fact") if isinstance(it, dict) else it).strip().strip("-• ")
+        f = fact.lower().rstrip(".")
+        if len(f) < 4 or any(f in k or k in f or difflib.SequenceMatcher(None, f, k).ratio() > 0.8 for k in known):
+            continue
+        known.append(fact.lower())
+        out.append({"text": fact, "privacy": privacy})
+    return out
+
+
+# ---------------------------------------------------------------- weekly AI digest
+
+def missed_connections(paths: list[str], limit: int = 5) -> list[tuple[str, str, float]]:
+    """Pairs of similar notes that aren't linked to each other at all."""
+    con = reindex()
+    vecs = load_vectors(con)
+    lm = link_map(con)
+    linked = set()
+    for src, dst in con.execute("SELECT src, dst FROM links"):
+        d = resolve(lm, dst)
+        if d:
+            linked |= {(src, d), (d, src)}
+    pairs = {}
+    for p, hits in neighbours(vecs, [p for p in paths if p in vecs], 6, LINK_MIN).items():
+        for q, sc in hits:
+            if (p, q) not in linked and tuple(sorted((p, q))) not in pairs:
+                pairs[tuple(sorted((p, q)))] = sc
+    return sorted(((a, b, sc) for (a, b), sc in pairs.items()), key=lambda x: -x[2])[:limit]
+
+
+def make_digest(offset: int = 0, use_ai: bool = True) -> Path:
+    """This week in your brain: what you worked on, open loops, connections, a suggested focus."""
+    r = week_review(offset)
+    con = reindex()
+    lv = levels(con)
+    titles = dict(con.execute("SELECT path, title FROM docs"))
+    start, end = r["start"], r["end"]
+    touched = []
+    for p in all_notes():
+        rp = rel(p)
+        if lv.get(rp, 0) >= PRIVATE or rp.startswith("notes/chats/") or rp.endswith(("-digest.md", "-review.md")):
+            continue
+        day = dt.date.fromtimestamp(p.stat().st_mtime).isoformat()
+        if start <= day <= end:
+            touched.append(rp)
+    touched.sort(key=lambda x: -(VAULT / x).stat().st_mtime)
+    link = lambda pth: f"[[{pth[:-3]}|{titles.get(pth, Path(pth).stem)}]]"
+    done = [t for t in r["done"] if lv.get(t["path"], 0) < PRIVATE]
+    overdue = [t for t in r["overdue"] if lv.get(t["path"], 0) < PRIVATE]
+    pairs = missed_connections(touched[:40])
+    used_levels = [lv.get(x, 0) for x in touched[:25]] + [lv.get(t["path"], 0) for t in done + overdue]
+    facts = [f"Week: {start} to {end}", f"Tasks finished: " + ("; ".join(t["text"] for t in done) or "none"),
+             f"Overdue: " + ("; ".join(t["text"] for t in overdue) or "none"),
+             f"Open tasks in total: {r['open']}", f"Journal days: {len(r['journal_days'])}/7",
+             f"Inbox notes waiting: {len([p for p in titles if p.startswith('inbox/')])}"]
+    notes_block, budget = [], 9000
+    for pth in touched[:25]:
+        snip = read_snippet(pth, 500).replace("\n", " ")
+        if budget - len(snip) < 0:
+            break
+        budget -= len(snip)
+        notes_block.append(f"- {link(pth)}: {snip}")
+    pair_lines = [f"- {link(a)} ↔ {link(b)}" for a, b, _ in pairs]
+    ai_text = ""
+    if use_ai:
+        try:
+            ai_text = chat_complete([
+                {"role": "system", "content": "You write a short, warm, practical weekly digest of someone's personal notes. "
+                                              "Use Markdown. Keep [[links]] exactly as given. No preamble."},
+                {"role": "user", "content": "\n".join(facts) + "\n\nNotes touched this week:\n" + "\n".join(notes_block) +
+                 "\n\nSimilar notes that aren't linked yet:\n" + ("\n".join(pair_lines) or "none") +
+                 "\n\nWrite these sections: '## What you worked on' (3-6 bullets, with links), '## Open loops' "
+                 "(overdue tasks, unsorted inbox, unfinished threads), '## Connections worth a look' (from the similar "
+                 "notes, say why they might belong together), '## Focus for next week' (3 bullets)."}],
+                max_tokens=1200)
+        except Exception as e:
+            ai_text = ""
+            print(f"[brain] digest without AI: {e}", file=sys.stderr, flush=True)
+    body = ai_text or "\n".join(
+        ["## What you worked on", ""] + ([f"- {link(p)}" for p in touched[:12]] or ["- (nothing this week)"]) +
+        ["", "## Open loops", ""] + ([f"- {t['text']} ({link(t['path'])})" for t in overdue] or ["- nothing overdue"]) +
+        ["", "## Connections worth a look", ""] + (pair_lines or ["- none spotted"]) +
+        ["", f"_Finished {len(done)} tasks · journal {len(r['journal_days'])}/7 days. (AI was offline, so this is the short version.)_"])
+    p = VAULT / "journal" / f"{r['week']}-digest.md"
+    if p.exists() and not is_generated(p):
+        p = VAULT / "journal" / f"{r['week']}-digest-{now():%H%M}.md"
+    head = frontmatter(title=f"Weekly digest {r['week']}", created=now().isoformat(timespec="seconds"), tags=["digest"],
+                       private="local" if LOCAL in used_levels else None)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(head.replace("---\n", "---\n" + GENERATED + "\n", 1) + f"\n# Week {r['week'].split('-W')[1]} digest\n\n"
+                 f"{start} → {end}\n\n{body.strip()}\n", encoding="utf-8")
+    hdb().execute("INSERT OR REPLACE INTO jobs VALUES('digest', ?, ?)", (time.time(), rel(p)))
+    hdb().commit()
+    return p
+
+
+# ---------------------------------------------------------------- scheduler
+
+def _due(hhmm: str, last: float | None, min_gap_h: float) -> bool:
+    try:
+        h, m = (int(x) for x in hhmm.split(":"))
+    except ValueError:
+        h, m = 3, 30
+    t = now()
+    today_at = t.replace(hour=h, minute=m, second=0, microsecond=0)
+    return t >= today_at and (last is None or time.time() - last > min_gap_h * 3600) and \
+        (last is None or dt.datetime.fromtimestamp(last).astimezone() < today_at)
+
+
+def housekeeping_worker(interval: int = 20) -> None:
+    """History every 20 s, voice notes, nightly backup and pruning, Sunday digest."""
+    log = lambda m: print(f"[brain] {m}", file=sys.stderr, flush=True)
+    errors = {}
+
+    def run(name, fn):
+        try:
+            fn()
+            errors.pop(name, None)
+        except Exception as e:
+            if errors.get(name) != str(e):
+                log(f"{name}: {e}")
+                errors[name] = str(e)
+                worker_status(**{f"{name}_error": str(e)})
+    while True:
+        run("history", history_scan)
+        run("voice", lambda: voice_scan(log))
+        last = last_job("backup")
+        if _due(BACKUP_TIME, last[0] if last else None, 20):
+            run("backup", lambda: log(f"backup saved: {do_backup()}"))
+            run("prune", prune_history)
+        last = last_job("digest")
+        days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+        if DIGEST_DAY in days and now().weekday() == days.index(DIGEST_DAY) and _due(DIGEST_TIME, last[0] if last else None, 24):
+            run("digest", lambda: log(f"weekly digest: {make_digest()}"))
+        time.sleep(interval)
+
+
 # ---------------------------------------------------------------- weekly review
 
 def week_review(offset: int = 0) -> dict:
@@ -1655,6 +2364,42 @@ def doctor() -> list[dict]:
     if WOL_MAC:
         valid = len(re.sub(r"[^0-9a-fA-F]", "", WOL_MAC)) == 12
         add("Wake PC", "ok" if valid else "fail", f"{WOL_MAC} via {WOL_BROADCAST}", "" if valid else "BRAIN_WOL_MAC isn't a valid MAC address.")
+    try:
+        versions = hdb().execute("SELECT COUNT(*) FROM versions").fetchone()[0]
+        size = sum(f.stat().st_size for f in (HISTORY_DIR / "objects").glob("*/*.gz")) / 2**20
+        add("Version history", "ok", f"{versions} versions saved ({size:.1f} MB)")
+    except Exception as e:
+        add("Version history", "fail", str(e), "The brain can't write its history folder; check folder permissions.")
+    b = last_job("backup")
+    target = BACKUP_DIR or str(VAULT.parent / "brain-backups")
+    if not b:
+        add("Backups", "warn", f"no backup yet (daily at {BACKUP_TIME} to {target})", "Or make one now from the Status page.")
+    else:
+        age = (time.time() - b[0]) / 3600
+        add("Backups", "ok" if age < 36 else "warn", f"last one {age:.0f} h ago: {b[1]}",
+            "" if age < 36 else "Backups have stopped. Is the backup drive plugged in?")
+    if not BACKUP_DIR:
+        add("Backup drive", "warn", "backups go to the same disk as your notes",
+            "Plug in a USB drive and re-run install.sh to back up there, so a disk failure can't take both.")
+    if stt_backends():
+        ok_any = False
+        for u in stt_backends():
+            try:
+                http_get_json(u + "/models", timeout=3); ok_any = True
+            except urllib.error.HTTPError:
+                ok_any = True  # it answers; not every server lists models
+            except Exception:
+                pass
+        failed = hdb().execute("SELECT COUNT(*) FROM audio WHERE status='error'").fetchone()[0]
+        add("Voice notes", "ok" if ok_any else "warn", ("speech-to-text reachable" if ok_any else "speech-to-text server not reachable") +
+            (f" · {failed} recording(s) failed" if failed else ""),
+            "" if ok_any else "Is the brain-whisper container running? sudo docker ps")
+    else:
+        add("Voice notes", "warn", "off", "Re-run install.sh and turn on voice notes to transcribe recordings.")
+    err = worker_status().get("digest_error")
+    d = last_job("digest")
+    add("Weekly digest", "warn" if err else "ok",
+        (f"last: {d[1]}" if d else f"first one on {DIGEST_DAY.title()} at {DIGEST_TIME}") + (f" · error: {err}" if err else ""))
     add("Version", "ok", f"brain {VERSION}, Python {sys.version.split()[0]}")
     return out
 
@@ -1756,11 +2501,15 @@ def call_tool(name: str, a: dict, level: int = PUBLIC) -> str:
         return redact_links(text, hidden_from(reindex(), level), reindex()) if level < OWNER else text
     if name == "write_note":
         p = guard(safe_path(a["path"]))
+        if p.exists():
+            snapshot(rel(p))  # so an AI's change can always be undone from History
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(a["content"], encoding="utf-8")
         return f"Saved {rel(p)}"
     if name == "append_note":
         p = guard(safe_path(a["path"]))
+        if p.exists():
+            snapshot(rel(p))
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a", encoding="utf-8") as fh:
             fh.write("\n" + a["content"].rstrip() + "\n")
@@ -1986,6 +2735,8 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             threading.Thread(target=today_worker, daemon=True).start()
         except OSError as e:
             print(f"[brain] Obsidian setup skipped: {e}", file=sys.stderr)
+    ensure_ignores()
+    threading.Thread(target=housekeeping_worker, daemon=True).start()
     if OLLAMA:
         threading.Thread(target=embed_worker, daemon=True).start()
     else:
@@ -2035,6 +2786,12 @@ def main() -> None:
     s = sub.add_parser("task", help="add a task")
     s.add_argument("text", nargs="+"); s.add_argument("--due", help="YYYY-MM-DD")
     sub.add_parser("doctor", help="check that every part of the brain works")
+    s = sub.add_parser("history", help="list saved versions of a note (or restore one with --restore ID)")
+    s.add_argument("path", nargs="?"); s.add_argument("--restore", type=int); s.add_argument("--deleted", action="store_true")
+    s = sub.add_parser("backup", help="make a backup archive now")
+    s.add_argument("--to", help="folder to write it to (default: $BRAIN_BACKUP_DIR)")
+    sub.add_parser("digest", help="write this week's digest now")
+    s = sub.add_parser("transcribe", help="transcribe new voice recordings now (needs $BRAIN_STT_URL)")
     sub.add_parser("obsidian", help="set the folder up for Obsidian (never overwrites your settings)")
     sub.add_parser("today", help=f"write {TODAY_NOTE} (the Today page as a note, for Obsidian)")
     sub.add_parser("where", help="print the vault path")
@@ -2103,6 +2860,22 @@ def main() -> None:
         print("Open this folder in Obsidian: Open folder as vault → " + str(VAULT))
     elif a.cmd == "today":
         print(f"{TODAY_NOTE} " + ("updated" if write_today_note() else "already up to date"))
+    elif a.cmd == "history":
+        history_scan()
+        if a.restore:
+            print("restored " + restore_version(a.restore))
+        elif a.deleted or not a.path:
+            for d in deleted_notes():
+                print(f"{dt.datetime.fromtimestamp(d['deleted']):%Y-%m-%d %H:%M}  {d['path']}   (restore: brain.py history --restore {d['version']})")
+        else:
+            for v in list_versions(rel(safe_path(a.path))):
+                print(f"#{v['id']:<6} {dt.datetime.fromtimestamp(v['ts']):%Y-%m-%d %H:%M}  {v['event']:<8} +{v['added']} -{v['removed']}")
+    elif a.cmd == "backup":
+        print(do_backup(a.to))
+    elif a.cmd == "digest":
+        print(make_digest())
+    elif a.cmd == "transcribe":
+        print(f"transcribed {voice_scan(print)} recordings")
     elif a.cmd == "doctor":
         icons = {"ok": "\033[32m✔\033[0m", "warn": "\033[33m!\033[0m", "fail": "\033[31m✘\033[0m"}
         checks = doctor()

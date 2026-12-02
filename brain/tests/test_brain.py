@@ -48,16 +48,39 @@ class FakeAI(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/v1/models":
             return self._json(200, {"data": [{"id": "fake-model"}]})
+        if self.path == "/page":  # a web page someone shares from their phone
+            html = (b'<html><head><title>Raw title</title><meta property="og:title" content="How Solar Feeders Work">'
+                    b'<meta name="description" content="A guide to solar bird feeders."></head><body><p>Long text.</p></body></html>')
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html))); self.end_headers(); self.wfile.write(html)
+            return
         self._json(404, {})
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        body = {} if self.path.endswith("/transcriptions") else json.loads(raw)
         if self.path == "/api/show":
             return self._json(200, {})
         if self.path == "/api/embed":
             if any("POISON" in t for t in body["input"]):  # imitate a note Ollama can't process
                 return self._json(500, {"error": "can't embed this"})
             return self._json(200, {"embeddings": [fake_vec(t) for t in body["input"]]})
+        if self.path == "/v1/audio/transcriptions":
+            return self._json(200, {"text": "Remind me to buy milk tomorrow and call the vet."})
+        if self.path == "/v1/chat/completions" and body.get("stream") is False:
+            CHAT_LOG.append(body)
+            prompt = json.dumps(body["messages"])
+            if "personal notes app" in prompt:
+                answer = 'Sure! {"title": "Solar feeder guide", "summary": "How solar bird feeders work.", "tags": ["garden", "Solar"]}'
+            elif "voice memos" in prompt:
+                answer = '{"title": "Errands", "summary": "", "todos": ["Buy milk", "Call the vet"]}'
+            elif "lasting facts" in prompt:
+                answer = '["Has an iPhone 11", "Prefers short answers"]'
+            elif "weekly digest" in prompt:
+                answer = "<think>hmm</think>## What you worked on\n- The garden [[notes/garden|Garden]]"
+            else:
+                answer = "ok"
+            return self._json(200, {"choices": [{"message": {"content": answer}}]})
         if self.path == "/v1/chat/completions":
             CHAT_LOG.append(body)
             self.send_response(200)
@@ -210,6 +233,183 @@ class TestObsidian(VaultTest):
         write(self.vault, "notes/trip.md", "# Trip\nWhat do I have to pack? I have no idea.")
         hits = [h["path"] for h in b.search("what do I have for a GPU", mode="keyword")]
         self.assertEqual(hits, ["notes/gpu.md"])
+
+
+# ------------------------------------------------------------------ history, backups, share, voice, memories, digest
+
+
+class TestHistory(VaultTest):
+    def test_versions_diff_restore(self):
+        b = self.brain
+        p = write(self.vault, "notes/plan.md", "# Plan\nfirst draft\n")
+        b.history_scan()
+        p.write_text("# Plan\nsecond draft\nmore\n"); os.utime(p, (time.time() + 5, time.time() + 5))
+        b.history_scan()
+        vs = b.list_versions("notes/plan.md")
+        self.assertEqual([v["event"] for v in vs], ["changed", "created"])
+        self.assertEqual((vs[0]["added"], vs[0]["removed"]), (2, 1))
+        d = b.version_diff(vs[1]["id"])
+        self.assertIn("first draft", d["text"])
+        self.assertTrue(any(l.startswith("+first draft") for l in d["diff"]))
+        b.restore_version(vs[1]["id"])
+        self.assertEqual(p.read_text(), "# Plan\nfirst draft\n")
+        self.assertEqual(b.list_versions("notes/plan.md")[0]["event"], "restored")  # and restoring can be undone too
+
+    def test_related_only_changes_are_not_versions(self):
+        b = self.brain
+        p = write(self.vault, "notes/a.md", "# A\ntext\n")
+        b.history_scan()
+        p.write_text("# A\ntext\n\n<!-- brain:related -->\n## Related\n- [[b]]\n<!-- /brain:related -->\n")
+        os.utime(p, (time.time() + 5, time.time() + 5))
+        b.history_scan()
+        self.assertEqual(len(b.list_versions("notes/a.md")), 1)
+
+    def test_deleted_notes_can_be_restored(self):
+        b = self.brain
+        p = write(self.vault, "notes/gone.md", "# Gone\nimportant\n")
+        b.history_scan()
+        p.unlink()
+        b.history_scan()
+        gone = b.deleted_notes()
+        self.assertEqual([g["path"] for g in gone], ["notes/gone.md"])
+        b.restore_version(gone[0]["version"])
+        self.assertIn("important", p.read_text())
+        self.assertEqual(b.deleted_notes(), [])
+
+    def test_ai_overwrites_can_be_undone(self):
+        b = self.brain
+        write(self.vault, "notes/x.md", "# X\nmine\n")
+        b.call_tool("write_note", {"path": "notes/x.md", "content": "# X\nAI rewrote this"}, b.PUBLIC)
+        old = [v for v in b.list_versions("notes/x.md") if "mine" in b.version_info(v["id"])[1]]
+        self.assertTrue(old, "the version before the AI's change was saved")
+
+    def test_prune_keeps_recent_and_thins_old(self):
+        b = self.brain
+        con = b.hdb()
+        h = b._store_obj(b"x")
+        day = 86400
+        for age_days in (1, 2, 40, 40.1, 40.2, 400, 401):
+            con.execute("INSERT INTO versions(path, ts, hash, chash, size, event) VALUES(?,?,?,?,?,?)",
+                        ("notes/p.md", time.time() - age_days * day, h, "c", 1, "changed"))
+        con.commit()
+        b.prune_history()
+        left = sorted(round((time.time() - ts) / day) for (ts,) in con.execute("SELECT ts FROM versions"))
+        self.assertEqual(left[:2], [1, 2])          # recent: all kept
+        self.assertEqual(left.count(40), 1)          # 40 days old: one per day
+        self.assertLessEqual(len(left), 5)
+
+    def test_history_and_index_stay_off_phones(self):
+        (self.vault / ".stignore").write_text(".brain\n")  # from an older version
+        self.brain.ensure_ignores()
+        lines = (self.vault / ".stignore").read_text().split()
+        self.assertIn(".brain-history", lines)
+        self.assertEqual(lines.count(".brain"), 1)
+
+
+class TestBackups(VaultTest):
+    def test_backup_contents_and_rotation(self):
+        import tarfile
+        b = self.brain
+        write(self.vault, "notes/a.md", "# A")
+        out = Path(tempfile.mkdtemp())
+        try:
+            arc = b.do_backup(str(out))
+            names = tarfile.open(arc).getnames()
+            self.assertIn("brain/notes/a.md", names)
+            self.assertFalse(any("/.brain/" in n for n in names))       # the index is rebuilt, not backed up
+            for i in range(30):                                          # rotation
+                (out / f"brain-{(b.now().date() - __import__('datetime').timedelta(days=i + 1)).isoformat()}-0330.tar.gz").write_bytes(b"x")
+            b.prune_backups(out)
+            self.assertLessEqual(len(list(out.glob("brain-*.tar.gz"))), 22)
+            self.assertTrue(arc.exists())
+            with self.assertRaises(RuntimeError):
+                b.do_backup(str(self.vault / "inside"))
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+
+class TestShareVoiceMemoriesDigest(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_NAS_MODEL": "fake-model", "BRAIN_STT_URL": AI_URL + "/v1"}
+
+    def wait_for(self, cond, secs=5):
+        end = time.time() + secs
+        while time.time() < end:
+            if cond():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_share_link_gets_title_summary_tags(self):
+        b = self.brain
+        p = b.save_share(text=f"look at this {AI_URL}/page")
+        self.assertTrue(self.wait_for(lambda: "## Summary" in p.read_text()))
+        t = p.read_text()
+        self.assertIn("# Solar feeder guide", t)
+        self.assertIn("How solar bird feeders work.", t)
+        self.assertIn("tags: [shared, garden, solar]", t)
+        self.assertIn(f"source: {AI_URL}/page", t)
+        self.assertTrue(p.name.startswith(b.now().date().isoformat()) and p.parent.name == "inbox")
+
+    def test_share_photo(self):
+        import base64
+        b = self.brain
+        p = b.save_share(title="Receipt", file={"name": "IMG 1.JPG", "data": base64.b64encode(b"jpegdata").decode()})
+        att = next((self.vault / "attachments").glob("*.jpg"))
+        self.assertEqual(att.read_bytes(), b"jpegdata")
+        self.assertIn(f"![[attachments/{att.name}]]", p.read_text())
+
+    def test_voice_memo_becomes_note_with_todos(self):
+        b = self.brain
+        a = self.vault / "attachments" / "memo.m4a"
+        a.parent.mkdir(); a.write_bytes(b"audio")
+        os.utime(a, (time.time() - 60, time.time() - 60))
+        self.assertEqual(b.voice_scan(), 1)
+        note = next((self.vault / "inbox").glob("*errands*.md")).read_text()
+        self.assertIn("![[attachments/memo.m4a]]", note)
+        self.assertIn("Remind me to buy milk", note)
+        self.assertIn("- [ ] Buy milk", note)
+        self.assertEqual(b.voice_scan(), 0)  # never transcribed twice
+
+    def test_obsidian_recording_gets_transcript_in_place(self):
+        b = self.brain
+        a = self.vault / "attachments" / "Recording 20261202.webm"
+        a.parent.mkdir(); a.write_bytes(b"audio")
+        os.utime(a, (time.time() - 60, time.time() - 60))
+        n = write(self.vault, "journal/2026-12-02.md", "# Today\n\n![[Recording 20261202.webm]]\n\nmore text\n")
+        b.voice_scan()
+        t = n.read_text()
+        self.assertIn("![[Recording 20261202.webm]]\n> [!quote]- Transcript\n> Remind me to buy milk", t)
+        self.assertIn("more text", t)
+        self.assertFalse((self.vault / "inbox").exists() and list((self.vault / "inbox").glob("*.md")))
+
+    def test_memory_suggestions_skip_known_facts(self):
+        b = self.brain
+        b.do_remember("Prefers short answers")
+        write(self.vault, "notes/bank.md", "---\nprivate: local\n---\n# Bank\n")
+        s = b.suggest_memories([{"role": "user", "content": "I have an iPhone 11"}, {"role": "assistant", "content": "Nice"}])
+        self.assertEqual(s, [{"text": "Has an iPhone 11", "privacy": "normal"}])
+        s = b.suggest_memories([{"role": "user", "content": "money?"}], sources=["notes/bank.md"])
+        self.assertEqual(s[0]["privacy"], "local")  # learned from a 🏠 note → stays local
+
+    def test_weekly_digest(self):
+        b = self.brain
+        write(self.vault, "notes/garden.md", "# Garden\ntomatoes")
+        write(self.vault, "notes/diary.md", "---\nprivate: true\n---\n# Diary\nsecret flamingo")
+        p = b.make_digest()
+        t = p.read_text()
+        self.assertIn("## What you worked on", t)
+        self.assertNotIn("<think>", t)
+        prompt = json.dumps(CHAT_LOG[-1]["messages"])
+        self.assertIn("Garden", prompt)
+        self.assertNotIn("flamingo", prompt)   # 🔒 private notes never go to the AI
+        self.assertIn("journal/", b.rel(p))
+
+    def test_digest_without_ai(self):
+        b = load_brain(self.vault)
+        write(self.vault, "notes/garden.md", "# Garden\ntomatoes")
+        t = b.make_digest().read_text()
+        self.assertIn("AI was offline", t)
+        self.assertIn("[[notes/garden|Garden]]", t)
 
 
 # ------------------------------------------------------------------ privacy
