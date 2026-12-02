@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14161a">
+<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>Brain</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -18,16 +19,16 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #14161a; --panel: #1b1e23; --panel-2: #22262c; --text: #e6e7ea; --muted: #949aa3;
-    --border: #2c3037; --accent: #9d8df5; --accent-soft: #2b2745; --danger: #e5675f; --ok: #5cc28a;
-    --code: #23272e; --shadow: 0 8px 30px rgba(0,0,0,.5);
+    --bg: #000000; --panel: #0b0b0c; --panel-2: #151517; --text: #e6e7ea; --muted: #949aa3;
+    --border: #232326; --accent: #9d8df5; --accent-soft: #1f1b36; --danger: #e5675f; --ok: #5cc28a;
+    --code: #121214; --shadow: 0 8px 30px rgba(0,0,0,.8);
     --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #14161a; --panel: #1b1e23; --panel-2: #22262c; --text: #e6e7ea; --muted: #949aa3;
-  --border: #2c3037; --accent: #9d8df5; --accent-soft: #2b2745; --danger: #e5675f; --ok: #5cc28a;
-  --code: #23272e; --shadow: 0 8px 30px rgba(0,0,0,.5);
+  --bg: #000000; --panel: #0b0b0c; --panel-2: #151517; --text: #e6e7ea; --muted: #949aa3;
+  --border: #232326; --accent: #9d8df5; --accent-soft: #1f1b36; --danger: #e5675f; --ok: #5cc28a;
+  --code: #121214; --shadow: 0 8px 30px rgba(0,0,0,.8);
   --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
 }
 * { box-sizing: border-box; }
