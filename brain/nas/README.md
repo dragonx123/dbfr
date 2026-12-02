@@ -279,6 +279,15 @@ Give a task a date **and a time** to be reminded: `- [ ] Call the vet 📅 2026-
 
 Turn on **web search** in the installer. It starts SearXNG on the NAS: a private search engine with no account or tracking. In Brain Chat, press **🌐** to let the AI look things up (news, people, prices, "who is this character?"). It cites the links it used. With 🌐 off, answers come only from your notes. The AI writes the search words; your notes themselves are never sent anywhere.
 
+## Live data and your own APIs (🔌 Connections)
+
+Brain Chat can look things up while it answers. Open **🔌 Connections** in the side menu:
+
+- **Built in, no key needed:** 🌦 weather and 7-day forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko). Set your **home town** for "what's the weather?", and it's added to your morning briefing too.
+- **Your APIs:** add any service with a key (presets for Home Assistant, NewsAPI and OpenWeatherMap, or any JSON API). Describe what it's for, e.g. "Football scores: GET /matches?date=YYYY-MM-DD", and the AI uses it when it fits. **Test** checks it works.
+
+Your keys stay on the NAS (`.brain/connections.json`, readable only by the brain): they're never shown again, never synced, and never given to the AI, which can only read (GET) from the address you entered. The AI only sends what it looks up (a city, "USD to EUR"), never your notes. Your home town is used on the NAS and isn't told to cloud AIs like Claude. Turn it all off with the switch at the top.
+
 ## Your chats
 
 Every Brain Chat is kept on the NAS after each answer, so you can reopen it on any device: **🕘 Chats** in the web app, or **Chats** / "Brain: Open a past chat" in Obsidian. **🗑** deletes a chat for good. Chats are not notes: they don't sync, aren't searched, and aren't in backups. Use **Save to brain** to keep one as a note.

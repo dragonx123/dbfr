@@ -630,7 +630,7 @@ function renderSidebar() {
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
   $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>
-    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a><a href="#import" class="${S.view === "import" ? "on" : ""}" title="Import notes">📥</a><a href="#look" title="Appearance: theme and colour">🎨</a></div>` +
+    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a><a href="#import" class="${S.view === "import" ? "on" : ""}" title="Import notes">📥</a><a href="#connections" class="${S.view === "connections" ? "on" : ""}" title="Connections: weather and your own APIs">🔌</a><a href="#look" title="Appearance: theme and colour">🎨</a></div>` +
     order.filter(f => groups[f]).map(f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
         <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
@@ -1475,7 +1475,7 @@ async function showStatus() {
     <p class="sub">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to look at` : "Everything is working 🎉"} · <a href="#status" id="recheck">check again</a></p>
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
       <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}</div></div>`).join("")}</div>
-    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="backupNow">💾 Back up now</button><a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a></div>
+    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="backupNow">💾 Back up now</button><a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
     ${S.info.reminders ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🔔 Phone reminders</b>
       <p class="hint" style="margin:6px 0 10px">On each phone: install the free <b>ntfy</b> app → ＋ → <i>Use another server</i>: <code>http://&lt;NAS Tailscale IP&gt;:8090</code> → topic <code>${esc(S.info.ntfy_topic || "")}</code>. Give a task a date and a ⏰ time to get a reminder, plus a morning briefing each day.</p>
       <div class="row" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn" id="testNotify">🔔 Test reminder</button><button class="btn" id="briefNow">🌅 Send today's briefing now</button></div></div>` : ""}
@@ -1663,6 +1663,92 @@ function showLook() {
     $("#lookDone").onclick = closeModal;
   };
   modal(`<div class="box"></div>`, paint);
+}
+
+/* ------------------------------------------------------------------ connections */
+const API_PRESETS = {
+  custom: { name: "", base: "https://", header: "Authorization", prefix: "Bearer", desc: "" },
+  homeassistant: { name: "Home Assistant", base: "http://homeassistant.local:8123/api", header: "Authorization", prefix: "Bearer",
+    desc: "Smart home: GET /states lists every device; /states/<entity_id> reads one (e.g. sensor.living_room_temperature)",
+    help: "In Home Assistant: your profile → Security → Long-lived access tokens → Create token." },
+  newsapi: { name: "NewsAPI", base: "https://newsapi.org/v2", header: "X-Api-Key", prefix: "",
+    desc: "News headlines: GET /top-headlines?country=us or /everything?q=topic&sortBy=publishedAt",
+    help: "Free key at newsapi.org (100 requests a day)." },
+  openweather: { name: "OpenWeatherMap", base: "https://api.openweathermap.org/data/2.5", header: "?", param: "appid", prefix: "",
+    desc: "Weather alerts and air quality: GET /air_pollution?lat=..&lon=..", help: "Only if you want air quality; normal weather needs no key." },
+};
+async function showConnections() {
+  S.view = "connections"; S.current = null; setRight(false); renderSidebar();
+  let C; try { C = await api("GET", "connections"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  if (S.view !== "connections") return;
+  const paint = () => {
+    $("#content").innerHTML = `<div class="list"><h2>🔌 Connections</h2>
+      <p class="sub">Live information your AI can look up while it answers: weather, money, and services you connect with an API key.</p>
+      <div class="card" style="padding:14px 16px">
+        <label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="liveOn" ${C.live ? "checked" : ""}> Let Brain Chat use live data</label>
+        <p class="hint" style="margin:4px 0 0">Built in, no key needed: 🌦 weather and forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko). The AI sends only what it looks up, like a city name or “USD to EUR”, never your notes.</p></div>
+      <div class="card" style="padding:14px 16px;margin-top:12px"><div class="look-label">🏠 Home, for the weather</div>
+        <form class="quick" id="placeForm" style="margin-top:6px"><input type="text" id="place" placeholder="Your town, e.g. Leeds" value=""><button class="btn primary">Save</button></form>
+        <p class="hint" style="margin:6px 0 0">${C.location ? `Set to <b>${esc(C.location.name)}</b>. Your morning briefing includes its weather.` : "Not set yet."}
+          ${C.location ? ` <a href="#" id="placeClear">Remove</a>` : ""}</p>
+        <div class="seg" style="margin:10px 0 0">${[["metric", "°C · km/h"], ["imperial", "°F · mph"]].map(([v, l]) => `<button class="btn ${C.units === v ? "active" : ""}" data-u="${v}">${l}</button>`).join("")}</div>
+        <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="liveTest">Try it</button></div><div class="hint" id="liveOut" style="white-space:pre-wrap"></div></div>
+      <h3 style="margin:22px 0 6px">Your APIs</h3>
+      <p class="hint" style="margin-top:0">Connect any web service with a key: your smart home, news, sports, anything with a JSON API. The key stays on your NAS: it's never shown again, never synced, and never given to the AI. The AI can only <b>read</b> (GET) from the address you enter.</p>
+      ${C.apis.map(a => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <b style="flex:1">${esc(a.name)}</b><span class="hint">${a.has_key ? "🔑 key saved" : "no key"}</span>
+          <button class="btn" data-test="${esc(a.id)}">Test</button><button class="btn" data-edit="${esc(a.id)}">Edit</button><button class="btn ghost" data-del="${esc(a.id)}" title="Remove">🗑</button></div>
+          <div class="hint">${esc(a.base)}${a.desc ? " · " + esc(a.desc) : ""}</div><div class="hint" id="out-${esc(a.id)}" style="white-space:pre-wrap"></div></div>`).join("") || `<p class="empty">None yet.</p>`}
+      <div class="row" style="justify-content:flex-start"><button class="btn primary" id="addApi">${ICON.plus} Add an API</button></div></div>`;
+    const put = async body => { try { C = await api("PUT", "connections", body); paint(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
+    $("#liveOn").onchange = e => put({ live: e.target.checked });
+    $("#placeForm").onsubmit = e => { e.preventDefault(); const v = $("#place").value.trim(); if (v) put({ place: v }); };
+    $("#placeClear") && ($("#placeClear").onclick = e => { e.preventDefault(); put({ place: "" }); });
+    $("#content").querySelectorAll("[data-u]").forEach(b => b.onclick = () => put({ units: b.dataset.u }));
+    $("#liveTest").onclick = async () => { $("#liveOut").textContent = "Checking…"; try { const r = await api("POST", "connections/test", {}); $("#liveOut").textContent = r.result; } catch (e) { $("#liveOut").textContent = e.message; } };
+    $("#addApi").onclick = () => editApi(null);
+    $("#content").querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editApi(C.apis.find(a => a.id === b.dataset.edit)));
+    $("#content").querySelectorAll("[data-test]").forEach(b => b.onclick = async () => {
+      const out = $("#out-" + b.dataset.test); out.textContent = "Testing…";
+      try { const r = await api("POST", "connections/test", { id: b.dataset.test }); out.textContent = (r.ok ? "✅ " : "❌ ") + r.result; } catch (e) { out.textContent = e.message; }
+    });
+    $("#content").querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!confirm("Remove this connection and its saved key?")) return;
+      try { C = await api("DELETE", "connections/api?" + q({ id: b.dataset.del })); paint(); } catch (e) { if (e.message !== "auth") toast(e.message); }
+    });
+  };
+  const editApi = a => {
+    const form = preset => {
+      const p = a || API_PRESETS[preset];
+      modal(`<h3>${a ? "Edit " + esc(a.name) : "Add an API"}</h3>
+        ${a ? "" : `<div class="seg">${Object.entries({ custom: "Any API", homeassistant: "Home Assistant", newsapi: "NewsAPI", openweather: "OpenWeatherMap" }).map(([k, l]) => `<button class="btn ${k === preset ? "active" : ""}" data-p="${k}">${l}</button>`).join("")}</div>`}
+        ${API_PRESETS[preset]?.help && !a ? `<p class="hint">💡 ${esc(API_PRESETS[preset].help)}</p>` : ""}
+        <input class="field" id="apiName" placeholder="Name, e.g. My weather station" value="${esc(p.name)}">
+        <input class="field" id="apiBase" placeholder="Address, e.g. https://api.example.com/v1" value="${esc(p.base)}">
+        <textarea class="field" id="apiDesc" style="min-height:70px" placeholder="What it's for and how to use it (the AI reads this), e.g. 'Football scores: GET /matches?date=YYYY-MM-DD'">${esc(p.desc || "")}</textarea>
+        <input class="field" id="apiKey" type="password" autocomplete="off" placeholder="${a?.has_key ? "Key saved. Type a new one to replace it" : "API key or token (optional)"}">
+        <details style="margin-bottom:10px"><summary class="hint">How the key is sent</summary>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <label class="hint">Header <input class="field" id="apiHeader" style="margin:4px 0;width:170px" value="${esc(p.header || "Authorization")}"></label>
+          <label class="hint">Before the key <input class="field" id="apiPrefix" style="margin:4px 0;width:110px" value="${esc(p.prefix ?? "")}"></label>
+          <label class="hint">or in the address as <input class="field" id="apiParam" style="margin:4px 0;width:110px" placeholder="e.g. apikey" value="${esc(p.param || "")}"></label></div>
+          <p class="hint">Most APIs: header <code>Authorization</code> with <code>Bearer</code>. Some want a header like <code>X-Api-Key</code>, or <code>?apikey=…</code> in the address (fill in the last box).</p></details>
+        <div class="row"><button class="btn" id="apiCancel">Cancel</button><button class="btn primary" id="apiSave">Save</button></div>`, m => {
+        m.querySelectorAll("[data-p]").forEach(b => b.onclick = () => form(b.dataset.p));
+        $("#apiCancel").onclick = closeModal;
+        $("#apiSave").onclick = async () => {
+          const param = $("#apiParam").value.trim();
+          const body = { id: a?.id, name: $("#apiName").value.trim(), base: $("#apiBase").value.trim(), desc: $("#apiDesc").value.trim(),
+            header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param };
+          const key = $("#apiKey").value.trim(); if (key) body.key = key;
+          try { C = await api("POST", "connections/api", body); closeModal(); paint(); toast("Saved. Press Test to check it works"); }
+          catch (e) { if (e.message !== "auth") toast(e.message); }
+        };
+      });
+    };
+    form("custom");
+  };
+  paint();
 }
 
 /* ------------------------------------------------------------------ import */
@@ -1960,7 +2046,9 @@ async function sendChat() {
           ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
             remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`,
             web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
-            list_tasks: `☑ Looked at your tasks` }[ev.name] || `🛠️ ${esc(ev.name)}`);
+            list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
+            exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
+            call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
         else if (ev.type === "error") ai.error = ev.message;
@@ -1996,6 +2084,7 @@ async function route() {
   if (k === "deleted") return showDeleted();
   if (k === "review") return showReview();
   if (k === "import") return showImport();
+  if (k === "connections") return showConnections();
   if (k === "look") { history.replaceState(null, "", location.pathname); home(); return showLook(); }
   if (k === "new") { home(); return newNote(v); }
   home();

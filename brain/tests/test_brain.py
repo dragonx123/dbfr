@@ -51,6 +51,26 @@ class FakeAI(BaseHTTPRequestHandler):
             SEARCH_LOG.append(q["q"][0])
             return self._json(200, {"results": [{"title": "Natsu Dragneel", "url": "https://example.org/natsu",
                                                  "content": "Natsu is the main character of Fairy Tail."}]})
+        if self.path.startswith("/v1/search?"):  # Open-Meteo geocoding
+            return self._json(200, {"results": [{"name": "Leeds", "admin1": "England", "country": "United Kingdom",
+                                                 "latitude": 53.79648, "longitude": -1.54785}]})
+        if self.path.startswith("/v1/forecast?"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            LIVE_LOG.append(q)
+            return self._json(200, {"current": {"time": "2026-12-02T10:00", "temperature_2m": 6.1, "apparent_temperature": 3.2,
+                                                "relative_humidity_2m": 81, "precipitation": 0.2, "weather_code": 61, "wind_speed_10m": 14},
+                                    "daily": {"time": ["2026-12-02"], "weather_code": [61], "temperature_2m_max": [8.4],
+                                              "temperature_2m_min": [3.9], "precipitation_probability_max": [70],
+                                              "sunrise": ["2026-12-02T07:58"], "sunset": ["2026-12-02T15:44"]}})
+        if self.path.startswith("/latest?"):  # Frankfurter
+            return self._json(200, {"amount": 10.0, "base": "USD", "date": "2026-12-01", "rates": {"EUR": 9.21}})
+        if self.path.startswith("/api/v3/simple/price?"):
+            return self._json(200, {"bitcoin": {"usd": 101234, "usd_24h_change": 2.5}})
+        if self.path.startswith("/ha/"):  # a user's own API (Home Assistant style)
+            LIVE_LOG.append({"path": self.path, "auth": self.headers.get("Authorization")})
+            if self.headers.get("Authorization") != "Bearer secret-ha":
+                return self._json(401, {"message": "no"})
+            return self._json(200, {"state": "21.5", "entity_id": "sensor.living_room"})
         if self.path == "/v1/health":
             return self._json(200, {"healthy": True})
         if self.path == "/v1/models":
@@ -123,6 +143,7 @@ def start_server(handler):
 
 
 SEARCH_LOG: list[str] = []
+LIVE_LOG: list = []
 NTFY_LOG: list[dict] = []
 AI_SERVER, AI_URL = start_server(FakeAI)
 
@@ -1094,6 +1115,65 @@ class TestChatsImportReminders(VaultTest):
         info = b.web_api("GET", "info", {}, {})
         self.assertTrue(info["web_search"])
         self.assertFalse(info["reminders"])
+
+
+class TestConnections(VaultTest):
+    def live_brain(self):
+        return load_brain(self.vault, BRAIN_WEATHER_URL=AI_URL, BRAIN_GEOCODE_URL=AI_URL, BRAIN_FX_URL=AI_URL,
+                          BRAIN_CRYPTO_URL=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+
+    def test_weather_location_and_units(self):
+        b = self.live_brain()
+        self.assertIn("No home location", b.run_live_tool("get_weather", {}))
+        out = b.web_api("PUT", "connections", {}, {"place": "leeds", "units": "imperial"})
+        self.assertEqual(out["location"]["name"], "Leeds, England, United Kingdom")
+        LIVE_LOG.clear()
+        w = b.run_live_tool("get_weather", {"days": 3})
+        self.assertIn("light rain", w)
+        self.assertIn("°F", w)
+        self.assertEqual(LIVE_LOG[-1]["temperature_unit"], ["fahrenheit"])
+        self.assertEqual(LIVE_LOG[-1]["forecast_days"], ["3"])
+        self.assertNotIn("Leeds", json.dumps(b.live_tools()))  # the home town isn't told to the AI (or Claude)
+        self.assertTrue(b.weather_line().startswith("🌦 Leeds: light rain"))
+
+    def test_rates_crypto_and_off_switch(self):
+        b = self.live_brain()
+        self.assertIn("9.21 EUR", b.run_live_tool("exchange_rate", {"base": "usd", "to": "eur", "amount": 10}))
+        self.assertIn("+2.5%", b.run_live_tool("crypto_price", {"coins": "Bitcoin"}))
+        names = {t["name"] for t in b.chat_tools()}
+        self.assertTrue({"get_weather", "exchange_rate", "crypto_price"} <= names)
+        self.assertNotIn("call_api", names)                       # no own APIs yet
+        b.web_api("PUT", "connections", {}, {"live": False})
+        self.assertFalse({"get_weather"} & {t["name"] for t in b.chat_tools()})
+
+    def test_own_api_key_is_used_but_never_shown(self):
+        b = self.live_brain()
+        b.web_api("POST", "connections/api", {}, {"name": "Home Assistant", "base": AI_URL + "/ha/api", "key": "secret-ha",
+                                                   "prefix": "Bearer", "desc": "smart home sensors"})
+        pub = b.web_api("GET", "connections", {}, {})
+        self.assertEqual(pub["apis"][0]["id"], "home-assistant")
+        self.assertTrue(pub["apis"][0]["has_key"])
+        self.assertNotIn("secret-ha", json.dumps(pub))            # the key never goes back to the browser
+        self.assertNotIn("secret-ha", json.dumps(b.live_tools()))  # nor to the AI
+        out = b.run_live_tool("call_api", {"name": "home-assistant", "path": "/states/sensor.living_room"})
+        self.assertIn("21.5", out)
+        self.assertEqual(LIVE_LOG[-1]["path"], "/ha/api/states/sensor.living_room")
+        for bad in ("http://evil.example/x", "../../admin", "//evil.example"):
+            self.assertIn("isn't allowed", b.run_live_tool("call_api", {"name": "home-assistant", "path": bad}))
+        b.web_api("POST", "connections/api", {}, {"id": "home-assistant", "name": "Home Assistant", "base": AI_URL + "/ha/api"})
+        self.assertIn("21.5", b.call_api("home-assistant", "states"))   # editing without a key keeps the old one
+        self.assertTrue(b.web_api("POST", "connections/test", {}, {"id": "home-assistant"})["ok"])
+        self.assertTrue(oct((self.vault / ".brain/connections.json").stat().st_mode).endswith("600"))
+        b.web_api("DELETE", "connections/api", {"id": ["home-assistant"]}, {})
+        self.assertEqual(b.web_api("GET", "connections", {}, {})["apis"], [])
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "connections/api", {}, {"name": "x", "base": "ftp://nope"})
+
+    def test_chat_can_use_live_tools(self):
+        b = self.live_brain()
+        CHAT_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "weather?"}], "auto"))
+        self.assertIn("get_weather", [t["function"]["name"] for t in CHAT_LOG[-1]["tools"]])
 
 
 if __name__ == "__main__":

@@ -67,6 +67,12 @@ NTFY_TOKEN = os.environ.get("BRAIN_NTFY_TOKEN", "")
 BRIEFING_TIME = os.environ.get("BRAIN_BRIEFING_TIME", "08:00")   # morning briefing on your phone; "off" = none
 PUBLIC_URL = os.environ.get("BRAIN_PUBLIC_URL", "").rstrip("/")   # opened when you tap a notification
 CHATS_DIR = Path(os.environ.get("BRAIN_CHATS_DIR", VAULT / ".brain" / "chats")).expanduser()
+# Live data for Brain Chat (🔌 Connections). Free services that need no key; overridable for testing.
+WEATHER_URL = os.environ.get("BRAIN_WEATHER_URL", "https://api.open-meteo.com").rstrip("/")
+GEOCODE_URL = os.environ.get("BRAIN_GEOCODE_URL", "https://geocoding-api.open-meteo.com").rstrip("/")
+FX_URL = os.environ.get("BRAIN_FX_URL", "https://api.frankfurter.app").rstrip("/")
+CRYPTO_URL = os.environ.get("BRAIN_CRYPTO_URL", "https://api.coingecko.com").rstrip("/")
+CONN_FILE = VAULT / ".brain" / "connections.json"   # your API keys: on the NAS only, never synced
 # Claude (cloud, optional): needs ANTHROPIC_API_KEY. Claude only ever sees normal notes (cloud clearance).
 CLAUDE_MODELS = [m.strip() for m in os.environ.get("BRAIN_CLAUDE_MODELS", "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5").split(",") if m.strip()]
 CLAUDE_NAMES = {"claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-haiku-5-5": "Claude Haiku 5.5"}
@@ -850,6 +856,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return chat_status()
     if route == "chat/save" and method == "POST":
         return {"path": rel(save_chat(body.get("messages", []), body.get("title")))}
+    if route.startswith("connections"):
+        return conn_api(method, route, body, q)
     if route == "chats" and method == "GET":
         return {"chats": list_chats()}
     if route == "chats/one" and method == "GET":
@@ -889,7 +897,7 @@ WEB_TOOL = {"name": "web_search",
 
 
 def chat_tools(web: bool = False) -> list[dict]:
-    return [t for t in TOOLS if t["name"] in CHAT_TOOLS] + ([WEB_TOOL] if web and SEARCH_URL else [])
+    return [t for t in TOOLS if t["name"] in CHAT_TOOLS] + ([WEB_TOOL] if web and SEARCH_URL else []) + live_tools()
 
 
 def web_search(query: str, limit: int = 6) -> str:
@@ -912,6 +920,8 @@ def web_search(query: str, limit: int = 6) -> str:
 def run_chat_tool(name: str, args: dict, level: int, web: bool) -> str:
     if name == "web_search" and web and SEARCH_URL:
         return web_search(str(args.get("query", "")))
+    if name in {t["name"] for t in live_tools()}:
+        return run_live_tool(name, args)
     if name not in CHAT_TOOLS:
         return f"Tool {name} is not available here."
     with _lock:
@@ -1233,7 +1243,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False):
 
 def _tool_input_ok(name: str, args) -> bool:
     """Tool inputs stream eagerly, so check them against the tool's schema before running."""
-    spec = next((t for t in TOOLS + [WEB_TOOL] if t["name"] == name), None)
+    spec = next((t for t in TOOLS + [WEB_TOOL] + live_tools() if t["name"] == name), None)
     if not spec or not isinstance(args, dict):
         return False
     props = spec["inputSchema"].get("properties", {})
@@ -2567,6 +2577,256 @@ def housekeeping_worker(interval: int = 20) -> None:
         time.sleep(interval)
 
 
+# ---------------------------------------------------------------- connections: live data and your own APIs
+
+WEATHER_CODES = {0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
+                 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "freezing drizzle",
+                 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain",
+                 71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains", 80: "light showers", 81: "showers",
+                 82: "heavy showers", 85: "snow showers", 86: "heavy snow showers", 95: "thunderstorm",
+                 96: "thunderstorm with hail", 99: "thunderstorm with heavy hail"}
+API_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,30}")
+HEADER_RE = re.compile(r"[A-Za-z0-9-]{1,40}")
+_conn_lock = threading.Lock()
+
+
+def load_conn() -> dict:
+    try:
+        c = json.loads(CONN_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        c = {}
+    c.setdefault("live", True)
+    c.setdefault("units", "metric")
+    c.setdefault("location", None)
+    c.setdefault("apis", [])
+    return c
+
+
+def save_conn(c: dict) -> None:
+    CONN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONN_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(c, indent=1), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(CONN_FILE)
+
+
+def public_conn() -> dict:
+    """Connections for the web app: keys are never sent back, only whether one is saved."""
+    c = load_conn()
+    return {"live": c["live"], "units": c["units"], "location": c["location"],
+            "apis": [{k: v for k, v in a.items() if k != "key"} | {"has_key": bool(a.get("key"))} for a in c["apis"]]}
+
+
+def get_json(url: str, headers: dict | None = None, timeout: float = 12):
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "brain/" + VERSION, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read(1_000_000)
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw.decode("utf-8", errors="replace")
+
+
+def geocode(place: str) -> dict:
+    data = get_json(GEOCODE_URL + "/v1/search?" + urllib.parse.urlencode({"name": place[:100], "count": 1, "language": "en"}))
+    hits = (data or {}).get("results") or []
+    if not hits:
+        raise ValueError(f"Couldn't find a place called {place!r}.")
+    h = hits[0]
+    name = ", ".join(x for x in (h.get("name"), h.get("admin1"), h.get("country")) if x)
+    return {"name": name, "lat": round(float(h["latitude"]), 4), "lon": round(float(h["longitude"]), 4)}
+
+
+def weather(place: str = "", days: int = 1) -> str:
+    c = load_conn()
+    loc = geocode(place) if place.strip() else c["location"]
+    if not loc:
+        return "No home location is set. Ask the user for a place, or they can set one in 🔌 Connections."
+    days = max(1, min(int(days or 1), 7))
+    imperial = c["units"] == "imperial"
+    q = {"latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "forecast_days": days,
+         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
+         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"}
+    if imperial:
+        q.update(temperature_unit="fahrenheit", wind_speed_unit="mph", precipitation_unit="inch")
+    d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode(q))
+    t, w, pr = ("°F", "mph", "in") if imperial else ("°C", "km/h", "mm")
+    cur = d.get("current", {})
+    lines = [f"Weather for {loc['name']} (now {cur.get('time', '').replace('T', ' ')}):",
+             f"Now: {WEATHER_CODES.get(cur.get('weather_code'), 'unknown')}, {cur.get('temperature_2m')}{t} "
+             f"(feels like {cur.get('apparent_temperature')}{t}), humidity {cur.get('relative_humidity_2m')}%, "
+             f"wind {cur.get('wind_speed_10m')} {w}, precipitation {cur.get('precipitation')} {pr}"]
+    dl = d.get("daily", {})
+    for i, day in enumerate(dl.get("time", [])):
+        g = lambda k: (dl.get(k) or [None] * (i + 1))[i]
+        lines.append(f"{day}: {WEATHER_CODES.get(g('weather_code'), 'unknown')}, {g('temperature_2m_min')}–{g('temperature_2m_max')}{t}, "
+                     f"rain chance {g('precipitation_probability_max')}%, sunrise {str(g('sunrise'))[-5:]}, sunset {str(g('sunset'))[-5:]}")
+    return "\n".join(lines)
+
+
+def weather_line() -> str:
+    """One line for the morning briefing, e.g. '🌦 Leeds: light rain, 4–9°C, rain chance 70%'."""
+    c = load_conn()
+    if not c["location"] or not c["live"]:
+        return ""
+    try:
+        d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode({
+            "latitude": c["location"]["lat"], "longitude": c["location"]["lon"], "timezone": "auto", "forecast_days": 1,
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            **({"temperature_unit": "fahrenheit"} if c["units"] == "imperial" else {})}), timeout=8)["daily"]
+        t = "°F" if c["units"] == "imperial" else "°C"
+        return (f"🌦 {c['location']['name'].split(',')[0]}: {WEATHER_CODES.get(d['weather_code'][0], '?')}, "
+                f"{round(d['temperature_2m_min'][0])}–{round(d['temperature_2m_max'][0])}{t}, "
+                f"rain chance {d['precipitation_probability_max'][0]}%")
+    except Exception:
+        return ""
+
+
+def exchange_rate(base: str, to: str, amount: float = 1) -> str:
+    base, to = base.strip().upper()[:3], ",".join(x.strip().upper()[:3] for x in to.split(",") if x.strip())
+    d = get_json(FX_URL + "/latest?" + urllib.parse.urlencode({"from": base, "to": to, "amount": amount or 1}))
+    rates = ", ".join(f"{v} {k}" for k, v in (d.get("rates") or {}).items())
+    return f"{d.get('amount', amount)} {base} = {rates} (rates from {d.get('date', 'today')}, European Central Bank)" if rates \
+        else f"No rate found for {base} → {to}."
+
+
+def crypto_price(coins: str, currency: str = "usd") -> str:
+    ids = ",".join(x.strip().lower().replace(" ", "-") for x in coins.split(",") if x.strip())[:200]
+    cur = (currency or "usd").strip().lower()[:5]
+    d = get_json(CRYPTO_URL + "/api/v3/simple/price?" + urllib.parse.urlencode(
+        {"ids": ids, "vs_currencies": cur, "include_24hr_change": "true"}))
+    out = [f"{k}: {v.get(cur)} {cur.upper()} ({v.get(cur + '_24h_change', 0):+.1f}% in 24 h)" for k, v in (d or {}).items() if cur in v]
+    return "\n".join(out) or f"No prices found for {coins}. Use CoinGecko ids like bitcoin, ethereum, solana."
+
+
+def call_api(name: str, path: str = "", params: dict | None = None) -> str:
+    """GET from one of the user's own APIs, with its key added. Only under the base address they saved."""
+    a = next((x for x in load_conn()["apis"] if x["id"] == name or x["name"].lower() == str(name).lower()), None)
+    if not a:
+        return f"No connection called {name!r}."
+    path = str(path or "").strip()
+    if "://" in path or ".." in path or path.startswith("//") or any(ch in path for ch in "\r\n"):
+        return "That path isn't allowed: give a path under the connection's address, like /states."
+    url = a["base"].rstrip("/") + ("/" + path.lstrip("/") if path else "")
+    if params:
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode({str(k): str(v) for k, v in params.items()})
+    if urllib.parse.urlparse(url).netloc != urllib.parse.urlparse(a["base"]).netloc:
+        return "That address isn't allowed."
+    headers = {}
+    if a.get("key"):
+        if a.get("header") == "?":   # the key goes in the address, e.g. ?apikey=…
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode({a.get("param") or "apikey": a["key"]})
+        else:
+            headers[a.get("header") or "Authorization"] = ((a.get("prefix") or "").strip() + " " + a["key"]).strip()
+    try:
+        d = get_json(url, headers, timeout=15)
+    except urllib.error.HTTPError as e:
+        return f"{a['name']} answered with error {e.code}: {e.read(300).decode(errors='replace')}"
+    text = d if isinstance(d, str) else json.dumps(d, ensure_ascii=False)
+    return text[:6000] + (" …(cut short)" if len(text) > 6000 else "")
+
+
+def live_tools() -> list[dict]:
+    c = load_conn()
+    if not c["live"]:
+        return []
+    tools = [
+        {"name": "get_weather", "description": "Current weather and forecast (up to 7 days). Leave place empty for the user's home"
+                                               + ("" if c["location"] else " (not set yet: ask the user for a place)") + ".",
+         "inputSchema": {"type": "object", "properties": {"place": {"type": "string", "description": "City, optional"},
+                                                           "days": {"type": "integer", "description": "1-7, default 1"}}}},
+        {"name": "exchange_rate", "description": "Today's currency exchange rates, e.g. from USD to EUR,GBP.",
+         "inputSchema": {"type": "object", "properties": {"base": {"type": "string", "description": "3-letter code, e.g. USD"},
+                                                           "to": {"type": "string", "description": "one or more codes, comma separated"},
+                                                           "amount": {"type": "number"}}, "required": ["base", "to"]}},
+        {"name": "crypto_price", "description": "Live cryptocurrency prices and 24 h change.",
+         "inputSchema": {"type": "object", "properties": {"coins": {"type": "string", "description": "CoinGecko ids, e.g. bitcoin,ethereum"},
+                                                           "currency": {"type": "string", "description": "e.g. usd, eur"}}, "required": ["coins"]}},
+    ]
+    if c["apis"]:
+        listing = "; ".join(f"{a['id']}: {a.get('desc') or a['name']} (base {a['base']})" for a in c["apis"])
+        tools.append({"name": "call_api", "description": "Read data from one of the user's own connected services (a GET request). "
+                                                        "Available: " + listing,
+                      "inputSchema": {"type": "object", "properties": {
+                          "name": {"type": "string", "description": "the connection id"},
+                          "path": {"type": "string", "description": "path under its base address, e.g. /states/sensor.temp"},
+                          "params": {"type": "object", "description": "query parameters"}}, "required": ["name"]}})
+    return tools
+
+
+def run_live_tool(name: str, a: dict) -> str:
+    try:
+        if name == "get_weather":
+            return weather(str(a.get("place") or ""), int(a.get("days") or 1))
+        if name == "exchange_rate":
+            return exchange_rate(str(a["base"]), str(a["to"]), float(a.get("amount") or 1))
+        if name == "crypto_price":
+            return crypto_price(str(a["coins"]), str(a.get("currency") or "usd"))
+        if name == "call_api":
+            return call_api(str(a["name"]), str(a.get("path") or ""), a.get("params") if isinstance(a.get("params"), dict) else None)
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        return f"Couldn't reach the service: {e}"
+    except (ValueError, KeyError) as e:
+        return f"Error: {e}"
+    return f"unknown tool {name}"
+
+
+def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
+    with _conn_lock:
+        c = load_conn()
+        if route == "connections" and method == "GET":
+            return public_conn()
+        if route == "connections" and method == "PUT":
+            if "live" in body:
+                c["live"] = bool(body["live"])
+            if body.get("units") in ("metric", "imperial"):
+                c["units"] = body["units"]
+            if "place" in body:
+                try:
+                    c["location"] = geocode(str(body["place"])) if str(body["place"]).strip() else None
+                except (urllib.error.URLError, OSError) as e:
+                    raise ApiError(502, f"Couldn't look up that place: {e}")
+                except ValueError as e:
+                    raise ApiError(400, str(e))
+            save_conn(c)
+            return public_conn()
+        if route == "connections/api" and method == "POST":
+            name = str(body.get("name") or "").strip()[:40]
+            base = str(body.get("base") or "").strip()
+            if not name or not re.match(r"https?://[^/\s]+", base):
+                raise ApiError(400, "Give it a name and an address starting with http:// or https://")
+            aid = str(body.get("id") or "") or re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-")[:30] or "api"
+            if not API_ID_RE.fullmatch(aid):
+                raise ApiError(400, "bad id")
+            old = next((x for x in c["apis"] if x["id"] == aid), None) or {}
+            pick = lambda k, d="": str(body[k] if k in body else old.get(k, d)).strip()   # edits keep what you leave out
+            header = pick("header", "Authorization") or "Authorization"
+            if header != "?" and not HEADER_RE.fullmatch(header):
+                raise ApiError(400, "The header name can only have letters, digits and dashes.")
+            entry = {"id": aid, "name": name, "base": base.rstrip("/"), "desc": pick("desc")[:300],
+                     "header": header, "prefix": pick("prefix")[:20], "param": pick("param")[:30],
+                     "key": str(body["key"]).strip() if body.get("key") else old.get("key", "")}
+            c["apis"] = [x for x in c["apis"] if x["id"] != aid] + [entry]
+            save_conn(c)
+            return public_conn()
+        if route == "connections/api" and method == "DELETE":
+            aid = (q.get("id") or [""])[0]
+            c["apis"] = [x for x in c["apis"] if x["id"] != aid]
+            save_conn(c)
+            return public_conn()
+        if route == "connections/test" and method == "POST":
+            if body.get("id"):
+                out = call_api(str(body["id"]), str(body.get("path") or ""))
+            else:
+                out = weather() if c["location"] else exchange_rate("EUR", "USD")
+            ok = not re.match(r"(Couldn't|No connection|That |.* answered with error)", out)
+            return {"ok": ok, "result": out[:600]}
+    raise ApiError(404, "no such API")
+
+
 # ---------------------------------------------------------------- chat history (kept on the NAS, never synced)
 
 CHAT_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{5,40}")
@@ -2717,6 +2977,9 @@ def briefing_text() -> tuple[str, str]:
     for t in tasks["today"][:12]:
         m = TIME_RE.search(t["raw"])
         lines.append(f"• {_task_label(t, lv)}" + (f" at {int(m.group(1)):02d}:{m.group(2)}" if m else ""))
+    wl = weather_line()
+    if wl:
+        lines.insert(0, wl)
     if ov["inbox_count"]:
         lines.append(f"📥 {ov['inbox_count']} note{'s' if ov['inbox_count'] != 1 else ''} in your inbox to sort")
     n = len(tasks["today"]) + len(tasks["overdue"])
@@ -2928,6 +3191,13 @@ def doctor() -> list[dict]:
             "" if ok else "The container installs the anthropic package at start; restart it once the NAS is online: sudo docker restart brain-server")
     if VISION_MODEL:
         add("Picture model", "ok", f"{VISION_MODEL} on the PC (used for pictures in Brain Chat and shared photos)")
+    lc = load_conn()
+    if lc["live"]:
+        add("Live data", "ok", "weather" + (f" (home: {lc['location']['name']})" if lc["location"] else " (no home set)")
+            + ", currency, crypto" + (f", {len(lc['apis'])} of your own API{'s' if len(lc['apis']) != 1 else ''}" if lc["apis"] else ""),
+            "" if lc["location"] else "Set your home in 🔌 Connections for weather and the briefing.")
+    else:
+        add("Live data", "ok", "off (turn it on in 🔌 Connections)")
     if SEARCH_URL:
         try:
             web_search("test", 1)
