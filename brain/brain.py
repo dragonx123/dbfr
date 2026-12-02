@@ -39,16 +39,19 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
 CHUNK_CHARS = 1500
 SEM_SPREAD = float(os.environ.get("BRAIN_SEM_SPREAD", 0.15))  # "best match": keep meaning hits within this of the top
-# Brain Chat: OpenAI-compatible model servers, tried in order (PC first, then NAS).
+# Brain Chat: OpenAI-compatible model servers, tried in order (PC, then laptop, then NAS).
 CHAT_PC_URL = os.environ.get("BRAIN_CHAT_PC_URL", "").rstrip("/")      # e.g. http://192.168.1.50:1234/v1
 CHAT_PC_MODEL = os.environ.get("BRAIN_CHAT_PC_MODEL", "")              # empty = whatever is loaded
 CHAT_PC_KEY = os.environ.get("BRAIN_CHAT_PC_KEY", "")
+CHAT_LAPTOP_URL = os.environ.get("BRAIN_CHAT_LAPTOP_URL", "").rstrip("/")  # a second computer, used when the PC is off
+CHAT_LAPTOP_MODEL = os.environ.get("BRAIN_CHAT_LAPTOP_MODEL", "")
+CHAT_LAPTOP_KEY = os.environ.get("BRAIN_CHAT_LAPTOP_KEY", "")
 CHAT_NAS_MODEL = os.environ.get("BRAIN_CHAT_NAS_MODEL", "")            # e.g. qwen3:1.7b (runs in the NAS's Ollama)
 CHAT_NAS_URL = os.environ.get("BRAIN_CHAT_NAS_URL", (OLLAMA + "/v1") if OLLAMA and CHAT_NAS_MODEL else "").rstrip("/")
 HISTORY_DIR = Path(os.environ.get("BRAIN_HISTORY_DIR", VAULT / ".brain-history")).expanduser()
@@ -728,7 +731,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "info" and method == "GET":
         return {"version": VERSION, "meaning": bool(OLLAMA), "autolink": AUTOLINK and bool(OLLAMA),
                 "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends()),
-                "vision": bool(VISION_MODEL and CHAT_PC_URL),
+                "vision": bool(CHAT_PC_URL or CHAT_LAPTOP_URL),
                 "web_search": bool(SEARCH_URL), "reminders": ntfy_ready(), "ntfy_topic": NTFY_TOPIC if ntfy_ready() else ""}
     if route == "notes" and method == "GET":
         con = reindex()
@@ -934,6 +937,9 @@ def chat_backends() -> list[dict]:
     if CHAT_PC_URL:
         out.append({"name": "pc", "label": "PC", "url": CHAT_PC_URL, "model": CHAT_PC_MODEL,
                     "key": CHAT_PC_KEY, "tools": True, "budget": 14000, "no_think": False})
+    if CHAT_LAPTOP_URL:
+        out.append({"name": "laptop", "label": "Laptop", "url": CHAT_LAPTOP_URL, "model": CHAT_LAPTOP_MODEL,
+                    "key": CHAT_LAPTOP_KEY, "tools": True, "budget": 10000, "no_think": False})
     if CHAT_NAS_URL:
         out.append({"name": "nas", "label": "NAS", "url": CHAT_NAS_URL, "model": CHAT_NAS_MODEL,
                     "key": "", "tools": False, "budget": 5000, "no_think": True})
@@ -1058,10 +1064,16 @@ def openai_tools(web: bool = False) -> list[dict]:
             for t in chat_tools(web)]
 
 
+COMPUTERS = ("pc", "laptop")   # machines with a graphics card: tools, pictures, your own model choice
+
+
 def pick_backend(want: str = "auto") -> tuple[dict | None, str]:
-    """The AI to use right now: the PC if it's up, else the NAS. Returns (backend, reason if none)."""
+    """The AI to use right now: the PC if it's up, else the laptop, else the NAS. Returns (backend, reason if none).
+    `want`: "auto", one backend name, or "computer" (the PC or the laptop, never the NAS)."""
     backends = chat_backends()
-    if want in ("pc", "nas"):
+    if want == "computer":
+        backends = [b for b in backends if b["name"] in COMPUTERS]
+    elif want in ("pc", "laptop", "nas"):
         backends = [b for b in backends if b["name"] == want] or backends
     for b in backends:
         hit = _health.get(b["name"])
@@ -1107,14 +1119,46 @@ _sees: dict[str, bool | None] = {}
 
 def pc_model_sees(b: dict, model: str) -> bool | None:
     """Can this PC model look at pictures? Asks Ollama; None when the server can't say (e.g. LM Studio)."""
-    if model not in _sees:
+    k = b["url"] + "|" + model
+    if k not in _sees:
         try:
             info = http_json(re.sub(r"/v1/?$", "", b["url"]) + "/api/show", {"model": model}, key=b.get("key", ""), timeout=3)
             caps = info.get("capabilities")
-            _sees[model] = ("vision" in caps) if isinstance(caps, list) else None
+            _sees[k] = ("vision" in caps) if isinstance(caps, list) else None
         except Exception:
             return None                            # don't cache: the PC may just be busy
-    return _sees[model]
+    return _sees[k]
+
+
+def vision_model(b: dict) -> str:
+    """The picture model to use on this computer: BRAIN_VISION_MODEL if it has it, else one it has that can see."""
+    st = backend_status(b)
+    models = st.get("models") or []
+    # the PC always uses it (it was set up for the PC); another computer only if it has it too
+    if VISION_MODEL and (b["name"] == "pc" or VISION_MODEL in models or any(m.split(":")[0] == VISION_MODEL for m in models)):
+        return VISION_MODEL
+    for m in models:
+        if pc_model_sees(b, m):
+            return m
+    return ""
+
+
+def vision_backend() -> tuple[dict | None, str]:
+    """A computer that is on and has a picture model: (backend with that model, "") or (None, why not)."""
+    on = []
+    for b in chat_backends():
+        if b["name"] not in COMPUTERS:
+            continue
+        st = backend_status(b)
+        if not st["up"]:
+            continue
+        on.append(b["label"])
+        m = vision_model(b)
+        if m:
+            return dict(b, model=m, tools=False), ""
+    if not on:
+        return None, "the PC and laptop are off" if CHAT_LAPTOP_URL else "the PC is off"
+    return None, " and ".join(on) + (" has" if len(on) == 1 else " have") + " no picture model"
 
 
 WEB_NOTE = ("\n\nYou can also search the web with the web_search tool. Use it when the answer isn't in the notes "
@@ -1122,43 +1166,42 @@ WEB_NOTE = ("\n\nYou can also search the web with the web_search tool. Use it wh
 
 
 def chat_stream(messages: list[dict], want: str = "auto", web: bool = False):
-    """Yield chat events (dicts). `want`: "auto" (PC, else NAS), "pc", "nas", "pc:<model>", or "claude:<model>".
+    """Yield chat events (dicts). `want`: "auto" (PC, else laptop, else NAS), "pc", "laptop", "nas",
+    "pc:<model>", "laptop:<model>", or "claude:<model>".
     `web`: let the AI search the web (only if SearXNG is set up)."""
     web = bool(web and SEARCH_URL)
     if want.startswith("claude"):
         yield from claude_stream(messages, want.split(":", 1)[1] if ":" in want else CLAUDE_MODELS[0], web)
         return
-    pc_model = want.split(":", 1)[1] if want.startswith("pc:") else ""
-    if pc_model:
-        want = "pc"
+    pc_model = ""
+    if want.split(":", 1)[0] in COMPUTERS and ":" in want:
+        want, pc_model = want.split(":", 1)
     backends = chat_backends()
     if not backends:
         yield {"type": "error", "message": "No AI is set up yet. Set BRAIN_CHAT_PC_URL and/or BRAIN_CHAT_NAS_MODEL."}
         return
     images = [u for u in (messages[-1].get("images") or []) if isinstance(u, str) and u.startswith("data:image/")][:4] \
         if messages and messages[-1].get("role") == "user" else []
-    if images:  # pictures go to a vision model on the PC
-        chosen, why = pick_backend("pc")
-        if not chosen or chosen["name"] != "pc":
-            yield {"type": "error", "message": "Pictures are answered by the vision model on your PC, and the PC is off right now."}
-            return
-        sees = pc_model_sees(chosen, pc_model) if pc_model else None
-        if pc_model and (sees or (sees is None and not VISION_MODEL)):
-            model = pc_model                      # the picked model can see pictures (or we can't tell)
-        elif VISION_MODEL:
-            model = VISION_MODEL
+    if images:  # pictures go to a picture (vision) model on the PC or the laptop
+        picked, _ = pick_backend(want) if pc_model else (None, "")
+        sees = pc_model_sees(picked, pc_model) if picked and picked["name"] == want else None
+        if picked and picked["name"] == want and (sees or (sees is None and not VISION_MODEL)):
+            chosen = dict(picked, model=pc_model, tools=False)   # the picked model can see pictures (or we can't tell)
         else:
-            yield {"type": "error", "message": (f"{pc_model} can't look at pictures. " if pc_model else "")
-                   + "Pick a picture (vision) model in the menu above, or set BRAIN_VISION_MODEL "
-                     "(see 'Pictures' in nas/README.md)."}
-            return
-        chosen = dict(chosen, model=model, tools=False)
+            chosen, why = vision_backend()
+            if not chosen:
+                yield {"type": "error", "message": (f"{pc_model} can't look at pictures. " if pc_model and picked else "")
+                       + f"Pictures need a picture (vision) model on your PC or laptop, and {why}. "
+                         "See 'Pictures' in nas/README.md."}
+                return
     else:
         chosen, why = pick_backend(want)
-        if chosen and pc_model and chosen["name"] == "pc":
+        if chosen and pc_model and chosen["name"] == want:
             chosen = dict(chosen, model=pc_model)
-        elif pc_model and (not chosen or chosen["name"] != "pc"):
-            yield {"type": "error", "message": f"{pc_model} runs on your PC, and the PC is off right now."}
+        elif pc_model and (not chosen or chosen["name"] != want):
+            where = "laptop" if want == "laptop" else "PC"
+            yield {"type": "error", "message": f"{pc_model} runs on your {where}, and the {where} is off right now. "
+                                               "Pick Auto to use whatever is on."}
             return
     if not chosen:
         yield {"type": "error", "message": f"No AI is reachable right now ({why})."}
@@ -2171,15 +2214,15 @@ def vault_file(path: str) -> Path:
 
 
 def describe_image(p: Path) -> str:
-    """A short description of a picture plus any text in it, from the vision model on the PC."""
+    """A short description of a picture plus any text in it, from the vision model on the PC or laptop."""
     import base64
     import mimetypes
-    b, why = pick_backend("pc")
-    if not VISION_MODEL or not b or b["name"] != "pc":
-        raise RuntimeError("no vision model reachable" + (f" ({why})" if why else ""))
+    b, why = vision_backend()
+    if not b:
+        raise RuntimeError(f"no vision model reachable ({why})")
     mime = mimetypes.guess_type(p.name)[0] or "image/jpeg"
     url = f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
-    r = http_json(b["url"] + "/chat/completions", {"model": VISION_MODEL, "stream": False, "temperature": 0.2, "max_tokens": 500,
+    r = http_json(b["url"] + "/chat/completions", {"model": b["model"], "stream": False, "temperature": 0.2, "max_tokens": 500,
         "messages": [{"role": "user", "content": [
             {"type": "text", "text": "Describe this picture in 2-3 sentences for a personal notes app, so it can be found by "
                                      "searching later. Then, if there is readable text in it, write it out under a line 'Text:'."},
@@ -3184,13 +3227,21 @@ def doctor() -> list[dict]:
             "'Serve on Local Network'; allow the port through the PC's firewall; check the IP hasn't changed.")
     else:
         add("PC chat", "warn", "not set up", "Re-run install.sh and enter your PC's IP to use your graphics card for Brain Chat.")
+    if CHAT_LAPTOP_URL:
+        b = next(x for x in chat_backends() if x["name"] == "laptop")
+        st = backend_status(b, fresh=True)
+        add("Laptop chat", "ok" if st["up"] else "warn",
+            f"{CHAT_LAPTOP_URL} → {st['model']}" if st["up"] else f"{CHAT_LAPTOP_URL}: {st.get('note', 'offline')}",
+            "" if st["up"] else "Normal when the laptop is off or away. If it's on at home: Ollama must listen on the network "
+            "(OLLAMA_HOST=0.0.0.0), port 11434 allowed in the firewall, and the laptop's IP unchanged (reserve it in your router).")
     if os.environ.get("ANTHROPIC_API_KEY"):
         ok, why = claude_ready()
         add("Claude (cloud)", "ok" if ok else "warn",
             ("available: " + ", ".join(CLAUDE_NAMES.get(m, m) for m in CLAUDE_MODELS) + " (sees normal notes only)") if ok else why,
             "" if ok else "The container installs the anthropic package at start; restart it once the NAS is online: sudo docker restart brain-server")
     if VISION_MODEL:
-        add("Picture model", "ok", f"{VISION_MODEL} on the PC (used for pictures in Brain Chat and shared photos)")
+        add("Picture model", "ok", f"{VISION_MODEL} on the PC (used for pictures in Brain Chat and shared photos)"
+            + ("; the laptop uses its own picture model if it doesn't have this one" if CHAT_LAPTOP_URL else ""))
     lc = load_conn()
     if lc["live"]:
         add("Live data", "ok", "weather" + (f" (home: {lc['location']['name']})" if lc["location"] else " (no home set)")

@@ -1022,6 +1022,35 @@ class TestServer(VaultTest):
         list(b2.chat_stream(msg, "auto", web=True))
         self.assertFalse(any(t["function"]["name"] == "web_search" for t in CHAT_LOG[-1].get("tools", [])))
 
+    def test_laptop_takes_over_when_the_pc_is_off(self):
+        msg = [{"role": "user", "content": "hi"}]
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1", BRAIN_CHAT_LAPTOP_URL=AI_URL + "/v1")
+        self.assertEqual([x["name"] for x in b.chat_backends()], ["pc", "laptop"])
+        CHAT_LOG.clear()
+        events = list(b.chat_stream(msg, "auto"))                       # PC off: the laptop answers, with tools
+        self.assertEqual(events[0]["name"], "laptop")
+        self.assertIn("tools", CHAT_LOG[-1])
+        events = list(b.chat_stream(msg, "laptop:fake-model"))           # a model picked on the laptop
+        self.assertEqual((events[0]["name"], events[0]["model"]), ("laptop", "fake-model"))
+        events = list(b.chat_stream(msg, "pc:qwen3:14b"))                # a PC model while the PC is off
+        self.assertEqual(events[0]["type"], "error")
+        self.assertIn("PC is off", events[0]["message"])
+        img = "data:image/png;base64,iVBORw0KGgo="
+        real = b.http_json
+        b.http_json = lambda url, payload=None, *a, **k: ({"capabilities": ["completion", "vision"]}
+                                                           if url.endswith("/api/show") else real(url, payload, *a, **k))
+        try:
+            CHAT_LOG.clear()
+            events = list(b.chat_stream([{"role": "user", "content": "what's this?", "images": [img]}], "pc:qwen3:14b"))
+            self.assertEqual((events[0]["name"], events[0]["model"]), ("laptop", "fake-model"))  # its own picture model
+            self.assertNotIn("tools", CHAT_LOG[-1])
+        finally:
+            b.http_json = real
+        both_off = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1", BRAIN_CHAT_LAPTOP_URL="http://127.0.0.1:9/v1")
+        events = list(both_off.chat_stream([{"role": "user", "content": "?", "images": [img]}]))
+        self.assertIn("PC and laptop are off", events[0]["message"])
+        self.assertTrue(any(c["name"] == "Laptop chat" for c in b.doctor()))
+
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")
         events = list(b.chat_stream([{"role": "user", "content": "hi"}]))

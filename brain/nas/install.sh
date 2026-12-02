@@ -132,10 +132,19 @@ if [ "$KEEP" = no ]; then
     if [ "$PC_APP" = 2 ]; then BRAIN_CHAT_PC_URL="http://$PC_IP:11434/v1"; else BRAIN_CHAT_PC_URL="http://$PC_IP:1234/v1"; fi
   fi
 
+  LAPTOP_DEFAULT=$(printf '%s' "${BRAIN_CHAT_LAPTOP_URL:-}" | sed -n 's|^http://\([^:/]*\).*|\1|p')
+  ask LAPTOP_IP "Optional: a second computer (e.g. a laptop) that also runs LM Studio or Ollama, used when the PC is off. Its IP address, or leave empty to skip." "$LAPTOP_DEFAULT"
+  BRAIN_CHAT_LAPTOP_URL=""
+  if [ -n "$LAPTOP_IP" ]; then
+    case "$LAPTOP_IP" in *[!0-9.]*) warn "That doesn't look like an IP address; using it anyway." ;; esac
+    ask LAPTOP_APP "Which app runs the AI on the laptop?  1 = LM Studio   2 = Ollama" "2"
+    if [ "$LAPTOP_APP" = 1 ]; then BRAIN_CHAT_LAPTOP_URL="http://$LAPTOP_IP:1234/v1"; else BRAIN_CHAT_LAPTOP_URL="http://$LAPTOP_IP:11434/v1"; fi
+  fi
+
   MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 0)
   if [ "${MEM_GB:-0}" -ge 6 ] 2>/dev/null; then NAS_DEF=${BRAIN_CHAT_NAS_MODEL-qwen3:1.7b}; else NAS_DEF=none; fi
   [ -n "$NAS_DEF" ] || NAS_DEF=none
-  ask NAS_MODEL "Backup AI on the NAS for when the PC is off (slower). Model name, or 'none'. Your NAS has about ${MEM_GB} GB RAM." "$NAS_DEF"
+  ask NAS_MODEL "Backup AI on the NAS for when your computers are off (slower). Model name, or 'none'. Your NAS has about ${MEM_GB} GB RAM." "$NAS_DEF"
   case "$NAS_MODEL" in none|no|NONE|"") BRAIN_CHAT_NAS_MODEL="" ;; *) BRAIN_CHAT_NAS_MODEL=$NAS_MODEL ;; esac
 
   BRAIN_WOL_MAC=${BRAIN_WOL_MAC:-}
@@ -194,6 +203,7 @@ TZ="$TZ"
 BRAIN_TOKEN="$BRAIN_TOKEN"
 BRAIN_LOCAL_AI_TOKEN="$BRAIN_LOCAL_AI_TOKEN"
 BRAIN_CHAT_PC_URL="$BRAIN_CHAT_PC_URL"
+BRAIN_CHAT_LAPTOP_URL="$BRAIN_CHAT_LAPTOP_URL"
 BRAIN_CHAT_NAS_MODEL="$BRAIN_CHAT_NAS_MODEL"
 BRAIN_WOL_MAC="$BRAIN_WOL_MAC"
 BRAIN_WOL_BROADCAST="$BRAIN_WOL_BROADCAST"
