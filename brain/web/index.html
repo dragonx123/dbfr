@@ -74,7 +74,19 @@ section.content { overflow-y: auto; min-height: 0; position: relative; }
 .note-link.current { background: var(--accent-soft); border-left-color: var(--accent); }
 
 /* note */
-.note { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; }
+.note { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; position: relative; }
+.ed-wrap { position: relative; }
+.ed-status { display: flex; gap: 12px; align-items: center; font-size: 12.5px; color: var(--muted); padding: 6px 4px 0; min-height: 26px; flex-wrap: wrap; }
+.ed-status .pos { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ed-status .lk { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ed-status .lk.ok { color: var(--ok); }
+.ed-status .lk.miss { color: var(--f-inbox); }
+.linkpop { position: absolute; z-index: 20; min-width: 260px; max-width: min(420px, 90vw); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 4px; }
+.linkpop button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; border: 0; background: transparent; text-align: left; padding: 6px 10px; border-radius: 8px; }
+.linkpop button.sel, .linkpop button:hover { background: var(--accent-soft); }
+.linkpop .t { font-size: 14px; }
+.linkpop .p { font-size: 11.5px; color: var(--muted); }
+.linkpop .hint { font-size: 11.5px; color: var(--muted); padding: 4px 10px 2px; }
 .note-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
 .path { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 120px; }
 .status { font-size: 13px; color: var(--muted); }
@@ -666,7 +678,8 @@ function renderNote(conflict) {
                      <button class="btn" id="editBtn">Edit</button>`}
       <button class="btn ghost danger" id="delBtn" title="Move to trash">Delete</button>
     </div>
-    ${S.editing ? `<textarea class="editor" id="editor" spellcheck="true"></textarea>`
+    ${S.editing ? `<div class="ed-wrap"><textarea class="editor" id="editor" spellcheck="true"></textarea><div class="linkpop" id="linkPop" hidden></div></div>
+      <div class="ed-status" id="edStatus"></div>`
       : `${chips ? `<div class="meta">${chips}</div>` : ""}<div class="md">${md(body, { i: 0 })}</div>
          ${related.length ? `<div class="related-box"><h4>Related (automatic)</h4><ul>${related.map(([t, l]) => { const p = resolveLink(t); return p ? `<li><a class="wikilink" href="${noteHref(p)}">${esc(l || titleOf(p))}</a></li>` : ""; }).join("")}</ul></div>` : ""}`}
     <div class="mobile-conn only-mobile" id="mobileConn"></div>
@@ -674,8 +687,12 @@ function renderNote(conflict) {
   if (S.editing) {
     const ed = $("#editor");
     ed.value = conflict?.mine ?? n.text;
-    ed.oninput = () => { S.dirty = true; setStatus("Unsaved", "dirty"); };
+    ed.oninput = () => { S.dirty = true; setStatus("Unsaved", "dirty"); linkHelp(ed); };
+    ["keyup", "click", "focus"].forEach(ev => ed.addEventListener(ev, e => { if (!(ev === "keyup" && ["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key) && LINKPOP.open)) linkHelp(ed); }));
+    ed.addEventListener("scroll", () => LINKPOP.open && linkHelp(ed));
+    linkHelp(ed);
     ed.onkeydown = e => {
+      if (LINKPOP.open && linkPopKey(e, ed)) return;
       if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); }
       if (e.key === "Tab") { e.preventDefault(); ed.setRangeText("  ", ed.selectionStart, ed.selectionEnd, "end"); S.dirty = true; }
     };
@@ -719,6 +736,81 @@ function renderNote(conflict) {
   };
 }
 function setStatus(t, cls = "") { const s = $("#status"); if (s) { s.textContent = t; s.className = "status " + cls; } }
+
+/* ------------------------------------------------------------------ link help in the editor */
+// Where the caret is on screen (a hidden copy of the textarea with the same styling).
+function caretXY(ta, pos) {
+  const m = document.createElement("div"), cs = getComputedStyle(ta);
+  for (const p of ["boxSizing", "width", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "tabSize",
+    "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderLeftWidth", "borderRightWidth", "wordSpacing"]) m.style[p] = cs[p];
+  Object.assign(m.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre-wrap", overflowWrap: "break-word", top: "0", left: "-9999px" });
+  m.textContent = ta.value.slice(0, pos);
+  const mark = document.createElement("span"); mark.textContent = "​"; m.appendChild(mark);
+  document.body.appendChild(m);
+  const xy = { x: mark.offsetLeft, y: mark.offsetTop - ta.scrollTop, h: parseFloat(cs.lineHeight) || 22 };
+  m.remove(); return xy;
+}
+const LINKPOP = { open: false, items: [], sel: 0, start: 0, dismissed: -1 };
+function noteMatches(query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return S.notes.filter(n => words.every(w => (n.title + " " + n.path).toLowerCase().includes(w)))
+    .sort((a, b) => (a.title.toLowerCase().startsWith(words[0] || "") ? -1 : 0) - (b.title.toLowerCase().startsWith(words[0] || "") ? -1 : 0) || b.mtime - a.mtime)
+    .slice(0, 8);
+}
+function linkHelp(ed) {
+  const pos = ed.selectionStart, before = ed.value.slice(0, pos), after = ed.value.slice(pos);
+  // line / column
+  const line = before.split("\n").length, col = pos - before.lastIndexOf("\n");
+  // are we inside a [[link]]?
+  const open = before.lastIndexOf("[["), close = before.lastIndexOf("]]");
+  const inLink = open > close && !before.slice(open).includes("\n");
+  let linkInfo = "";
+  if (inLink) {
+    const end = after.indexOf("]]"), nl = after.indexOf("\n");
+    const target = (before.slice(open + 2) + (end >= 0 && (nl < 0 || end < nl) ? after.slice(0, end) : "")).split("|")[0].split("#")[0].trim();
+    if (target) {
+      const p = resolveLink(target);
+      linkInfo = p ? `<span class="lk ok">🔗 → ${esc(titleOf(p))} <span style="color:var(--muted)">(${esc(p)})</span></span>`
+                   : `<span class="lk miss">⚠ No note called “${esc(target)}” yet: clicking the link will offer to create it</span>`;
+    }
+  }
+  const st = $("#edStatus");
+  if (st) st.innerHTML = `${linkInfo || `<span>Type <b>[[</b> to link a note</span>`}<span class="pos">Line ${line}, Col ${col}</span>`;
+  // suggestions while typing a new link: "[[" + text, before any "|" or "]]"
+  const m = inLink ? before.slice(open).match(/^\[\[([^\]|#\n]*)$/) : null;
+  const pop = $("#linkPop"); if (!pop) return;
+  if (!m) LINKPOP.dismissed = -1;
+  if (!m || LINKPOP.dismissed === open) { pop.hidden = true; LINKPOP.open = false; return; }
+  LINKPOP.items = noteMatches(m[1]); LINKPOP.start = open; if (LINKPOP.sel >= LINKPOP.items.length) LINKPOP.sel = 0;
+  if (!LINKPOP.items.length) { pop.innerHTML = `<div class="hint">No matching note. Keep typing to link a new one.</div>`; }
+  else pop.innerHTML = LINKPOP.items.map((n, i) => `<button type="button" class="${i === LINKPOP.sel ? "sel" : ""}" data-i="${i}"><span class="t">${levelIcon(n.level)}${esc(n.title)}</span><span class="p">${esc(n.path)}</span></button>`).join("") +
+    `<div class="hint">↑↓ choose · Enter insert · Esc close</div>`;
+  const xy = caretXY(ed, pos);
+  pop.style.left = Math.min(xy.x, ed.clientWidth - 270) + "px"; pop.style.top = (xy.y + xy.h + 4) + "px";
+  pop.hidden = false; LINKPOP.open = true;
+  pop.querySelectorAll("button").forEach(b => b.onmousedown = e => { e.preventDefault(); insertLink(ed, LINKPOP.items[+b.dataset.i]); });
+}
+function insertLink(ed, n) {
+  if (!n) return;
+  const pos = ed.selectionStart, after = ed.value.slice(pos);
+  const closeAfter = after.match(/^[^\]\n]*\]\]/);  // editing an existing link: replace up to its "]]"
+  const end = closeAfter ? pos + closeAfter[0].length : pos;
+  const text = `[[${n.path.replace(/\.md$/, "")}|${n.title.replace(/[|\]]/g, "")}]]`;
+  ed.setRangeText(text, LINKPOP.start, end, "end");
+  S.dirty = true; setStatus("Unsaved", "dirty");
+  $("#linkPop").hidden = true; LINKPOP.open = false; LINKPOP.sel = 0;
+  ed.focus(); linkHelp(ed);
+}
+function linkPopKey(e, ed) {
+  if (!LINKPOP.items.length && e.key !== "Escape") return false;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    LINKPOP.sel = (LINKPOP.sel + (e.key === "ArrowDown" ? 1 : -1) + LINKPOP.items.length) % LINKPOP.items.length;
+    e.preventDefault(); linkHelp(ed); return true;
+  }
+  if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertLink(ed, LINKPOP.items[LINKPOP.sel]); return true; }
+  if (e.key === "Escape") { e.preventDefault(); $("#linkPop").hidden = true; LINKPOP.open = false; LINKPOP.dismissed = LINKPOP.start; return true; }
+  return false;
+}
 
 async function save() {
   const n = S.current, text = $("#editor").value;
