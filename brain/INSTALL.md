@@ -98,9 +98,9 @@ Type your NAS password when asked (nothing shows while you type). Answer the que
 |---|---|
 | PC running LM Studio or Ollama? | your **PC address** |
 | Which app? | **2** (Ollama) |
-| Backup AI on the NAS? | press **Enter** (qwen3:1.7b) |
+| Backup AI on the NAS? | press **Enter**. It suggests **none** on NASes with little memory (like the 4 GB DH2300) and `qwen3:1.7b` on bigger ones. |
 | PC's MAC address | the address from step 5, or **Enter** to skip |
-| Voice notes on the NAS? | **yes** |
+| Voice notes on the NAS? | **yes** on an 8 GB+ Intel NAS; **no** on a DH2300 (see "Voice notes on a small NAS" below) |
 | Where should backups go? | press **Enter** if it found your USB drive, otherwise type its path |
 
 It downloads everything (1–2 GB) and starts. At the end it prints your **address** and **token**. **Save the token in your password manager.**
@@ -162,6 +162,16 @@ Repeat step 20 on each device.
 - **Share to brain from Android:** with Tailscale on the NAS, run `sudo tailscale serve --bg 8765`, open the `https://…ts.net` address in Chrome, then ⋮ → **Install app**. "Brain" now appears in your Share menu. Other options are in `nas/README.md`.
 - **Claude Code on your PC:**
   `claude mcp add --transport http brain http://<NAS address>:8765/mcp --header "Authorization: Bearer <token>"`
+
+## Small or ARM NAS (e.g. UGREEN DH2300, 4 GB)
+
+Everything works except the two parts that need lots of memory:
+- **No backup chat model on the NAS.** When the PC is off, Brain Chat tells you. Use **Wake PC** (step 5) to switch it on from your phone.
+- **Voice notes:** don't turn on NAS transcription. Instead, your phone already turns speech into text on the device:
+  - In Obsidian, tap the 🎤 on the keyboard (Gboard on the Pixel, Samsung Keyboard on the S24) and just talk.
+  - Or record in **Pixel Recorder** / **Samsung Voice Recorder**, which both make a transcript, then share the text to your brain.
+- Meaning search still runs on the NAS. The first indexing of all your notes takes longer, then it's quick.
+- To see what's using memory: `free -h` and `sudo docker stats --no-stream` over SSH.
 
 ## If something goes wrong
 

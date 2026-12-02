@@ -82,6 +82,8 @@ services:
     environment:
       - OLLAMA_KEEP_ALIVE=30m       # unload models after 30 idle minutes to free RAM
       - OLLAMA_CONTEXT_LENGTH=8192  # room for your notes in Brain Chat
+      - OLLAMA_MAX_LOADED_MODELS=1  # one model in memory at a time (important on 4 GB NASes like the DH2300)
+      - OLLAMA_NUM_PARALLEL=1
     volumes:
       - ./ollama:/root/.ollama      # model files (~0.3–2 GB) — kept OUT of the synced folder
 
