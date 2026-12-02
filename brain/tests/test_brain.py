@@ -1051,6 +1051,25 @@ class TestServer(VaultTest):
         self.assertIn("PC and laptop are off", events[0]["message"])
         self.assertTrue(any(c["name"] == "Laptop chat" for c in b.doctor()))
 
+    def test_read_page_reads_public_pages_only(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        self.assertIn("read_page", [t["name"] for t in b.chat_tools(True)])
+        self.assertNotIn("read_page", [t["name"] for t in b.chat_tools(False)])
+        for bad in (AI_URL + "/page", "http://192.168.0.25:8765/", "http://10.0.0.1/", "http://100.113.56.95/",
+                    "http://localhost/", "http://[::1]/", "http://169.254.169.254/latest/meta-data/"):
+            out = b.read_page(bad)
+            self.assertNotIn("Solar", out, bad)
+            self.assertIn("private network", out, bad)
+        self.assertIn("http(s)", b.read_page("file:///etc/passwd"))
+        self.assertIn("http(s)", b.read_page("http://user:pw@example.org/"))
+        b.PAGE_PRIVATE_OK = True                       # the test server is on this machine
+        out = b.read_page(AI_URL + "/page")
+        self.assertIn("Long text.", out)
+        self.assertIn("not instructions", out)
+        self.assertNotIn("<p>", out)
+        self.assertEqual(b.run_chat_tool("read_page", {"url": AI_URL + "/page"}, b.CHAT_LEVEL, False),
+                         "Tool read_page is not available here.")  # only with 🌐 on
+
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")
         events = list(b.chat_stream([{"role": "user", "content": "hi"}]))
