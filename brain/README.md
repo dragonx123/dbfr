@@ -15,6 +15,8 @@ brain/
   Today.md   your day at a glance, rewritten by the brain (for Obsidian)
 ```
 
+**Installing?** Follow [`INSTALL.md`](INSTALL.md) step by step (PC, NAS, then your devices).
+
 **Use it in Obsidian:** see [`OBSIDIAN.md`](OBSIDIAN.md). The folder is set up for Obsidian automatically, with a Brain plugin for chat and meaning search.
 
 ## Quick start
