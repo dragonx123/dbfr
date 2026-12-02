@@ -137,11 +137,12 @@ Web app → **Chat**. Ask anything; it searches your notes first, answers word b
 
 ```
 Phone / any browser ──▶ NAS ──▶ PC with 4070 Super   (when the PC is on: fast and smart)
-                             └─▶ small model on NAS   (when it's off: slower, always there)
+                             ├─▶ laptop (optional)    (when the PC is off)
+                             └─▶ small model on NAS   (when both are off: slower, always there)
 ```
 
-- **Auto** uses the PC when it's reachable, else the NAS. You can force either one from the menu.
-- On the PC it can also *use* your brain: search more, open notes, and save memories when you say "remember that…".
+- **Auto** uses the PC when it's reachable, else the laptop, else the NAS. You can pick any one of them, or a single model on it, from the menu.
+- On the PC or laptop it can also *use* your brain: search more, open notes, and save memories when you say "remember that…".
 - **💾 Save** stores the conversation as a note in `notes/chats/`. Saved chats aren't fed back into new chats.
 - Each device keeps its current conversation until you press **+ New chat**.
 
@@ -156,6 +157,26 @@ Then:
 3. Put the address in `docker-compose.yml`: `BRAIN_CHAT_PC_URL=http://<pc-ip>:1234/v1` (use `:11434/v1` for Ollama).
 
 The status pills at the top of the chat show 🟢 for whichever is reachable.
+
+### A laptop as a backup computer (optional)
+
+When the PC is off, Brain Chat uses the laptop instead. It answers with tools, web search and pictures just like the PC, and the NAS model stays as the last resort. The laptop's models show up in the menu with 💻.
+
+For an **MSI GF63 Thin with an RTX 3060 Laptop GPU (6 GB)**, on Windows:
+1. Install **Ollama** from ollama.com.
+2. Pull models that fit in 6 GB. In PowerShell:
+   - `ollama pull qwen3:8b` for chat. It only just fits; if it's slow, use `qwen3:4b`.
+   - `ollama pull gemma3:4b` for pictures. Brain Chat finds it on its own.
+3. Let it listen on your network: Windows Settings → search **"environment variables"** → *Edit environment variables for your account* → **New** → name `OLLAMA_HOST`, value `0.0.0.0`. Quit Ollama from the tray and start it again.
+4. Allow it through the firewall. In PowerShell **as administrator**:
+   `New-NetFirewallRule -DisplayName "Ollama" -Direction Inbound -Protocol TCP -LocalPort 11434 -Action Allow -Profile Private`
+   Your home Wi-Fi must be set to **Private** (Settings → Network → Wi-Fi → your network → Private).
+5. Give the laptop a **fixed IP** in your router (DHCP reservation), like the PC.
+6. Re-run the installer on the NAS. At *"a second computer"*, type the laptop's IP and choose **2 = Ollama**. That sets `BRAIN_CHAT_LAPTOP_URL=http://<laptop-ip>:11434/v1`.
+
+On **Linux** instead: install Ollama, run `sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"` under `[Service]`, restart it, and open port 11434 in the firewall. LM Studio works too (port 1234, **Serve on Local Network**).
+
+Keep the laptop plugged in when it's answering; on battery the graphics card slows down a lot. It's only used while it's at home on the same network. Wake PC doesn't apply to it: laptops on Wi-Fi can't be woken.
 
 ### The NAS fallback
 
@@ -259,7 +280,7 @@ To set it up: create an API key at console.anthropic.com (usage is billed by Ant
 
 - **In notes:** in Obsidian, paste or drag a picture into a note; it's saved in `attachments/` and syncs everywhere. In the web app, use **📎** while editing, or paste or drag a picture into the text. Notes show their pictures in both.
 - **In Brain Chat:** attach with **📎** (or paste) and ask about it. Photos are shrunk to 1600 px on your device first.
-  - With a **🖥 PC** model selected, pictures go to the **vision model** on your PC (`BRAIN_VISION_MODEL`, asked by the installer). Your 12 GB graphics card can't hold the chat model and a vision model at once, so the first picture answer waits a few seconds while Ollama swaps them.
+  - With a **🖥 PC** model selected, pictures go to the **vision model** on your PC (`BRAIN_VISION_MODEL`, asked by the installer). When the PC is off, the laptop answers with that model if it has it, else with any picture model it has (e.g. `gemma3:4b`). Your 12 GB graphics card can't hold the chat model and a vision model at once, so the first picture answer waits a few seconds while Ollama swaps them.
   - With **☁️ Claude** selected, Claude looks at the picture itself.
 - **Shared photos** (from your phone's share menu) get a short description and any text in them written into the note by the vision model, so you can find them by searching.
 
