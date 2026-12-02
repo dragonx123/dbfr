@@ -865,13 +865,15 @@ def backend_status(b: dict, fresh: bool = False) -> dict:
     st = {"name": b["name"], "label": b["label"], "up": False, "model": b["model"]}
     try:
         models = [m["id"] for m in http_json(b["url"] + "/models", key=b["key"], timeout=2).get("data", [])]
+        # when choosing by itself, skip embedding models (they can't chat), e.g. nomic-embed-text, bge-m3
+        chat_models = [m for m in models if not re.search(r"embed|bge|minilm|e5-|gte-", m, re.I)] or models
         if b["model"] and b["model"] not in models and not any(m.split(":")[0] == b["model"] for m in models):
             st["note"] = f"model {b['model']} not downloaded yet"
         elif not models and not b["model"]:
             st["note"] = "no model loaded"
         else:
             st["up"] = True
-            st["model"] = b["model"] or models[0]
+            st["model"] = b["model"] or chat_models[0]
     except Exception as e:
         st["note"] = "offline" if isinstance(e, (urllib.error.URLError, OSError)) else str(e)
     _health[b["name"]] = (time.time(), st)

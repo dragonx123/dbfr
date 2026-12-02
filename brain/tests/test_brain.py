@@ -806,6 +806,16 @@ class TestServer(VaultTest):
         self.assertNotIn("flamingo", system)    # private notes never go to any AI
         self.assertTrue(all(m["content"] for m in CHAT_LOG[-1]["messages"]))  # no empty messages sent
 
+    def test_auto_model_choice_skips_embedding_models(self):
+        b = self.brain
+        real = b.http_json
+        b.http_json = lambda url, *a, **k: {"data": [{"id": "nomic-embed-text:latest"}, {"id": "qwen3:14b"}]} if url.endswith("/models") else real(url, *a, **k)
+        try:
+            st = b.backend_status({"name": "pc", "label": "PC", "url": "http://x/v1", "model": "", "key": ""}, fresh=True)
+            self.assertEqual(st["model"], "qwen3:14b")
+        finally:
+            b.http_json = real
+
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")
         events = list(b.chat_stream([{"role": "user", "content": "hi"}]))
