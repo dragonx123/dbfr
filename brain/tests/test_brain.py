@@ -939,6 +939,29 @@ class TestServer(VaultTest):
         finally:
             b.http_json = real
 
+    def test_pictures_use_the_picked_vision_model(self):
+        img = "data:image/png;base64,iVBORw0KGgo="
+        msg = [{"role": "user", "content": "what's this?", "images": [img]}]
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        real = b.http_json
+        caps = {"qwen3:14b": ["completion", "tools"], "llava:7b": ["completion", "vision"]}
+        b.http_json = lambda url, payload=None, *a, **k: ({"capabilities": caps[payload["model"]]}
+                                                           if url.endswith("/api/show") else real(url, payload, *a, **k))
+        try:
+            CHAT_LOG.clear()
+            events = list(b.chat_stream(msg, "pc:llava:7b"))      # no BRAIN_VISION_MODEL, but the picked model can see
+            self.assertEqual(events[0], {"type": "backend", "name": "pc", "label": events[0]["label"], "model": "llava:7b"})
+            self.assertEqual(CHAT_LOG[-1]["model"], "llava:7b")
+            events = list(b.chat_stream(msg, "pc:qwen3:14b"))     # a text-only model, and nothing else to use
+            self.assertEqual(events[0]["type"], "error")
+            self.assertIn("can't look at pictures", events[0]["message"])
+            b.VISION_MODEL = "llava:7b"                            # with a default picture model, that one answers
+            CHAT_LOG.clear()
+            list(b.chat_stream(msg, "pc:qwen3:14b"))
+            self.assertEqual(CHAT_LOG[-1]["model"], "llava:7b")
+        finally:
+            b.http_json = real
+
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")
         events = list(b.chat_stream([{"role": "user", "content": "hi"}]))

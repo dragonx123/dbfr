@@ -1027,6 +1027,21 @@ def json_from(text: str):
     return None
 
 
+_sees: dict[str, bool | None] = {}
+
+
+def pc_model_sees(b: dict, model: str) -> bool | None:
+    """Can this PC model look at pictures? Asks Ollama; None when the server can't say (e.g. LM Studio)."""
+    if model not in _sees:
+        try:
+            info = http_json(re.sub(r"/v1/?$", "", b["url"]) + "/api/show", {"model": model}, key=b.get("key", ""), timeout=3)
+            caps = info.get("capabilities")
+            _sees[model] = ("vision" in caps) if isinstance(caps, list) else None
+        except Exception:
+            return None                            # don't cache: the PC may just be busy
+    return _sees[model]
+
+
 def chat_stream(messages: list[dict], want: str = "auto"):
     """Yield chat events (dicts). `want`: "auto" (PC, else NAS), "pc", "nas", "pc:<model>", or "claude:<model>"."""
     if want.startswith("claude"):
@@ -1041,16 +1056,22 @@ def chat_stream(messages: list[dict], want: str = "auto"):
         return
     images = [u for u in (messages[-1].get("images") or []) if isinstance(u, str) and u.startswith("data:image/")][:4] \
         if messages and messages[-1].get("role") == "user" else []
-    if images:  # pictures go to the vision model on the PC
-        if not VISION_MODEL:
-            yield {"type": "error", "message": "To ask about pictures, set BRAIN_VISION_MODEL to a vision model on your PC "
-                                               "(see 'Pictures' in nas/README.md)."}
-            return
+    if images:  # pictures go to a vision model on the PC
         chosen, why = pick_backend("pc")
         if not chosen or chosen["name"] != "pc":
             yield {"type": "error", "message": "Pictures are answered by the vision model on your PC, and the PC is off right now."}
             return
-        chosen = dict(chosen, model=VISION_MODEL, tools=False)
+        sees = pc_model_sees(chosen, pc_model) if pc_model else None
+        if pc_model and (sees or (sees is None and not VISION_MODEL)):
+            model = pc_model                      # the picked model can see pictures (or we can't tell)
+        elif VISION_MODEL:
+            model = VISION_MODEL
+        else:
+            yield {"type": "error", "message": (f"{pc_model} can't look at pictures. " if pc_model else "")
+                   + "Pick a picture (vision) model in the menu above, or set BRAIN_VISION_MODEL "
+                     "(see 'Pictures' in nas/README.md)."}
+            return
+        chosen = dict(chosen, model=model, tools=False)
     else:
         chosen, why = pick_backend(want)
         if chosen and pc_model and chosen["name"] == "pc":
