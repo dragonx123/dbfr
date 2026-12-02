@@ -788,7 +788,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         if not stt_backends():
             raise ApiError(400, "Voice notes need a speech-to-text server (BRAIN_STT_URL). Re-run the installer and turn it on.")
         path = save_attachment(body.get("name") or "voice.webm", body["data"], "attachments/voice")
-        threading.Thread(target=voice_scan, daemon=True).start()
+        threading.Thread(target=voice_scan, kwargs={"ready": {path}}, daemon=True).start()
         return {"path": path, "message": "Saved. The transcript appears in your inbox in a minute or two."}
     if route == "chat/memories" and method == "POST":
         try:
@@ -1951,11 +1951,22 @@ def transcribe(p: Path) -> str:
                  f"--{boundary}--\r\n".encode()]
         req = urllib.request.Request(base + "/audio/transcriptions", b"".join(parts),
                                      {"Content-Type": f"multipart/form-data; boundary={boundary}"})
-        try:
-            with urllib.request.urlopen(req, timeout=900) as r:
-                return (json.loads(r.read()).get("text") or "").strip()
-        except Exception as e:
-            last = e
+        for attempt in (1, 2):
+            try:
+                with urllib.request.urlopen(req, timeout=900) as r:
+                    return (json.loads(r.read()).get("text") or "").strip()
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code == 404 and attempt == 1:  # model not downloaded yet: ask the server to fetch it, once
+                    try:
+                        urllib.request.urlopen(urllib.request.Request(f"{base}/models/{STT_MODEL}", b"", method="POST"), timeout=1800).read()
+                        continue
+                    except Exception:
+                        pass
+                break
+            except Exception as e:
+                last = e
+                break
     raise RuntimeError(f"no speech-to-text server answered ({last})" if last else "no speech-to-text server is set up")
 
 
@@ -1978,8 +1989,9 @@ def notes_embedding(name: str) -> list[Path]:
     return hits
 
 
-def voice_scan(log=None) -> int:
-    """Transcribe new recordings in the vault. Returns how many were done."""
+def voice_scan(log=None, ready: set | None = None) -> int:
+    """Transcribe new recordings in the vault. Returns how many were done.
+    `ready`: paths known to be complete (uploaded here), so no need to wait for them to settle."""
     if not stt_backends():
         return 0
     con, done = hdb(), 0
@@ -1993,7 +2005,7 @@ def voice_scan(log=None) -> int:
             age = time.time() - p.stat().st_mtime
         except OSError:
             continue
-        if age < 15:  # still being written or synced
+        if age < 15 and r not in (ready or ()):  # may still be syncing from a phone
             continue
         try:
             text = transcribe(p)
@@ -2653,6 +2665,10 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 return self._send(200, {"ok": True, "vault": str(VAULT)})
             if path.startswith("/api/"):
                 return self._api("GET")
+            static = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript",
+                      "/icon-192.png": "image/png", "/icon-512.png": "image/png"}
+            if path in static and (web_dir / path[1:]).exists():
+                return self._send(200, (web_dir / path[1:]).read_bytes(), static[path])
             if path in ("/", "/index.html"):
                 page = web_dir / "index.html"
                 if page.exists():

@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14161a">
 <title>Brain</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>">
 <style>
 :root {
@@ -239,6 +242,29 @@ textarea.field { min-height: 130px; resize: vertical; }
 .dots i.on { background: var(--f-journal); border-color: var(--f-journal); color: #fff; }
 .md input.task-cb { cursor: pointer; accent-color: var(--accent); }
 select.move { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; max-width: 150px; }
+
+/* history, deleted, voice, memories */
+.vers { display: flex; flex-direction: column; gap: 2px; max-height: 55vh; overflow-y: auto; margin: 0 -6px; }
+.ver { display: flex; gap: 10px; align-items: center; border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: 9px; width: 100%; }
+.ver:hover, .ver.on { background: var(--panel-2); }
+.ver .when { font-weight: 500; flex: 1; }
+.ver .ev { font-size: 12px; color: var(--muted); text-transform: capitalize; }
+.ver .plus { color: var(--ok); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ver .minus { color: var(--danger); font-size: 12px; font-variant-numeric: tabular-nums; }
+.diff { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code); border-radius: 10px; padding: 8px 0; max-height: 45vh; overflow: auto; margin: 10px 0; white-space: pre-wrap; word-break: break-word; }
+.diff div { padding: 0 12px; }
+.diff .a { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.diff .r { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.diff .h { color: var(--muted); }
+.modal.wide { max-width: 760px; }
+.rec { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 0; }
+.rec-btn { width: 76px; height: 76px; border-radius: 50%; border: 0; background: var(--danger); color: #fff; font-size: 28px; box-shadow: 0 6px 20px color-mix(in srgb, var(--danger) 40%, transparent); }
+.rec-btn.on { animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { transform: scale(1.08); } }
+.rec-time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.memlist label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.memlist input { margin-top: 4px; accent-color: var(--accent); }
+.mem-ask { text-align: center; margin: 4px 0 18px; }
 
 /* chat */
 .chat { position: absolute; inset: 0; display: flex; flex-direction: column; }
@@ -480,7 +506,7 @@ function renderSidebar() {
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
   $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>
-    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a></div>` +
+    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a></div>` +
     order.filter(f => groups[f]).map(f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
         <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
@@ -614,8 +640,9 @@ async function showSearch(query) {
 
 async function showNote(path, { edit = false } = {}) {
   S.view = "note"; setRight(true);
+  const nav = S.nav;
   let n;
-  try { n = await api("GET", "note?" + q({ path })); }
+  try { n = await api("GET", "note?" + q({ path })); if (nav !== S.nav) return; }
   catch (e) { if (e.message === "auth") return; $("#content").innerHTML = `<div class="list"><h2>Not found</h2><p class="sub">${esc(path)}</p></div>`; $("#right").innerHTML = ""; return; }
   S.current = n; S.editing = edit; S.dirty = false;
   renderSidebar(); renderNote(); loadConnections(n.path);
@@ -635,6 +662,7 @@ function renderNote(conflict) {
       ${S.editing ? `<button class="btn" id="cancelBtn">Done</button><button class="btn primary" id="saveBtn">Save</button>`
                   : `<select class="privacy" id="privSel" ${n.locked ? "disabled" : ""} title="${n.locked ? "Private because of its folder or a #private tag" : "Who can see this note"}">${LEVELS.map(([v, l], i) => `<option value="${v}" ${(n.level || 0) === i ? "selected" : ""}>${l}</option>`).join("")}</select>
                      <select class="move" id="moveSel" title="Move to another folder"><option value="">📁 Move…</option></select>
+                     <button class="btn" id="histBtn" title="Version history">🕘</button>
                      <button class="btn" id="editBtn">Edit</button>`}
       <button class="btn ghost danger" id="delBtn" title="Move to trash">Delete</button>
     </div>
@@ -656,6 +684,7 @@ function renderNote(conflict) {
     $("#cancelBtn").onclick = async () => { if (S.dirty && !confirm("Discard unsaved changes?")) return; S.editing = false; S.dirty = false; renderNote(); loadConnections(n.path); };
   } else {
     $("#editBtn").onclick = () => { S.editing = true; renderNote(); };
+    $("#histBtn").onclick = () => showHistory(n.path);
     $("#content").querySelectorAll(".md input.task-cb").forEach(cb => cb.onchange = async () => {
       try { await api("POST", "tasks/toggle", { path: n.path, index: +cb.dataset.i, text: cb.dataset.raw, done: cb.checked }); showNote(n.path); }
       catch (e) { cb.checked = !cb.checked; if (e.message !== "auth") toast(e.message); }
@@ -676,7 +705,7 @@ function renderNote(conflict) {
       try {
         await api("PUT", "note", { path: n.path, text, mtime: n.mtime, hash: n.hash });
         toast({ normal: "Visible to AI again", local: "Now only local AI can see this", private: "Now private: no AI can see this" }[e.target.value]);
-        await loadNotes(); showNote(n.path);
+        const nav = S.nav; await loadNotes(); if (nav === S.nav) showNote(n.path);
       } catch (err) { if (err.status === 409) toast("Changed on another device; reloaded."), showNote(n.path); else if (err.message !== "auth") toast(err.message); }
     };
   }
@@ -731,12 +760,14 @@ function modal(html, onOpen) {
 }
 function closeModal() { $("#modal").classList.remove("open"); }
 
-function capture(kind = "note") {
-  const kinds = { note: "Note → inbox", task: "Task", memory: "Memory for AI", journal: "Journal entry" };
+function capture(kind = "note", opts = {}) {
+  if (kind === "voice") return recordVoice();
+  const kinds = { note: "Note → inbox", link: "🔗 Link", task: "Task", memory: "Memory for AI", journal: "Journal entry", ...(S.info.voice ? { voice: "🎙 Voice" } : {}) };
   modal(`<h3>Quick capture</h3>
     <div class="seg">${Object.entries(kinds).map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-k="${k}">${l}</button>`).join("")}</div>
     ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
-    <textarea class="field" id="capText" placeholder="${{ note: "What's on your mind?", task: "What needs doing?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
+    ${kind === "link" ? `<input class="field" id="capUrl" type="url" placeholder="https://…" value="${esc(opts.url || "")}">` : ""}
+    <textarea class="field" id="capText" placeholder="${{ link: "A note about it (optional). Your AI adds a summary.", note: "What's on your mind?", task: "What needs doing?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
     ${kind === "task" ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:10px">Due <input type="date" class="field" id="capDue" style="margin:0;width:auto"></label>` : ""}
     ${kind === "note" || kind === "memory" ? `<input class="field" id="capTags" placeholder="Tags, comma separated (optional)">` : ""}
     ${kind === "note" ? `<select class="field" id="capPriv">${LEVELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
@@ -744,9 +775,18 @@ function capture(kind = "note") {
     <div class="row"><span class="hint">Ctrl+Enter to save</span><button class="btn" id="capCancel">Cancel</button><button class="btn primary" id="capSave">Save</button></div>`,
     m => {
       m.querySelectorAll("[data-k]").forEach(b => b.onclick = () => capture(b.dataset.k));
-      const txt = $("#capText"); txt.focus();
+      const txt = $("#capText"); if (opts.text) txt.value = opts.text;
+      (kind === "link" && !opts.url ? $("#capUrl") : txt).focus();
       const doSave = async () => {
-        const text = txt.value.trim(); if (!text) return txt.focus();
+        const text = txt.value.trim();
+        if (kind === "link") {
+          const url = $("#capUrl").value.trim(); if (!url && !text) return $("#capUrl").focus();
+          $("#capSave").disabled = true;
+          try { const r = await api("POST", "share", { url, text, title: opts.title || "" }); closeModal(); toast("Saved: a summary will be added shortly"); await loadNotes(); if (S.view === "home") home(); location.hash = noteHref(r.path); }
+          catch (e) { $("#capSave").disabled = false; if (e.message !== "auth") toast("Not saved: " + e.message); }
+          return;
+        }
+        if (!text) return txt.focus();
         $("#capSave").disabled = true;
         try {
           let r;
@@ -1205,8 +1245,14 @@ async function showStatus() {
     <p class="sub">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to look at` : "Everything is working 🎉"} · <a href="#status" id="recheck">check again</a></p>
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
       <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}</div></div>`).join("")}</div>
+    <div class="row" style="justify-content:flex-start;margin-top:12px"><button class="btn" id="backupNow">💾 Back up now</button><a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a></div>
     <p class="empty" style="margin-top:14px">Same check from the NAS: <code>sudo docker exec brain-server python3 /brain/brain.py doctor</code></p></div>`;
   $("#recheck").onclick = e => { e.preventDefault(); showStatus(); };
+  $("#backupNow").onclick = async () => {
+    const b = $("#backupNow"); b.disabled = true; b.textContent = "Backing up…";
+    try { const r = await api("POST", "backup"); toast("Backup saved: " + r.path.split("/").pop()); showStatus(); }
+    catch (e) { b.disabled = false; b.textContent = "💾 Back up now"; if (e.message !== "auth") toast(e.message); }
+  };
 }
 
 async function showReview(offset = 0) {
@@ -1233,7 +1279,7 @@ async function showReview(offset = 0) {
     <div class="card" style="margin-top:14px"><h3>💭 Reflection</h3>
       <textarea class="field" id="refl" placeholder="How did the week go? What's next?" style="min-height:90px"></textarea>
       <div class="row"><span class="hint">Saved as a note in journal/ with everything above</span>
-        ${S.info.chat ? `<button class="btn" id="aiReview">🤖 Ask AI to review my week</button>` : ""}<button class="btn primary" id="saveReview">Save review</button></div></div>
+        ${S.info.chat ? `<button class="btn" id="aiReview">🤖 Ask AI to review my week</button>` : ""}<button class="btn" id="digestNow" title="Writes a digest note now (it also appears by itself every Sunday evening)">📰 Weekly digest</button><button class="btn primary" id="saveReview">Save review</button></div></div>
   </div>`;
   const c = $("#content");
   wireTasks(c, () => showReview(offset));
@@ -1242,6 +1288,11 @@ async function showReview(offset = 0) {
   $("#saveReview").onclick = async () => {
     try { const x = await api("POST", "review/save", { offset, reflection: $("#refl").value }); toast("Saved to " + x.path); await loadNotes(); location.hash = noteHref(x.path); }
     catch (e) { if (e.message !== "auth") toast(e.message); }
+  };
+  $("#digestNow").onclick = async () => {
+    const b = $("#digestNow"); b.disabled = true; b.textContent = "Writing… (the AI can take a minute)";
+    try { const r = await api("POST", "digest", { offset }); toast("Digest written"); await loadNotes(); location.hash = noteHref(r.path); }
+    catch (e) { b.disabled = false; b.textContent = "📰 Weekly digest"; if (e.message !== "auth") toast(e.message); }
   };
   $("#aiReview") && ($("#aiReview").onclick = () => {
     const shareable = l => l.filter(t => levelOf(t.path) < 2);  // 🔒 private notes never go to any AI
@@ -1252,6 +1303,103 @@ async function showReview(offset = 0) {
     go("#chat");
   });
   c.scrollTop = 0;
+}
+
+/* ------------------------------------------------------------------ version history */
+async function showHistory(path, pick) {
+  let vs; try { ({ versions: vs } = await api("GET", "history?" + q({ path }))); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  const when = ts => new Date(ts * 1000).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  modal(`<h3>🕘 History of “${esc(titleOf(path))}”</h3>
+    ${vs.length ? `<div class="vers">${vs.map((v, i) => `<button class="ver" data-id="${v.id}"><span class="when">${when(v.ts)}${i === 0 ? " · latest" : ""}</span>
+      <span class="ev">${esc(v.event)}</span><span class="plus">+${v.added}</span><span class="minus">−${v.removed}</span></button>`).join("")}</div>
+      <div id="verView"><p class="hint" style="margin:12px 0 0">Pick a version to see how it differs from the note now.</p></div>`
+      : `<p class="empty">No saved versions yet. The NAS saves a version every time this note changes.</p>`}
+    <div class="row" style="margin-top:12px"><button class="btn" id="hClose">Close</button></div>`, m => {
+    m.querySelector(".modal").classList.add("wide");
+    $("#hClose").onclick = closeModal;
+    m.querySelectorAll(".ver").forEach(b => b.onclick = async () => {
+      m.querySelectorAll(".ver").forEach(x => x.classList.toggle("on", x === b));
+      const v = await api("GET", "history/version?" + q({ id: b.dataset.id }));
+      $("#verView").innerHTML = v.same ? `<p class="empty" style="margin-top:12px">This version is the same as the note now.</p>` :
+        `<div class="diff">${v.diff.map(l => `<div class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "r" : l.startsWith("@@") ? "h" : ""}">${esc(l) || "&nbsp;"}</div>`).join("")}</div>
+         <div class="row"><span class="hint"><span style="color:var(--ok)">green</span> = only in this version · <span style="color:var(--danger)">red</span> = only in the note now</span>
+         <button class="btn primary" id="hRestore">Restore this version</button></div>`;
+      $("#hRestore") && ($("#hRestore").onclick = async () => {
+        if (S.dirty && !confirm("You have unsaved changes; restoring will replace them. Continue?")) return;
+        const nav = S.nav;
+        await api("POST", "history/restore", { id: +b.dataset.id }); closeModal(); toast("Restored. The previous text is kept in History too.");
+        S.dirty = false; await loadNotes(); if (nav === S.nav) showNote(path);
+      });
+    });
+    if (pick) m.querySelector(`.ver[data-id="${pick}"]`)?.click();
+  });
+}
+
+async function showDeleted() {
+  S.view = "deleted"; S.current = null; setRight(false); renderSidebar();
+  let notes; try { ({ notes } = await api("GET", "history/deleted")); } catch { return; }
+  if (S.view !== "deleted") return;
+  $("#content").innerHTML = `<div class="list"><h2>🗑 Recently deleted</h2>
+    <p class="sub">Notes deleted on any device, in Obsidian or here. Restore one to bring it back everywhere.</p>
+    ${notes.length ? notes.map(n => `<div class="result" style="display:flex;align-items:center;gap:10px"><div style="flex:1;min-width:0">
+      <div class="rt">${levelIcon(n.level)}${esc(n.title)}</div><div class="rp">${esc(n.path)} · deleted ${ago(n.deleted)}</div></div>
+      <button class="btn" data-v="${n.version}" data-p="${esc(n.path)}">Restore</button></div>`).join("") : `<p class="empty">Nothing deleted. 👍</p>`}</div>`;
+  $("#content").querySelectorAll("[data-v]").forEach(b => b.onclick = async () => {
+    await api("POST", "history/restore", { id: +b.dataset.v }); toast("Restored"); await loadNotes(); location.hash = noteHref(b.dataset.p);
+  });
+}
+
+/* ------------------------------------------------------------------ voice notes */
+function recordVoice() {
+  const canRecord = window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.MediaRecorder;
+  modal(`<h3>🎙 Voice note</h3>
+    ${canRecord ? `<div class="rec"><button class="rec-btn" id="recBtn" aria-label="Record">●</button><span class="rec-time" id="recTime">Tap to record</span></div>`
+      : `<p class="hint">Record with your phone's recorder, or pick an audio file:</p>
+         <input class="field" type="file" id="recFile" accept="audio/*" capture>`}
+    <p class="hint">Your NAS (or your PC) turns it into text with a local Whisper model. Nothing goes to the cloud. Anything you say you need to do becomes a task.</p>
+    <div class="row"><button class="btn" id="recCancel">Close</button></div>`, m => {
+    $("#recCancel").onclick = () => { rec?.state === "recording" && rec.stop(); closeModal(); };
+    const upload = async (blob, name) => {
+      const data = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
+      try { const r = await api("POST", "voice", { name, data }); closeModal(); toast(r.message); }
+      catch (e) { if (e.message !== "auth") toast(e.message); }
+    };
+    let rec = null, chunks = [], t0 = 0, timer = 0;
+    if (!canRecord) { $("#recFile").onchange = e => { const f = e.target.files[0]; if (f) upload(f, f.name); }; return; }
+    $("#recBtn").onclick = async () => {
+      if (rec?.state === "recording") { rec.stop(); return; }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        rec = new MediaRecorder(stream); chunks = [];
+        rec.ondataavailable = e => chunks.push(e.data);
+        rec.onstop = () => { clearInterval(timer); stream.getTracks().forEach(t => t.stop());
+          const type = rec.mimeType || "audio/webm"; upload(new Blob(chunks, { type }), "voice." + (type.includes("mp4") ? "m4a" : "webm")); $("#recTime").textContent = "Uploading…"; };
+        rec.start(); t0 = Date.now(); $("#recBtn").classList.add("on"); $("#recBtn").textContent = "■";
+        timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("#recTime").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} · tap to stop`; }, 250);
+      } catch (e) { toast("Microphone not available: " + e.message); }
+    };
+  });
+}
+
+/* ------------------------------------------------------------------ memories from a chat */
+async function suggestMemories() {
+  const btn = $("#memAsk"); if (btn) { btn.disabled = true; btn.textContent = "Thinking…"; }
+  const sources = [...new Set(CHAT.messages.flatMap(m => (m.sources || []).map(s => s.path)))];
+  let list;
+  try { ({ suggestions: list } = await api("POST", "chat/memories", { messages: CHAT.messages.map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content })), sources })); }
+  catch (e) { if (btn) { btn.disabled = false; btn.textContent = "💡 Remember anything from this chat?"; } if (e.message !== "auth") toast(e.message); return; }
+  CHAT.memAsked = CHAT.messages.length; renderMsgs(false);
+  if (!list.length) { toast("Nothing new worth remembering in this chat"); return; }
+  modal(`<h3>💡 Remember these?</h3><p class="hint">Facts your AI noticed about you. Tick the ones to keep; they're saved to memory/.</p>
+    <div class="memlist">${list.map((s, i) => `<label><input type="checkbox" data-i="${i}" checked><span>${esc(s.text)}${s.privacy === "local" ? " <span class='chip'>🏠 local AI only</span>" : ""}</span></label>`).join("")}</div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="memNo">Not now</button><button class="btn primary" id="memYes">Remember</button></div>`, m => {
+    $("#memNo").onclick = closeModal;
+    $("#memYes").onclick = async () => {
+      const picked = [...m.querySelectorAll("input:checked")].map(x => list[+x.dataset.i]);
+      for (const s of picked) await api("POST", "remember", { text: s.text, privacy: s.privacy === "local" ? "local" : null });
+      closeModal(); toast(`Remembered ${picked.length} thing${picked.length === 1 ? "" : "s"}`); loadNotes();
+    };
+  });
 }
 
 /* ------------------------------------------------------------------ chat */
@@ -1284,6 +1432,9 @@ function renderMsgs(scroll = true) {
   $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1)).join("") :
     `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
      <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`;
+  if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
+    $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
+  $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
   $("#msgsInner").querySelectorAll(".suggest button").forEach(b => b.onclick = () => { $("#chatInput").value = b.textContent; sendChat(); });
   if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
 }
@@ -1383,6 +1534,7 @@ async function sendChat() {
 /* ------------------------------------------------------------------ routing */
 async function route() {
   if (!$("#content")) return;  // still on the login screen
+  S.nav = (S.nav || 0) + 1;    // anything still loading for the previous page will notice and stop
   closeDrawer(); closeModal();
   if (S.graph && !location.hash.startsWith("#graph")) { S.graph.stop(); S.graph = null; }
   if (S.mini) { S.mini.stop(); S.mini = null; }
@@ -1394,6 +1546,7 @@ async function route() {
   if (k === "chat") return showChat();
   if (k === "tasks") return showTasks();
   if (k === "status") return showStatus();
+  if (k === "deleted") return showDeleted();
   if (k === "review") return showReview();
   if (k === "new") { home(); return newNote(v); }
   home();
@@ -1426,11 +1579,18 @@ async function start() {
   try {
     S.info = await api("GET", "info");
     shell(); await loadNotes(); route();
+    // opened from the phone's share menu (installed app): ?title=…&text=…&url=…
+    const sp = new URLSearchParams(location.search);
+    if (sp.has("url") || sp.has("text") || sp.has("title")) {
+      history.replaceState(null, "", location.pathname + location.hash);
+      capture("link", { url: sp.get("url") || "", text: sp.get("text") || "", title: sp.get("title") || "" });
+    }
   } catch (e) {
     if (e.message !== "auth") $("#root").innerHTML = `<div class="login"><h2>Can't reach your brain</h2><p class="sub">${esc(e.message)}</p><button class="btn" onclick="start()">Try again</button></div>`;
   }
 }
 start();
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
 </html>

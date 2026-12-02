@@ -64,10 +64,17 @@ case "$DATA/" in "$BRAIN_PATH"/*) die "The data folder can't be inside the brain
 mkdir -p "$DATA"
 ENV="$DATA/.env"
 
-dc() { (cd "$DATA" && $DC -p brain --env-file "$ENV" "$@"); }
+# The Whisper (voice notes) container only runs when voice notes are on.
+dc() {
+  _prof=""; [ "${BRAIN_VOICE:-no}" = yes ] && _prof="--profile voice"
+  [ "$1" = down ] && _prof="--profile voice"   # always remove everything on uninstall
+  # shellcheck disable=SC2086
+  (cd "$DATA" && $DC -p brain --env-file "$ENV" $_prof "$@")
+}
 
 if [ "$ACTION" = uninstall ]; then
   [ -f "$DATA/docker-compose.yml" ] || die "Nothing installed in $DATA."
+  [ -f "$ENV" ] && . "$ENV"
   dc down
   say ""; ok "Stopped and removed the brain containers. Your notes in $BRAIN_PATH are untouched."
   say "    AI models and settings are still in $DATA (delete that folder to remove them)."
@@ -126,6 +133,17 @@ if [ "$KEEP" = no ]; then
   fi
   case "$NAS_IP" in *.*.*.*) BRAIN_WOL_BROADCAST="${NAS_IP%.*}.255" ;; *) BRAIN_WOL_BROADCAST=255.255.255.255 ;; esac
 
+  if [ "${MEM_GB:-0}" -ge 6 ] 2>/dev/null; then VOICE_DEF=${BRAIN_VOICE:-yes}; else VOICE_DEF=${BRAIN_VOICE:-no}; fi
+  ask VOICE "Turn voice recordings into text on the NAS (local Whisper, about 1 GB of RAM while working)? (yes/no)" "$VOICE_DEF"
+  case "$VOICE" in y|Y|yes|YES|Yes) BRAIN_VOICE=yes; BRAIN_STT_URL="http://whisper:8000/v1" ;; *) BRAIN_VOICE=no; BRAIN_STT_URL="" ;; esac
+
+  # Daily backups: best on a USB drive, so one broken disk can't take both your notes and the backups.
+  USB=$(ls -d /mnt/@usb/* /volumeUSB*/usbshare* /media/* 2>/dev/null | head -n1 || true)
+  if [ -n "${BRAIN_BACKUP_PATH:-}" ]; then BK_DEF=$BRAIN_BACKUP_PATH; elif [ -n "$USB" ]; then BK_DEF="$USB/brain-backups"; else BK_DEF="$DATA/backups"; fi
+  ask BRAIN_BACKUP_PATH "Where should the daily backups go? A USB drive is best${USB:+ (found one: $USB)}." "$BK_DEF"
+  case "$BRAIN_BACKUP_PATH/" in "$BRAIN_PATH"/*) warn "Backups can't go inside the brain folder; using $DATA/backups."; BRAIN_BACKUP_PATH="$DATA/backups" ;; esac
+  case "$BRAIN_BACKUP_PATH" in "$DATA"/*) warn "Backups are on the same disk as your notes. Plug in a USB drive and run this again when you can." ;; esac
+
   umask 077
   cat > "$ENV" <<EOF
 # Brain settings, written by install.sh on $(date). Run the installer again to change them.
@@ -139,6 +157,9 @@ BRAIN_CHAT_PC_URL="$BRAIN_CHAT_PC_URL"
 BRAIN_CHAT_NAS_MODEL="$BRAIN_CHAT_NAS_MODEL"
 BRAIN_WOL_MAC="$BRAIN_WOL_MAC"
 BRAIN_WOL_BROADCAST="$BRAIN_WOL_BROADCAST"
+BRAIN_VOICE="$BRAIN_VOICE"
+BRAIN_STT_URL="$BRAIN_STT_URL"
+BRAIN_BACKUP_PATH="$BRAIN_BACKUP_PATH"
 BRAIN_PORT="${BRAIN_PORT:-8765}"
 BRAIN_PUBLIC_URL="http://$NAS_IP:${BRAIN_PORT:-8765}"
 EOF
@@ -178,6 +199,9 @@ done
 # ------------------------------------------------------------------ start
 say ""
 say "Starting the brain (the first time downloads about 1–2 GB, so it can take a few minutes)…"
+# shellcheck disable=SC1090
+. "$ENV"
+mkdir -p "${BRAIN_BACKUP_PATH:-$DATA/backups}" && chown "$PUID:$PGID" "${BRAIN_BACKUP_PATH:-$DATA/backups}" 2>/dev/null || true
 if [ "$ACTION" = update ]; then dc pull; fi
 dc up -d --remove-orphans
 
@@ -211,6 +235,9 @@ say " Connect Claude Code on your PC:"
 say "   claude mcp add --transport http brain http://$NAS_IP:$PORT/mcp --header \"Authorization: Bearer $BRAIN_TOKEN\""
 say " For AI apps running on your own PC (they may also see 🏠 local notes), use this key instead:"
 say "   $BRAIN_LOCAL_AI_TOKEN"
+say ""
+say " Daily backups go to: ${BRAIN_BACKUP_PATH:-$DATA/backups} (at 03:30)."
+[ "${BRAIN_VOICE:-no}" = yes ] && say " Voice notes are on: record in Obsidian (Audio recorder) or in the web app."
 say ""
 say " The AI models download in the background. Watch progress on the"
 say " Status page in the web app (side menu → ⚙ Status) or:  sudo docker logs -f brain-server"

@@ -211,6 +211,41 @@ Good to know:
 - Private notes are indexed by Ollama **on your NAS** for your own search. That never leaves your network.
 - If you use `brain sync` with GitHub, private notes are pushed too. Keep that repo private, or add `private/` to `.gitignore`.
 
+## Version history and backups
+
+- **History:** the NAS saves a version of every note each time it changes, from any device, Obsidian, the web app or an AI. In the web app, open a note and press **🕘** to see versions, what changed and **Restore**. **🗑** in the side menu lists recently deleted notes to bring back. In Obsidian, use the Brain plugin's commands. History is kept in `.brain-history` on the NAS only (it never syncs to phones): every version for 30 days, then one a day for a year, then one a week.
+- **Backups:** every night at 03:30 the NAS writes `brain-<date>.tar.gz` (notes, attachments, Obsidian settings, history) to the backup folder you chose in the installer. A USB drive is best, so one broken disk can't take both. It keeps 14 daily and 8 weekly copies. **⚙ Status → 💾 Back up now** makes one immediately.
+- **Restore from a backup:** stop the brain (`sudo docker stop brain-server brain-syncthing`), unpack the archive over the brain folder (`tar -xzf brain-<date>.tar.gz -C /volume1/`), and start them again.
+- For a copy outside your home, also point UGOS **Sync & Backup** at the backup folder.
+
+## Share to brain from your phone
+
+Shared links get the page title, an AI summary and tags. Text and photos are saved as they are. Everything lands in `inbox/`.
+
+**Android, the nicest way:** the web app can be installed and then appears in Android's normal **Share** menu as "Brain". Android only installs web apps over a secure (`https`) address. With **Tailscale** on the NAS, run `sudo tailscale serve --bg 8765` once; that gives the brain an `https://<nas-name>.<tailnet>.ts.net` address. Open that in Chrome, then ⋮ → **Install app**.
+
+**Android without Tailscale:** the free app **HTTP Shortcuts** can add a "Save to Brain" entry to the share menu. Make a shortcut that sends a **POST** to `http://<nas-ip>:8765/api/share` with the header `Authorization: Bearer <your token>` and a JSON body `{"text": "<shared text>"}`, and turn on its "Share" trigger.
+
+**iPhone 11 (Shortcuts app):**
+1. New shortcut → **i** → turn on **Show in Share Sheet** (accept URLs and Text).
+2. Add **Get Contents of URL**: URL `http://<nas-ip>:8765/api/share`, Method **POST**, Header `Authorization` = `Bearer <your token>`, Request Body **JSON** with the field `text` = *Shortcut Input*.
+3. Name it "Save to Brain". It now appears when you share from Safari, YouTube, etc.
+4. For photos, make a second one with **Base64 Encode** (Shortcut Input) and a JSON body with `title` and a `file` dictionary of `name` = `photo.jpg` and `data` = the Base64 result.
+
+I couldn't test the Shortcut on a real iPhone; if a step looks different on yours, the important parts are the address, the `Authorization` header and the JSON body.
+
+## Voice notes
+
+If you turned voice notes on in the installer, a small **Whisper** speech-to-text server runs on the NAS (`brain-whisper`), and the first transcription downloads its model (about 0.5 GB). Record in **Obsidian** (Audio recorder, see `OBSIDIAN.md`) or the web app (**⚡ Capture → 🎙 Voice**). On a phone over plain `http`, the web app opens your phone's recorder or file picker instead of recording in the page.
+
+A recording inside a note gets a **Transcript** under it. Others become an inbox note with a summary, and anything you say you need to do becomes a `- [ ]` task.
+
+On a slow NAS, transcribing takes roughly as long as the recording itself or longer. To use your PC's graphics card instead, run a Whisper server there that understands the OpenAI speech-to-text API (for example speaches' GPU image) and set `BRAIN_STT_PC_URL=http://<pc-ip>:8000/v1`. The NAS is then the fallback.
+
+## Weekly digest
+
+Every Sunday at 18:00 a note appears in `journal/` (`<year>-W<week>-digest.md`): what you worked on, open loops, notes that seem related but aren't linked, and a suggested focus. It's written by your PC's AI if it's on, otherwise the NAS model, otherwise a short version without AI. 🔒 private notes are never included. Change the day and time with `BRAIN_DIGEST_DAY` / `BRAIN_DIGEST_TIME`.
+
 ## Meaning search
 
 The `ollama` service runs **nomic-embed-text**, a small embedding model (~300 MB, CPU only). On first start the brain server downloads it, then indexes every note in the background and re-checks for changes every 30 seconds, including notes synced in from your other devices.

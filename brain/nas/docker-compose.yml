@@ -54,6 +54,13 @@ services:
       - BRAIN_WOL_MAC=${BRAIN_WOL_MAC:-}                  # PC's MAC address for the "Wake PC" button
       - BRAIN_WOL_BROADCAST=${BRAIN_WOL_BROADCAST:-255.255.255.255}
       - BRAIN_PUBLIC_URL=${BRAIN_PUBLIC_URL:-}               # pre-filled in the Obsidian plugin (e.g. http://192.168.1.20:8765)
+      - BRAIN_BACKUP_DIR=/backups                           # daily backup archives (see BRAIN_BACKUP_PATH)
+      - BRAIN_BACKUP_TIME=${BRAIN_BACKUP_TIME:-03:30}
+      - BRAIN_STT_URL=${BRAIN_STT_URL:-}                    # voice notes: http://whisper:8000/v1 when the "voice" part is on
+      - BRAIN_STT_PC_URL=${BRAIN_STT_PC_URL:-}
+      - BRAIN_STT_MODEL=${BRAIN_STT_MODEL:-Systran/faster-whisper-small}
+      - BRAIN_DIGEST_DAY=${BRAIN_DIGEST_DAY:-sunday}
+      - BRAIN_DIGEST_TIME=${BRAIN_DIGEST_TIME:-18:00}
       - PYTHONUSERBASE=/brain/.brain/py                   # where numpy is installed (never synced)
       - PIP_NO_CACHE_DIR=1
       - PIP_DISABLE_PIP_VERSION_CHECK=1
@@ -62,6 +69,7 @@ services:
       - ollama
     volumes:
       - ${BRAIN_PATH:-/volume1/brain}:/brain
+      - ${BRAIN_BACKUP_PATH:-./backups}:/backups               # ideally a USB drive, e.g. /mnt/@usb/sdb1/brain-backups
     ports:
       - "${BRAIN_PORT:-8765}:8765"
 
@@ -76,3 +84,13 @@ services:
       - OLLAMA_CONTEXT_LENGTH=8192  # room for your notes in Brain Chat
     volumes:
       - ./ollama:/root/.ollama      # model files (~0.3–2 GB) — kept OUT of the synced folder
+
+  # Voice notes: turns recordings into text with Whisper, on the NAS's CPU. Only started when
+  # the installer's "voice" option is on (docker compose --profile voice). Nothing leaves the NAS.
+  whisper:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    container_name: brain-whisper
+    restart: unless-stopped
+    profiles: ["voice"]
+    volumes:
+      - ./whisper:/home/ubuntu/.cache/huggingface/hub   # downloaded speech models (~0.5 GB)

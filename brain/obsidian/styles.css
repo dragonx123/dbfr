@@ -30,3 +30,17 @@
 .brain-fix { font-size: var(--font-ui-smaller); color: var(--text-muted); margin-top: 3px; }
 .brain-status { cursor: pointer; }
 .brain-status.is-off { color: var(--text-faint); }
+.brain-wide { width: min(760px, 95vw); }
+.brain-vers { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow-y: auto; margin-bottom: 8px; }
+.brain-ver { display: flex; gap: 10px; align-items: center; justify-content: flex-start; width: 100%; box-shadow: none; background: transparent; }
+.brain-ver:hover, .brain-ver.is-on { background: var(--background-modifier-hover); }
+.brain-when { flex: 1; text-align: left; }
+.brain-ev { font-size: var(--font-ui-smaller); color: var(--text-muted); text-transform: capitalize; }
+.brain-plus { color: var(--color-green); font-size: var(--font-ui-smaller); }
+.brain-minus { color: var(--color-red); font-size: var(--font-ui-smaller); }
+.brain-diff { font-family: var(--font-monospace); font-size: var(--font-ui-smaller); background: var(--background-secondary); border-radius: 8px; padding: 6px 0; max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.brain-diff div { padding: 0 10px; }
+.brain-diff .is-add { background: rgba(var(--color-green-rgb), .15); }
+.brain-diff .is-rem { background: rgba(var(--color-red-rgb), .15); }
+.brain-diff .is-hunk { color: var(--text-muted); }
+.brain-mem { display: flex; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--background-modifier-border); }

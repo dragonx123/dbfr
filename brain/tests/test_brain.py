@@ -370,6 +370,13 @@ class TestShareVoiceMemoriesDigest(VaultTest):
         self.assertIn("- [ ] Buy milk", note)
         self.assertEqual(b.voice_scan(), 0)  # never transcribed twice
 
+    def test_uploaded_recording_is_transcribed_right_away(self):
+        b = self.brain
+        a = self.vault / "attachments" / "voice" / "now.webm"
+        a.parent.mkdir(parents=True); a.write_bytes(b"audio")           # brand new: normally waits 15 s
+        self.assertEqual(b.voice_scan(), 0)
+        self.assertEqual(b.voice_scan(ready={"attachments/voice/now.webm"}), 1)
+
     def test_obsidian_recording_gets_transcript_in_place(self):
         b = self.brain
         a = self.vault / "attachments" / "Recording 20261202.webm"
@@ -756,6 +763,26 @@ class TestServer(VaultTest):
         p.write_text("# Public\nchanged on phone")
         bad = self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# mine", "mtime": n["mtime"], "hash": json.loads(ok[1])["hash"]}, "PUT")
         self.assertEqual(bad[0], 409)
+
+    def test_history_share_and_memory_routes(self):
+        tok = "owner-token"
+        self.brain.history_scan()
+        _, note = self.call("/api/note?path=notes/pub.md", tok)
+        n = json.loads(note)
+        self.call("/api/note", tok, {"path": "notes/pub.md", "text": "# Public\nnew text", "mtime": n["mtime"], "hash": n["hash"]}, "PUT")
+        code, out = self.call("/api/history?path=notes/pub.md", tok)
+        vs = json.loads(out)["versions"]
+        self.assertEqual(code, 200)
+        self.assertGreaterEqual(len(vs), 1)
+        code, out = self.call("/api/history/restore", tok, {"id": vs[-1]["id"]}, "POST")
+        self.assertEqual(code, 200)
+        self.assertIn("graphics card", (self.vault / "notes/pub.md").read_text())
+        code, out = self.call("/api/share", tok, {"text": "remember this idea"}, "POST")
+        self.assertEqual(code, 200)
+        self.assertTrue((self.vault / json.loads(out)["path"]).exists())
+        self.assertEqual(self.call("/api/history?path=notes/pub.md", "local-token")[0], 401)  # history is owner-only
+        code, out = self.call("/api/chat/memories", tok, {"messages": [{"role": "user", "content": "I have an iPhone 11"}]}, "POST")
+        self.assertEqual(code, 200)
 
     def test_huge_request_refused(self):
         try:

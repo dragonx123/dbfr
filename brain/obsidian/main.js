@@ -37,6 +37,29 @@ class BrainPlugin extends Plugin {
       }).open(),
     });
     this.addCommand({ id: "status", name: "Check brain status", callback: () => this.showStatus() });
+    this.addCommand({
+      id: "history", name: "Version history of this note",
+      checkCallback: checking => {
+        const f = this.app.workspace.getActiveFile();
+        if (!f || f.extension !== "md") return false;
+        if (!checking) this.showHistory(f.path);
+        return true;
+      },
+    });
+    this.addCommand({ id: "deleted", name: "Restore a deleted note", callback: () => this.showDeleted() });
+    this.addCommand({
+      id: "digest", name: "Write this week's digest now",
+      callback: async () => {
+        new Notice("🧠 Writing your weekly digest… (the AI can take a minute)");
+        try { const r = await this.api("POST", "digest", {}); this.openNote(r.path); } catch (e) { new Notice("🧠 " + e.message); }
+      },
+    });
+    this.addCommand({
+      id: "backup", name: "Back up the brain now",
+      callback: async () => {
+        try { const r = await this.api("POST", "backup"); new Notice("🧠 Backup saved: " + r.path.split("/").pop()); } catch (e) { new Notice("🧠 " + e.message); }
+      },
+    });
     this.addSettingTab(new BrainSettings(this.app, this));
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass("brain-status");
@@ -99,6 +122,22 @@ class BrainPlugin extends Plugin {
         ...c.similar.slice(0, 8).map(s => ({ path: s.path, title: s.title, note: Math.round(s.score * 100) + "% similar" })),
         ...c.linked_from.map(p => ({ path: p, title: p.split("/").pop().replace(/\.md$/, ""), note: "links here" })),
       ]).open();
+    } catch (e) { new Notice("🧠 " + e.message); }
+  }
+
+  async showHistory(path) {
+    try {
+      const { versions } = await this.api("GET", "history?path=" + encodeURIComponent(path));
+      if (!versions.length) { new Notice("🧠 No saved versions of this note yet."); return; }
+      new HistoryModal(this, path, versions).open();
+    } catch (e) { new Notice("🧠 " + e.message); }
+  }
+
+  async showDeleted() {
+    try {
+      const { notes } = await this.api("GET", "history/deleted");
+      if (!notes.length) { new Notice("🧠 Nothing has been deleted."); return; }
+      new DeletedModal(this, notes).open();
     } catch (e) { new Notice("🧠 " + e.message); }
   }
 
@@ -218,7 +257,24 @@ class ChatView extends ItemView {
         for (const src of m.sources) s.createEl("a", { text: "📄 " + src.title, cls: "brain-src", attr: { "data-path": src.path, href: "#" } });
       }
     }
+    if (!this.busy && msgs.length >= 2 && (this.memAsked || 0) < msgs.length && msgs[msgs.length - 1].content) {
+      const b = this.list.createEl("button", { text: "💡 Remember anything from this chat?", cls: "brain-suggest" });
+      b.onclick = () => this.suggestMemories(b);
+    }
     this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  async suggestMemories(btn) {
+    btn.disabled = true; btn.setText("Thinking…");
+    const msgs = this.plugin.chat;
+    const sources = [...new Set(msgs.flatMap(m => (m.sources || []).map(s => s.path)))];
+    try {
+      const { suggestions } = await this.plugin.api("POST", "chat/memories", {
+        messages: msgs.map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content })), sources });
+      this.memAsked = msgs.length; this.render();
+      if (!suggestions.length) { new Notice("🧠 Nothing new worth remembering in this chat."); return; }
+      new MemoryModal(this.plugin, suggestions).open();
+    } catch (e) { btn.disabled = false; btn.setText("💡 Remember anything from this chat?"); new Notice("🧠 " + e.message); }
   }
 
   async ask() {
@@ -297,6 +353,75 @@ class TextModal extends Modal {
       try { await this.onSubmit(v); this.close(); } catch (e) { new Notice("🧠 " + e.message); }
     }));
     ta.focus();
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+class HistoryModal extends Modal {
+  constructor(plugin, path, versions) { super(plugin.app); this.plugin = plugin; this.path = path; this.versions = versions; }
+  onOpen() {
+    this.titleEl.setText("History: " + this.path.split("/").pop().replace(/\.md$/, ""));
+    this.modalEl.addClass("brain-wide");
+    const list = this.contentEl.createDiv("brain-vers");
+    const view = this.contentEl.createDiv();
+    view.createEl("p", { text: "Pick a version to see how it differs from the note now.", cls: "brain-fix" });
+    this.versions.forEach((v, i) => {
+      const b = list.createEl("button", { cls: "brain-ver" });
+      b.createSpan({ text: new Date(v.ts * 1000).toLocaleString() + (i === 0 ? " · latest" : ""), cls: "brain-when" });
+      b.createSpan({ text: v.event, cls: "brain-ev" });
+      b.createSpan({ text: "+" + v.added, cls: "brain-plus" });
+      b.createSpan({ text: "−" + v.removed, cls: "brain-minus" });
+      b.onclick = async () => {
+        list.querySelectorAll(".brain-ver").forEach(x => x.removeClass("is-on")); b.addClass("is-on");
+        view.empty();
+        try {
+          const d = await this.plugin.api("GET", "history/version?id=" + v.id);
+          if (d.same) { view.createEl("p", { text: "This version is the same as the note now.", cls: "brain-fix" }); return; }
+          const pre = view.createDiv("brain-diff");
+          for (const l of d.diff) pre.createDiv({ text: l || " ", cls: l.startsWith("+") ? "is-add" : l.startsWith("-") ? "is-rem" : l.startsWith("@@") ? "is-hunk" : "" });
+          view.createEl("p", { text: "Green = only in this version · red = only in the note now.", cls: "brain-fix" });
+          new Setting(view).addButton(x => x.setButtonText("Restore this version").setCta().onClick(async () => {
+            try { await this.plugin.api("POST", "history/restore", { id: v.id }); new Notice("🧠 Restored. The text before is kept in history too."); this.close(); }
+            catch (e) { new Notice("🧠 " + e.message); }
+          }));
+        } catch (e) { new Notice("🧠 " + e.message); }
+      };
+    });
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+class DeletedModal extends SuggestModal {
+  constructor(plugin, notes) { super(plugin.app); this.plugin = plugin; this.notes = notes; this.setPlaceholder("Pick a deleted note to bring back"); }
+  getSuggestions(q) { q = q.toLowerCase(); return this.notes.filter(n => (n.title + n.path).toLowerCase().includes(q)); }
+  renderSuggestion(n, el) {
+    el.createDiv({ text: (n.level === 2 ? "🔒 " : n.level === 1 ? "🏠 " : "") + n.title });
+    el.createDiv({ text: `${n.path} · deleted ${new Date(n.deleted * 1000).toLocaleString()}`, cls: "brain-result-path" });
+  }
+  async onChooseSuggestion(n) {
+    try { await this.plugin.api("POST", "history/restore", { id: n.version }); new Notice("🧠 Restored " + n.title); setTimeout(() => this.plugin.openNote(n.path), 1500); }
+    catch (e) { new Notice("🧠 " + e.message); }
+  }
+}
+
+class MemoryModal extends Modal {
+  constructor(plugin, items) { super(plugin.app); this.plugin = plugin; this.items = items; }
+  onOpen() {
+    this.titleEl.setText("💡 Remember these?");
+    this.contentEl.createEl("p", { text: "Facts your AI noticed about you. Tick the ones to keep.", cls: "brain-fix" });
+    const boxes = this.items.map(it => {
+      const row = this.contentEl.createEl("label", { cls: "brain-mem" });
+      const cb = row.createEl("input", { attr: { type: "checkbox" } }); cb.checked = true;
+      row.createSpan({ text: " " + it.text + (it.privacy === "local" ? "  🏠" : "") });
+      return [cb, it];
+    });
+    new Setting(this.contentEl).addButton(b => b.setButtonText("Remember").setCta().onClick(async () => {
+      const picked = boxes.filter(([cb]) => cb.checked).map(([, it]) => it);
+      try {
+        for (const it of picked) await this.plugin.api("POST", "remember", { text: it.text, privacy: it.privacy === "local" ? "local" : null });
+        new Notice(`🧠 Remembered ${picked.length}`); this.close();
+      } catch (e) { new Notice("🧠 " + e.message); }
+    }));
   }
   onClose() { this.contentEl.empty(); }
 }

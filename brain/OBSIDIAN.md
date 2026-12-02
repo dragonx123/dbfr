@@ -57,6 +57,18 @@ Open the command palette (Ctrl/Cmd+P, or swipe down on mobile) and type "Brain":
 
 On Windows and Linux, answers appear word by word. On phones they may arrive all at once.
 
+### Voice notes
+
+Turn on **Settings → Core plugins → Audio recorder**, then use the 🎙 button in the left ribbon (or the command "Start recording audio") while a note is open. When you stop, Obsidian puts the recording into the note. Shortly after, the NAS transcribes it with Whisper (locally, nothing goes to the cloud) and adds a folded **Transcript** right under the recording. Recordings dropped into the vault any other way get their own note in `inbox/`, with a summary and any to-dos you said out loud as tasks.
+
+### History, deleted notes, memories, digest
+
+- **Brain: Version history of this note:** every saved version, what changed, and **Restore**. Edits by AI tools are saved too, so they can always be undone.
+- **Brain: Restore a deleted note:** brings back a note deleted on any device.
+- After a Brain Chat, **💡 Remember anything from this chat?** lets the AI suggest facts about you to keep. You tick which ones.
+- **Brain: Write this week's digest now:** the weekly digest also appears in `journal/` by itself every Sunday evening.
+- **Brain: Back up the brain now:** a backup also happens every night.
+
 ## 4. Things that work the Obsidian way
 
 - **Links and graph:** `[[links]]` work as usual. The NAS adds a **Related** section at the bottom of notes. Leave it as is; it's rewritten automatically. Any graph plugin, like the galaxy-style one from the Community plugins, uses these links too.

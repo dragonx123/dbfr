@@ -28,6 +28,10 @@ python3 brain.py journal "Set up my brain today"
 python3 brain.py search bird              # keyword + meaning search (if Ollama is set up)
 python3 brain.py recent
 python3 brain.py doctor                   # check that everything works
+python3 brain.py history notes/x.md       # saved versions of a note (restore with --restore ID)
+python3 brain.py history --deleted        # deleted notes you can bring back
+python3 brain.py backup --to /mnt/usb     # make a backup archive now
+python3 brain.py digest                   # write this week's digest now
 ```
 
 Tip: add an alias, e.g. `alias brain="python3 ~/brain/brain.py"`. To keep the vault somewhere else, set `BRAIN_DIR=~/path/to/vault`.
