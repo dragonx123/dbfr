@@ -459,9 +459,12 @@ class TestHistory(VaultTest):
         con = b.hdb()
         h = b._store_obj(b"x")
         day = 86400
-        for age_days in (1, 2, 40, 40.1, 40.2, 400, 401):
+        import datetime as _dt
+        noon40 = _dt.datetime.combine(_dt.date.today() - _dt.timedelta(days=40), _dt.time(12)).timestamp()
+        stamps = [time.time() - d * day for d in (1, 2, 400, 401)] + [noon40, noon40 - 3600, noon40 - 7200]  # 3 on one day
+        for ts in stamps:
             con.execute("INSERT INTO versions(path, ts, hash, chash, size, event) VALUES(?,?,?,?,?,?)",
-                        ("notes/p.md", time.time() - age_days * day, h, "c", 1, "changed"))
+                        ("notes/p.md", ts, h, "c", 1, "changed"))
         con.commit()
         b.prune_history()
         left = sorted(round((time.time() - ts) / day) for (ts,) in con.execute("SELECT ts FROM versions"))
@@ -1303,3 +1306,25 @@ class TestStudy(VaultTest):
         self.assertEqual(len(b.parse_cards((self.vault / new["path"]).read_text())), 1)
         with self.assertRaises(b.ApiError):
             b.web_api("POST", "study/make", {}, {"path": "notes/nope.md"})
+
+
+class TestNoteLinksRoute(VaultTest):
+    def test_note_connections_and_api_connections_dont_clash(self):
+        b = self.brain
+        write(self.vault, "notes/a.md", "# A\nsee [[b]]")
+        write(self.vault, "notes/b.md", "# B\n")
+        c = b.web_api("GET", "connections", {"path": ["notes/a.md"]}, {})
+        self.assertIn("notes/b.md", json.dumps(c))
+        self.assertIn("live", b.web_api("GET", "connections", {}, {}))   # 🔌 settings still work
+
+
+class TestSavedChat(VaultTest):
+    def test_saved_chat_drops_hidden_reasoning(self):
+        b = self.brain
+        p = b.save_chat([{"role": "user", "content": "who is natsu?"},
+                         {"role": "assistant", "content": "<think>The user asks.</think>Natsu is a dragon slayer."},
+                         {"role": "assistant", "content": "<think>only thinking, cut off"}])
+        t = p.read_text()
+        self.assertIn("**AI:** Natsu is a dragon slayer.", t)
+        self.assertNotIn("think", t)
+        self.assertEqual(t.count("**AI:**"), 1)

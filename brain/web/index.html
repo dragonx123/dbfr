@@ -796,11 +796,12 @@ async function showSearch(query) {
     const { results } = await api("GET", "search?" + q({ q: query, mode, n: 30 }));
     $("#results").innerHTML = results.length ? results.map(r => `
       <a class="result" href="${noteHref(r.path)}"><div class="rt">${esc(r.title)}</div><div class="rp">${esc(r.path)}${r.score != null ? ` · ${Math.round(r.score * 100)}% match` : ""}</div>
-      <div class="rs">${esc(r.snippet).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</div></a>`).join("") : `<p class="empty">Nothing found.</p>`;
+      <div class="rs">${esc(r.snippet.replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</div></a>`).join("") : `<p class="empty">Nothing found.</p>`;
   } catch (e) { if (e.message !== "auth") $("#results").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
 }
 
 async function showNote(path, { edit = false } = {}) {
+  if (S.editNext === path) { edit = true; S.editNext = null; }
   S.view = "note"; setRight(true);
   const nav = S.nav;
   let n;
@@ -1080,6 +1081,7 @@ function newNote(title = "") {
   const folders = [...new Set([...S.info.folders, ...S.notes.map(n => folderOf(n.path)).filter(Boolean)])];
   modal(`<h3>New note</h3>
     <input class="field" id="nTitle" placeholder="Title" value="${esc(title)}">
+    <textarea class="field" id="nText" placeholder="Write your note (optional, you can also write after creating it)" rows="5"></textarea>
     <select class="field" id="nFolder">${folders.map(f => `<option ${f === (title ? "notes" : "notes") ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
     <select class="field" id="nPriv">${LEVELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
     <div class="row"><button class="btn" id="nCancel">Cancel</button><button class="btn primary" id="nCreate">Create</button></div>`,
@@ -1087,7 +1089,12 @@ function newNote(title = "") {
       const t = $("#nTitle"); t.focus(); t.select();
       const create = async () => {
         const title = t.value.trim(); if (!title) return t.focus();
-        try { const r = await api("POST", "new", { folder: $("#nFolder").value, title, text: "", privacy: $("#nPriv").value }); closeModal(); await loadNotes(); location.hash = noteHref(r.path); setTimeout(() => showNote(r.path, { edit: true }), 0); }
+        const text = $("#nText").value;
+        try {
+          const r = await api("POST", "new", { folder: $("#nFolder").value, title, text, privacy: $("#nPriv").value }); closeModal(); await loadNotes();
+          if (!text.trim()) S.editNext = r.path;   // empty note: open it ready to type
+          if (location.hash === noteHref(r.path)) showNote(r.path); else location.hash = noteHref(r.path);
+        }
         catch (e) { if (e.message !== "auth") toast(e.message); }
       };
       $("#nCreate").onclick = create; $("#nCancel").onclick = closeModal;
