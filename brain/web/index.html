@@ -2103,7 +2103,7 @@ function showImport() {
 
 /* ------------------------------------------------------------------ chat */
 const CHAT = { pics: [], messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
-  id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1" };
+  id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1" };
 const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
 // Every chat is kept on the NAS (🕘 Chats), so you can reopen it on any device or delete it for good.
 async function storeChat() {
@@ -2176,8 +2176,10 @@ function renderMsgs(scroll = true) {
   const box = $("#msgs"); if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1)).join("") :
-    `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
-     <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`;
+    (CHAT.teach ? `<div class="chat-empty"><h2>🎓 Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
+     <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
+    : `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
+     <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
@@ -2238,7 +2240,8 @@ function showChat() {
     <form class="composer" id="composer"><div class="thumbs" id="thumbs"></div><div class="composer-inner">
       <label class="btn" title="Attach a picture" style="height:44px;display:grid;place-items:center">📎<input type="file" id="chatPic" accept="image/*" multiple hidden></label>
       ${S.info.web_search ? `<button type="button" class="btn web-btn ${CHAT.web ? "on" : ""}" id="webBtn" style="height:44px" title="Let the AI search the web" aria-pressed="${CHAT.web}">🌐</button>` : ""}
-      <textarea id="chatInput" rows="1" placeholder="Ask your brain…" enterkeyhint="send"></textarea>
+      <button type="button" class="btn web-btn ${CHAT.teach ? "on" : ""}" id="teachBtn" style="height:44px" title="Teach mode: learn something step by step" aria-pressed="${CHAT.teach}">🎓</button>
+      <textarea id="chatInput" rows="1" placeholder="${CHAT.teach ? "What do you want to learn?" : "Ask your brain…"}" enterkeyhint="send"></textarea>
       <button class="btn primary" id="sendBtn" type="submit" aria-label="Send">${ICON.send}</button>
     </div></form></div>`;
   const inp = $("#chatInput");
@@ -2260,6 +2263,13 @@ function showChat() {
     $("#webBtn").classList.toggle("on", CHAT.web); $("#webBtn").setAttribute("aria-pressed", CHAT.web);
     toast(CHAT.web ? "🌐 Web search on: the AI can look things up" : "Web search off: answers come from your notes only");
   });
+  $("#teachBtn").onclick = () => {
+    CHAT.teach = !CHAT.teach; store.set("brain.teach", CHAT.teach ? "1" : "0");
+    $("#teachBtn").classList.toggle("on", CHAT.teach); $("#teachBtn").setAttribute("aria-pressed", CHAT.teach);
+    inp.placeholder = CHAT.teach ? "What do you want to learn?" : "Ask your brain…";
+    toast(CHAT.teach ? "🎓 Teach mode on: it teaches step by step and checks you understand" : "Teach mode off");
+    if (!CHAT.messages.length) renderMsgs();
+  };
   inp.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addPics(fs); } });
   renderThumbs();
   if (matchMedia("(hover: hover)").matches) inp.focus();
@@ -2287,7 +2297,7 @@ async function sendChat() {
     // only the newest message carries its pictures; older turns are text
     const sent = CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search }), signal: CHAT.abort.signal });
+    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach }), signal: CHAT.abort.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
     if (!r.ok || !r.body) throw new Error("Server error " + r.status);
     const reader = r.body.getReader(), dec = new TextDecoder();
@@ -2309,7 +2319,7 @@ async function sendChat() {
           const a = ev.args || {};
           ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
             remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`,
-            web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
+            web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
             exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
             call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}` }[ev.name] || `🛠️ ${esc(ev.name)}`);

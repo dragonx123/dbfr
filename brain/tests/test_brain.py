@@ -126,6 +126,18 @@ class FakeAI(BaseHTTPRequestHandler):
             self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"tool_calls": [call]}}]}) + "\n\n").encode())
             self.wfile.write(b"data: [DONE]\n\n")
             return
+        if self.path == "/v1/chat/completions" and any(t["function"]["name"] == "save_flashcards" for t in body.get("tools", [])) \
+                and not any(m.get("role") == "tool" for m in body["messages"]) and "end the lesson" in json.dumps(body["messages"]):
+            CHAT_LOG.append(body)  # pretend the tutor saves flashcards at the end of a lesson
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            args = {"topic": "Compound interest", "cards": [{"q": "What is compound interest?", "a": "Interest on interest"},
+                                                            {"q": "Rule of 72?", "a": "Years to double = 72 / rate"}]}
+            call = {"index": 0, "id": "c2", "function": {"name": "save_flashcards", "arguments": json.dumps(args)}}
+            self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"tool_calls": [call]}}]}) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         if self.path == "/v1/chat/completions":
             CHAT_LOG.append(body)
             self.send_response(200)
@@ -1328,3 +1340,27 @@ class TestSavedChat(VaultTest):
         self.assertIn("**AI:** Natsu is a dragon slayer.", t)
         self.assertNotIn("think", t)
         self.assertEqual(t.count("**AI:**"), 1)
+
+
+class TestTeachMode(VaultTest):
+    def test_teach_mode_tutors_and_saves_flashcards(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        msg = [{"role": "user", "content": "teach me compound interest"}]
+        CHAT_LOG.clear()
+        list(b.chat_stream(msg, "auto"))                                   # normal chat: no tutor, no card tool
+        self.assertNotIn("Teach mode", CHAT_LOG[-1]["messages"][0]["content"])
+        self.assertNotIn("save_flashcards", json.dumps(CHAT_LOG[-1]["tools"]))
+        list(b.chat_stream(msg, "auto", teach=True))
+        self.assertIn("Teach mode", CHAT_LOG[-1]["messages"][0]["content"])
+        self.assertIn("save_flashcards", CHAT_LOG[-1]["messages"][0]["content"])
+        self.assertIn("save_flashcards", json.dumps(CHAT_LOG[-1]["tools"]))
+        events = list(b.chat_stream([{"role": "user", "content": "ok, end the lesson"}], "auto", teach=True))
+        self.assertTrue(any(e.get("type") == "tool" and e["name"] == "save_flashcards" for e in events))
+        tool_msg = next(m for m in CHAT_LOG[-1]["messages"] if m.get("role") == "tool")
+        self.assertIn("Saved 2 flashcards", tool_msg["content"])
+        notes = list((self.vault / "notes" / "study").glob("*.md"))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("What is compound interest? :: Interest on interest", notes[0].read_text())
+        self.assertEqual(b.study_overview()["new"], 2)
+        self.assertEqual(b.run_chat_tool("save_flashcards", {"topic": "x", "cards": [{"q": "a", "a": "b"}]}, b.CHAT_LEVEL, False),
+                         "Tool save_flashcards is not available here.")   # only in teach mode
