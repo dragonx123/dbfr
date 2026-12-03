@@ -1048,6 +1048,8 @@ class TestServer(VaultTest):
         tool_msg = next(m for m in CHAT_LOG[-1]["messages"] if m.get("role") == "tool")
         self.assertIn("https://example.org/natsu", tool_msg["content"])
         self.assertIn("web_search", CHAT_LOG[-1]["messages"][0]["content"])  # the system prompt mentions it
+        self.assertIn("never guess", CHAT_LOG[-1]["messages"][0]["content"])  # answer rules: short, no guessing
+        self.assertIn("Keep answers short", CHAT_LOG[-1]["messages"][0]["content"])
         SEARCH_LOG.clear()
         list(b.chat_stream([{"role": "user", "content": "Can you look up who beerus is"}], "auto", web=True))
         self.assertEqual(SEARCH_LOG[0], "who beerus is")                # "look up" isn't searched for

@@ -1200,7 +1200,9 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
         f"their notes, memories and journal. Today is {now():%A %d %B %Y, %H:%M}.\n"
         "Use the notes below when they help. When you use a note, cite it inline exactly like its heading, "
         "e.g. [[notes/example|Example]]. If the notes don't contain the answer, say so and answer from "
-        "general knowledge. Be concise and friendly.\n"
+        "general knowledge, but only what you're sure of: never guess or make up facts, names or details. "
+        "If you don't know, say so plainly. Keep answers short (a few sentences or a short list) unless the "
+        "user asks for more detail. Be friendly.\n"
     )
     if mems:
         system += "\n## What you know about the user (memories)\n" + "\n".join(mems) + "\n"
