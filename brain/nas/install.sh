@@ -103,13 +103,12 @@ if [ -f "$ENV" ]; then
   if [ "$ACTION" = update ]; then KEEP=yes; else ask KEEP "Found your saved settings. Keep them? (yes = only ask about new options, no = go through every question)" "yes"; fi
   case "$KEEP" in y|Y|yes|YES|Yes) KEEP=yes ;; *) KEEP=no ;; esac
   if [ "$KEEP" = yes ] && [ "$ACTION" != update ]; then
-    ask CHANGE "Change anything? Type one or more of:  pc  laptop  pictures  voice  web  address  backups
+    ask CHANGE "Change anything? Type one or more of:  pc  pictures  voice  web  address  backups
   or press Enter to change nothing." ""
     CHANGE_KEYS=""
     for w in $(printf '%s' "$CHANGE" | tr ',A-Z' ' a-z'); do
       case "$w" in
         pc) CHANGE_KEYS="$CHANGE_KEYS BRAIN_CHAT_PC_URL" ;;
-        laptop) CHANGE_KEYS="$CHANGE_KEYS BRAIN_CHAT_LAPTOP_URL" ;;
         pictures|picture|vision) CHANGE_KEYS="$CHANGE_KEYS BRAIN_VISION_MODEL" ;;
         voice) CHANGE_KEYS="$CHANGE_KEYS BRAIN_VOICE" ;;
         web|search) CHANGE_KEYS="$CHANGE_KEYS BRAIN_WEB_SEARCH" ;;
@@ -159,15 +158,8 @@ if true; then
     if [ "$PC_APP" = 2 ]; then BRAIN_CHAT_PC_URL="http://$PC_IP:11434/v1"; else BRAIN_CHAT_PC_URL="http://$PC_IP:1234/v1"; fi
   fi
 
-  LAPTOP_DEFAULT=$(printf '%s' "${BRAIN_CHAT_LAPTOP_URL:-}" | sed -n 's|^http://\([^:/]*\).*|\1|p')
-  ask LAPTOP_IP "Optional: a second computer (e.g. a laptop) that also runs LM Studio or Ollama, used when the PC is off. Its IP address, or leave empty to skip." "$LAPTOP_DEFAULT" BRAIN_CHAT_LAPTOP_URL
-  case "${BRAIN_CHAT_LAPTOP_URL:-}" in *:1234*) LAPTOP_APP_DEF=1 ;; *) LAPTOP_APP_DEF=2 ;; esac
-  BRAIN_CHAT_LAPTOP_URL=""
-  if [ -n "$LAPTOP_IP" ]; then
-    case "$LAPTOP_IP" in *[!0-9.]*) warn "That doesn't look like an IP address; using it anyway." ;; esac
-    ask LAPTOP_APP "Which app runs the AI on the laptop?  1 = LM Studio   2 = Ollama" "$LAPTOP_APP_DEF" BRAIN_CHAT_LAPTOP_URL
-    if [ "$LAPTOP_APP" = 1 ]; then BRAIN_CHAT_LAPTOP_URL="http://$LAPTOP_IP:1234/v1"; else BRAIN_CHAT_LAPTOP_URL="http://$LAPTOP_IP:11434/v1"; fi
-  fi
+  # A second computer (laptop): not asked. Set BRAIN_CHAT_LAPTOP_URL in the settings file, e.g. http://192.168.0.30:11434/v1
+  BRAIN_CHAT_LAPTOP_URL=${BRAIN_CHAT_LAPTOP_URL:-}
 
   MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 0)
   if [ "${MEM_GB:-0}" -ge 6 ] 2>/dev/null; then NAS_DEF=${BRAIN_CHAT_NAS_MODEL-qwen3:1.7b}; else NAS_DEF=none; fi

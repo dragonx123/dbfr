@@ -28,17 +28,18 @@ sudo sh /volume1/brain/nas/install.sh
 It will:
 - work out your user ids and folders by itself
 - create a secure token
-- ask a few plain questions: your PC's IP (for Brain Chat), an optional laptop, pictures, voice notes, web search, the address you use, and where backups go
+- ask a few plain questions: your PC's IP (for Brain Chat), pictures, voice notes, web search, the address you use, and where backups go
 - download and start everything (1–2 GB the first time)
 - print the address to open, your token, and the command to connect Claude Code
 
 It keeps the AI models and its settings in `/volume1/docker/brain` (or `/volume1/brain-data`), **outside** the synced folder, so your phone never downloads AI models.
 
-Run it again any time. Say **yes** to keep your settings and it only asks about options it hasn't asked before. To change something, type its name at *"Change anything?"* (e.g. `laptop` or `web`), or say **no** to go through every question. It always keeps your token.
+Run it again any time. Say **yes** to keep your settings and it only asks about options it hasn't asked before. To change something, type its name at *"Change anything?"* (e.g. `pc` or `web`), or say **no** to go through every question. It always keeps your token.
 
 A few rarely used options aren't asked. Add them to the settings file (`sudo nano /volume1/docker/brain/.env`) and run the installer again:
 - `BRAIN_REMINDERS="yes"`: phone reminders and the morning briefing (see below)
 - `BRAIN_WOL_MAC="AA:BB:CC:DD:EE:FF"`: the Wake PC button
+- `BRAIN_CHAT_LAPTOP_URL="http://<laptop-ip>:11434/v1"`: a laptop as a backup computer (see below)
 - `BRAIN_CHAT_NAS_MODEL="qwen3:1.7b"`: a backup AI on the NAS itself (needs about 6 GB of RAM)
 - `ANTHROPIC_API_KEY="..."`: Claude in Brain Chat
 
@@ -178,7 +179,7 @@ For an **MSI GF63 Thin with an RTX 3060 Laptop GPU (6 GB)**, on Windows:
    `New-NetFirewallRule -DisplayName "Ollama" -Direction Inbound -Protocol TCP -LocalPort 11434 -Action Allow -Profile Private`
    Your home Wi-Fi must be set to **Private** (Settings → Network → Wi-Fi → your network → Private).
 5. Give the laptop a **fixed IP** in your router (DHCP reservation), like the PC.
-6. Re-run the installer on the NAS: keep your settings, type `laptop` at *"Change anything?"*, then the laptop's IP and **2 = Ollama**. That sets `BRAIN_CHAT_LAPTOP_URL=http://<laptop-ip>:11434/v1`.
+6. On the NAS, add `BRAIN_CHAT_LAPTOP_URL="http://<laptop-ip>:11434/v1"` to the settings file (`sudo nano /volume1/docker/brain/.env`), then re-run the installer and press Enter at both questions.
 
 On **Linux** instead: install Ollama, run `sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"` under `[Service]`, restart it, and open port 11434 in the firewall. LM Studio works too (port 1234, **Serve on Local Network**).
 
