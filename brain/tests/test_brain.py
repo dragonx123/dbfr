@@ -188,7 +188,17 @@ class FakeClaude(BaseHTTPRequestHandler):
         ev("message_start", {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
            "model": body["model"], "content": [], "stop_reason": None, "stop_sequence": None,
            "usage": {"input_tokens": 10, "output_tokens": 1}}})
-        if not has_result and not has_image:  # first turn: think, then search the brain
+        tool_names = [t["name"] for t in body.get("tools", [])]
+        lesson_end = isinstance(last, str) and "end the lesson" in last and "save_flashcards" in tool_names
+        if lesson_end and not has_result:  # a tutor saving the lesson's cards (or sending broken input when asked)
+            bad = "broken" in last
+            inp = '{"topic": "Rust", "cards": "not a list"}' if bad else json.dumps(
+                {"topic": "Rust ownership", "cards": [{"q": "Who owns a value?", "a": "Exactly one variable"}]})
+            ev("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_9", "name": "save_flashcards", "input": {}}})
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": inp}})
+            ev("content_block_stop", {"type": "content_block_stop", "index": 0})
+            ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 20}})
+        elif not has_result and not has_image:  # first turn: think, then search the brain
             ev("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}})
             ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "Let me search."}})
             ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}})
@@ -1364,3 +1374,93 @@ class TestTeachMode(VaultTest):
         self.assertEqual(b.study_overview()["new"], 2)
         self.assertEqual(b.run_chat_tool("save_flashcards", {"topic": "x", "cards": [{"q": "a", "a": "b"}]}, b.CHAT_LEVEL, False),
                          "Tool save_flashcards is not available here.")   # only in teach mode
+
+
+class TestTeachModeMore(VaultTest):
+    def test_lesson_cards_with_odd_input_stay_safe(self):
+        b = self.brain
+        with self.assertRaises(b.ApiError):                                # nothing usable: refused, nothing written
+            b.save_lesson_cards({"topic": "x", "cards": []})
+        with self.assertRaises(b.ApiError):
+            b.save_lesson_cards({"topic": "x", "cards": [{"q": "", "a": "b"}, "junk", {"q": "only question"}]})
+        out = b.save_lesson_cards({"topic": "../../etc/passwd", "cards": [{"q": "A :: B\nnext line", "a": "C :: D"}]})
+        self.assertIn("notes/study/", out)
+        made = list((self.vault / "notes" / "study").glob("*.md"))
+        self.assertEqual(len(made), 1)
+        self.assertTrue(made[0].resolve().is_relative_to((self.vault / "notes" / "study").resolve()))
+        cards = b.parse_cards(made[0].read_text())
+        self.assertEqual([(c["front"], c["back"]) for c in cards], [("A : B next line", "C : D")])
+        b.save_lesson_cards({"topic": "../../etc/passwd", "cards": [{"q": "Q2", "a": "A2"}]})  # same topic again: a new note
+        self.assertEqual(len(list((self.vault / "notes" / "study").glob("*.md"))), 2)
+        many = b.save_lesson_cards({"topic": "Big", "cards": [{"q": f"Q{i}", "a": f"A{i}"} for i in range(60)]})
+        self.assertIn("Saved 60", many)
+
+    def test_tool_errors_reach_the_ai_not_the_user(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        real = b.save_lesson_cards
+        b.save_lesson_cards = lambda args: (_ for _ in ()).throw(b.ApiError(400, "no cards to add"))
+        try:
+            CHAT_LOG.clear()
+            events = list(b.chat_stream([{"role": "user", "content": "ok, end the lesson"}], "auto", teach=True))
+        finally:
+            b.save_lesson_cards = real
+        self.assertNotIn("error", [e["type"] for e in events])
+        tool_msg = next(m for m in CHAT_LOG[-1]["messages"] if m.get("role") == "tool")
+        self.assertIn("Error: no cards to add", tool_msg["content"])
+
+    def test_nas_model_teaches_without_the_card_tool(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_CHAT_NAS_MODEL="fake-model")
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "teach me rust"}], "nas", teach=True))
+        self.assertEqual(events[0]["name"], "nas")
+        sysmsg = CHAT_LOG[-1]["messages"][0]["content"]
+        self.assertIn("Teach mode", sysmsg)
+        self.assertNotIn("save_flashcards", sysmsg)                        # it can't call tools, so it isn't told to
+        self.assertNotIn("tools", CHAT_LOG[-1])
+
+    def test_teach_over_http(self):
+        b = load_brain(self.vault, BRAIN_TOKEN="tok", BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_QUIET_LOG="1")
+        import socket as _s
+        with _s.socket() as so:
+            so.bind(("127.0.0.1", 0)); port = so.getsockname()[1]
+        threading.Thread(target=b.mcp_http, args=("127.0.0.1", port, "tok"), daemon=True).start()
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1); break
+            except OSError:
+                time.sleep(0.1)
+        def chat(teach):
+            CHAT_LOG.clear()
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/chat", json.dumps(
+                {"messages": [{"role": "user", "content": "teach me"}], "backend": "auto", "teach": teach}).encode(),
+                {"Content-Type": "application/json", "Authorization": "Bearer tok"})
+            urllib.request.urlopen(req, timeout=10).read()
+            return CHAT_LOG[-1]["messages"][0]["content"]
+        self.assertIn("Teach mode", chat(True))
+        self.assertNotIn("Teach mode", chat(False))
+        self.assertNotIn("Teach mode", chat("no"[:0]))                      # empty/falsey is off
+
+
+class TestTeachClaude(VaultTest):
+    env = {"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_BASE_URL": CLAUDE_URL, "BRAIN_OLLAMA": AI_URL}
+
+    def test_claude_tutor_saves_cards_and_bad_input_is_refused(self):
+        b = self.brain
+        CLAUDE_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "great, end the lesson"}], "claude:claude-opus-5-5", teach=True))
+        first = CLAUDE_LOG[0]["body"]
+        self.assertIn("Teach mode", json.dumps(first["system"]))
+        self.assertIn("save_flashcards", [t["name"] for t in first["tools"]])
+        self.assertTrue(any(e.get("type") == "tool" and e["name"] == "save_flashcards" for e in events))
+        result = CLAUDE_LOG[1]["body"]["messages"][-1]["content"][0]
+        self.assertFalse(result.get("is_error"))
+        self.assertIn("Saved 1 flashcards", json.dumps(result["content"]))
+        self.assertEqual(len(list((self.vault / "notes" / "study").glob("*.md"))), 1)
+        CLAUDE_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "broken: end the lesson"}], "claude:claude-opus-5-5", teach=True))
+        result = CLAUDE_LOG[1]["body"]["messages"][-1]["content"][0]
+        self.assertTrue(result["is_error"])                                # cards wasn't a list: refused, nothing saved
+        self.assertEqual(len(list((self.vault / "notes" / "study").glob("*.md"))), 1)
+        CLAUDE_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "end the lesson"}], "claude:claude-opus-5-5"))  # teach off
+        self.assertNotIn("save_flashcards", [t["name"] for t in CLAUDE_LOG[0]["body"]["tools"]])

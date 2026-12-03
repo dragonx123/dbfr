@@ -2241,7 +2241,7 @@ function showChat() {
       <label class="btn" title="Attach a picture" style="height:44px;display:grid;place-items:center">📎<input type="file" id="chatPic" accept="image/*" multiple hidden></label>
       ${S.info.web_search ? `<button type="button" class="btn web-btn ${CHAT.web ? "on" : ""}" id="webBtn" style="height:44px" title="Let the AI search the web" aria-pressed="${CHAT.web}">🌐</button>` : ""}
       <button type="button" class="btn web-btn ${CHAT.teach ? "on" : ""}" id="teachBtn" style="height:44px" title="Teach mode: learn something step by step" aria-pressed="${CHAT.teach}">🎓</button>
-      <textarea id="chatInput" rows="1" placeholder="${CHAT.teach ? "What do you want to learn?" : "Ask your brain…"}" enterkeyhint="send"></textarea>
+      <textarea id="chatInput" rows="1" placeholder="${CHAT.teach ? "What to learn?" : "Ask your brain…"}" enterkeyhint="send"></textarea>
       <button class="btn primary" id="sendBtn" type="submit" aria-label="Send">${ICON.send}</button>
     </div></form></div>`;
   const inp = $("#chatInput");
@@ -2266,7 +2266,7 @@ function showChat() {
   $("#teachBtn").onclick = () => {
     CHAT.teach = !CHAT.teach; store.set("brain.teach", CHAT.teach ? "1" : "0");
     $("#teachBtn").classList.toggle("on", CHAT.teach); $("#teachBtn").setAttribute("aria-pressed", CHAT.teach);
-    inp.placeholder = CHAT.teach ? "What do you want to learn?" : "Ask your brain…";
+    inp.placeholder = CHAT.teach ? "What to learn?" : "Ask your brain…";
     toast(CHAT.teach ? "🎓 Teach mode on: it teaches step by step and checks you understand" : "Teach mode off");
     if (!CHAT.messages.length) renderMsgs();
   };

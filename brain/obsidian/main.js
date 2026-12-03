@@ -317,7 +317,7 @@ class ChatView extends ItemView {
     if (this.teachBtn) {
       this.teachBtn.toggleClass("is-on", !!this.plugin.settings.teach);
       this.teachBtn.setAttr("aria-pressed", String(!!this.plugin.settings.teach));
-      if (this.input) this.input.placeholder = this.plugin.settings.teach ? "What do you want to learn?" : "Ask your brain…";
+      if (this.input) this.input.placeholder = this.plugin.settings.teach ? "What to learn?" : "Ask your brain…";
     }
   }
 
