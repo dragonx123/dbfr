@@ -27,9 +27,14 @@ say()  { printf '%s\n' "$*"; }
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 die()  { printf '\n\033[31m✘ %s\033[0m\n' "$*"; exit 1; }
-ask() {  # ask VAR "Question" "default"
+known() {  # is this setting already in your saved settings (and you chose to keep them, and not to change it)?
+  [ "${KEEP:-no}" = yes ] && [ -n "${1-}" ] || return 1
+  case " ${CHANGE_KEYS:-} " in *" $1 "*) return 1 ;; esac
+  grep -q "^$1=" "$ENV" 2>/dev/null
+}
+ask() {  # ask VAR "Question" "default" [SAVED_KEY]: skipped when SAVED_KEY is already saved and kept
   _var=$1 _q=$2 _def=${3-}
-  if [ "$YES" = 1 ] || [ ! -r /dev/tty ]; then eval "$_var=\$_def"; return; fi
+  if [ "$YES" = 1 ] || [ "${ACTION:-}" = update ] || [ ! -r /dev/tty ] || known "${4-}"; then eval "$_var=\$_def"; return; fi
   if [ -n "$_def" ]; then printf '\n%s\n  [%s] > ' "$_q" "$_def"; else printf '\n%s\n  > ' "$_q"; fi
   read -r _ans </dev/tty || _ans=""
   [ -n "$_ans" ] || _ans=$_def
@@ -91,15 +96,33 @@ NAS_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1
 
 KEEP=no
 if [ -f "$ENV" ]; then
+  _HERE=$BRAIN_PATH
   # shellcheck disable=SC1090
   . "$ENV"
-  if [ "$ACTION" = update ]; then KEEP=yes; else ask KEEP "Found your saved settings. Keep them? (yes/no)" "yes"; fi
+  BRAIN_PATH=$_HERE   # the folder this installer is in wins over an old saved one
+  if [ "$ACTION" = update ]; then KEEP=yes; else ask KEEP "Found your saved settings. Keep them? (yes = only ask about new options, no = go through every question)" "yes"; fi
   case "$KEEP" in y|Y|yes|YES|Yes) KEEP=yes ;; *) KEEP=no ;; esac
+  if [ "$KEEP" = yes ] && [ "$ACTION" != update ]; then
+    ask CHANGE "Change anything? Type one or more of:  pc  pictures  voice  web  address  backups
+  or press Enter to change nothing." ""
+    CHANGE_KEYS=""
+    for w in $(printf '%s' "$CHANGE" | tr ',A-Z' ' a-z'); do
+      case "$w" in
+        pc) CHANGE_KEYS="$CHANGE_KEYS BRAIN_CHAT_PC_URL" ;;
+        pictures|picture|vision) CHANGE_KEYS="$CHANGE_KEYS BRAIN_VISION_MODEL" ;;
+        voice) CHANGE_KEYS="$CHANGE_KEYS BRAIN_VOICE" ;;
+        web|search) CHANGE_KEYS="$CHANGE_KEYS BRAIN_WEB_SEARCH" ;;
+        address|url) CHANGE_KEYS="$CHANGE_KEYS BRAIN_PUBLIC_URL" ;;
+        backups|backup) CHANGE_KEYS="$CHANGE_KEYS BRAIN_BACKUP_PATH" ;;
+        *) warn "\"$w\" isn't one of the choices; ignored." ;;
+      esac
+    done
+  fi
 fi
 
 ask_secret() {  # like ask, but nothing is shown while typing
   _var=$1 _q=$2 _cur=${3-}
-  if [ "$YES" = 1 ] || [ ! -r /dev/tty ]; then eval "$_var=\$_cur"; return; fi
+  if [ "$YES" = 1 ] || [ "${ACTION:-}" = update ] || [ ! -r /dev/tty ] || known "${4-}"; then eval "$_var=\$_cur"; return; fi
   if [ -n "$_cur" ]; then printf '\n%s\n  (one is saved; press Enter to keep it, or type "none" to remove it) > ' "$_q"; else printf '\n%s\n  > ' "$_q"; fi
   stty -echo </dev/tty 2>/dev/null || true
   read -r _ans </dev/tty || _ans=""
@@ -111,8 +134,9 @@ ask_secret() {  # like ask, but nothing is shown while typing
 
 newtoken() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
-if [ "$KEEP" = no ]; then
-  OWNER_UID=$(stat -c %u "$BRAIN_PATH") OWNER_GID=$(stat -c %g "$BRAIN_PATH")
+# Every setting is worked out here. With saved settings kept, only questions about new options are asked.
+if true; then
+  OWNER_UID=$(stat -c %u "$BRAIN_PATH" 2>/dev/null || echo 1000) OWNER_GID=$(stat -c %g "$BRAIN_PATH" 2>/dev/null || echo 100)
   if [ "$OWNER_UID" = 0 ] && [ -n "${SUDO_UID:-}" ]; then OWNER_UID=$SUDO_UID OWNER_GID=${SUDO_GID:-$OWNER_GID}; fi
   PUID=${PUID:-$OWNER_UID} PGID=${PGID:-$OWNER_GID}
   BRAIN_TOKEN=${BRAIN_TOKEN:-$(newtoken)}
@@ -121,71 +145,60 @@ if [ "$KEEP" = no ]; then
   [ -n "$TZ" ] || TZ=Etc/UTC
 
   say ""
-  say "A few questions (press Enter to accept the suggestion in [brackets]):"
+  if [ "$KEEP" = yes ]; then say "Using your saved settings. Any new options are asked below (press Enter for the suggestion in [brackets])."
+  else say "A few questions (press Enter to accept the suggestion in [brackets]):"; fi
 
   PC_DEFAULT=$(printf '%s' "${BRAIN_CHAT_PC_URL:-}" | sed -n 's|^http://\([^:/]*\).*|\1|p')
-  ask PC_IP "Does a PC on your network run LM Studio or Ollama? Type its IP address (e.g. 192.168.1.50), or leave empty to skip." "$PC_DEFAULT"
+  ask PC_IP "Does a PC on your network run LM Studio or Ollama? Type its IP address (e.g. 192.168.1.50), or leave empty to skip." "$PC_DEFAULT" BRAIN_CHAT_PC_URL
+  case "${BRAIN_CHAT_PC_URL:-}" in *:11434*) PC_APP_DEF=2 ;; *) PC_APP_DEF=1 ;; esac
   BRAIN_CHAT_PC_URL=""
   if [ -n "$PC_IP" ]; then
     case "$PC_IP" in *[!0-9.]*) warn "That doesn't look like an IP address; using it anyway." ;; esac
-    ask PC_APP "Which app runs the AI on that PC?  1 = LM Studio   2 = Ollama" "1"
+    ask PC_APP "Which app runs the AI on that PC?  1 = LM Studio   2 = Ollama" "$PC_APP_DEF" BRAIN_CHAT_PC_URL
     if [ "$PC_APP" = 2 ]; then BRAIN_CHAT_PC_URL="http://$PC_IP:11434/v1"; else BRAIN_CHAT_PC_URL="http://$PC_IP:1234/v1"; fi
   fi
 
-  LAPTOP_DEFAULT=$(printf '%s' "${BRAIN_CHAT_LAPTOP_URL:-}" | sed -n 's|^http://\([^:/]*\).*|\1|p')
-  ask LAPTOP_IP "Optional: a second computer (e.g. a laptop) that also runs LM Studio or Ollama, used when the PC is off. Its IP address, or leave empty to skip." "$LAPTOP_DEFAULT"
-  BRAIN_CHAT_LAPTOP_URL=""
-  if [ -n "$LAPTOP_IP" ]; then
-    case "$LAPTOP_IP" in *[!0-9.]*) warn "That doesn't look like an IP address; using it anyway." ;; esac
-    ask LAPTOP_APP "Which app runs the AI on the laptop?  1 = LM Studio   2 = Ollama" "2"
-    if [ "$LAPTOP_APP" = 1 ]; then BRAIN_CHAT_LAPTOP_URL="http://$LAPTOP_IP:1234/v1"; else BRAIN_CHAT_LAPTOP_URL="http://$LAPTOP_IP:11434/v1"; fi
-  fi
+  # A second computer (laptop): not asked. Set BRAIN_CHAT_LAPTOP_URL in the settings file, e.g. http://192.168.0.30:11434/v1
+  BRAIN_CHAT_LAPTOP_URL=${BRAIN_CHAT_LAPTOP_URL:-}
 
   MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 0)
   if [ "${MEM_GB:-0}" -ge 6 ] 2>/dev/null; then NAS_DEF=${BRAIN_CHAT_NAS_MODEL-qwen3:1.7b}; else NAS_DEF=none; fi
   [ -n "$NAS_DEF" ] || NAS_DEF=none
-  ask NAS_MODEL "Backup AI on the NAS for when your computers are off (slower). Model name, or 'none'. Your NAS has about ${MEM_GB} GB RAM." "$NAS_DEF"
+  # Backup AI on the NAS: not asked. Keeps a saved model; set BRAIN_CHAT_NAS_MODEL in the settings file to add one.
+  if grep -q '^BRAIN_CHAT_NAS_MODEL=' "$ENV" 2>/dev/null; then NAS_MODEL=$NAS_DEF; else NAS_MODEL=none; fi
   case "$NAS_MODEL" in none|no|NONE|"") BRAIN_CHAT_NAS_MODEL="" ;; *) BRAIN_CHAT_NAS_MODEL=$NAS_MODEL ;; esac
 
-  BRAIN_WOL_MAC=${BRAIN_WOL_MAC:-}
-  if [ -n "$PC_IP" ]; then
-    ask BRAIN_WOL_MAC "Optional: the PC's MAC address, for the 'Wake PC' button (e.g. AA:BB:CC:DD:EE:FF). Leave empty to skip." "$BRAIN_WOL_MAC"
-    if [ -n "$BRAIN_WOL_MAC" ] && ! printf '%s' "$BRAIN_WOL_MAC" | grep -Eq '^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$'; then
-      warn "That isn't a valid MAC address; Wake PC is turned off. Run the installer again to fix it."
-      BRAIN_WOL_MAC=""
-    fi
-  fi
+  BRAIN_WOL_MAC=${BRAIN_WOL_MAC:-}   # Wake PC: not asked; set BRAIN_WOL_MAC in the settings file to use it
   case "$NAS_IP" in *.*.*.*) BRAIN_WOL_BROADCAST="${NAS_IP%.*}.255" ;; *) BRAIN_WOL_BROADCAST=255.255.255.255 ;; esac
 
   BRAIN_VISION_MODEL=${BRAIN_VISION_MODEL:-}
   if [ -n "$BRAIN_CHAT_PC_URL" ]; then
-    ask BRAIN_VISION_MODEL "Optional: a picture (vision) model on that PC, so Brain Chat can look at photos (e.g. thox-ai/thoxopen-vision-heretic:latest). Leave empty to skip." "$BRAIN_VISION_MODEL"
+    ask BRAIN_VISION_MODEL "Optional: a picture (vision) model on that PC, so Brain Chat can look at photos (e.g. thox-ai/thoxopen-vision-heretic:latest). Leave empty to skip." "$BRAIN_VISION_MODEL" BRAIN_VISION_MODEL
   fi
-  ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-  ask_secret ANTHROPIC_API_KEY "Optional: an Anthropic API key, to also pick Claude (cloud) in Brain Chat. Claude only ever sees your normal notes. Leave empty to skip." "$ANTHROPIC_API_KEY"
+  ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}   # Claude in Brain Chat: not asked; set ANTHROPIC_API_KEY in the settings file to use it
 
   if [ "${MEM_GB:-0}" -ge 6 ] 2>/dev/null; then VOICE_DEF=${BRAIN_VOICE:-yes}; else VOICE_DEF=${BRAIN_VOICE:-no}; fi
-  ask VOICE "Turn voice recordings into text on the NAS (local Whisper, about 1 GB of RAM while working)? (yes/no)" "$VOICE_DEF"
+  ask VOICE "Turn voice recordings into text on the NAS (local Whisper, about 1 GB of RAM while working)? (yes/no)" "$VOICE_DEF" BRAIN_VOICE
   case "$VOICE" in y|Y|yes|YES|Yes) BRAIN_VOICE=yes; BRAIN_STT_URL="http://whisper:8000/v1" ;; *) BRAIN_VOICE=no; BRAIN_STT_URL="" ;; esac
 
-  ask WEBQ "Let Brain Chat search the web when you press 🌐? (private search engine on the NAS, about 150 MB of RAM) (yes/no)" "${BRAIN_WEB_SEARCH:-yes}"
+  ask WEBQ "Let Brain Chat search the web when you press 🌐? (private search engine on the NAS, about 150 MB of RAM) (yes/no)" "${BRAIN_WEB_SEARCH:-yes}" BRAIN_WEB_SEARCH
   case "$WEBQ" in y|Y|yes|YES|Yes) BRAIN_WEB_SEARCH=yes; BRAIN_SEARCH_URL="http://searxng:8080" ;; *) BRAIN_WEB_SEARCH=no; BRAIN_SEARCH_URL="" ;; esac
 
-  ask REMQ "Send reminders and a morning briefing to your phones? (ntfy on the NAS; you install the free ntfy app) (yes/no)" "${BRAIN_REMINDERS:-yes}"
+  REMQ=${BRAIN_REMINDERS:-no}   # phone reminders: not asked; set BRAIN_REMINDERS="yes" in the settings file to turn them on
   case "$REMQ" in y|Y|yes|YES|Yes) BRAIN_REMINDERS=yes ;; *) BRAIN_REMINDERS=no ;; esac
   BRAIN_NTFY_URL="" BRAIN_NTFY_TOPIC=${BRAIN_NTFY_TOPIC:-}
   if [ "$BRAIN_REMINDERS" = yes ]; then
     BRAIN_NTFY_URL="http://ntfy"
     [ -n "$BRAIN_NTFY_TOPIC" ] || BRAIN_NTFY_TOPIC="brain-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-    ask BRAIN_BRIEFING_TIME "Morning briefing time (24-hour, e.g. 08:00), or 'off'." "${BRAIN_BRIEFING_TIME:-08:00}"
+    BRAIN_BRIEFING_TIME=${BRAIN_BRIEFING_TIME:-08:00}
   fi
-  ask BRAIN_PUBLIC_URL "The address you open the brain at (tapping a notification opens it). With Tailscale HTTPS use that, e.g. https://nas.tailnet.ts.net:8443" "${BRAIN_PUBLIC_URL:-http://$NAS_IP:${BRAIN_PORT:-8765}}"
+  ask BRAIN_PUBLIC_URL "The address you open the brain at (used in links it sends you). With Tailscale HTTPS use that, e.g. https://nas.tailnet.ts.net:8443" "${BRAIN_PUBLIC_URL:-http://$NAS_IP:${BRAIN_PORT:-8765}}" BRAIN_PUBLIC_URL
 
   # Daily backups: best on a USB drive, so one broken disk can't take both your notes and the backups.
   USB=$(ls -d /mnt/@usb/* /volumeUSB*/usbshare* /media/* 2>/dev/null | head -n1 || true)
   case "${BRAIN_BACKUP_PATH:-}" in /*) ;; *) BRAIN_BACKUP_PATH="" ;; esac
   if [ -n "${BRAIN_BACKUP_PATH:-}" ]; then BK_DEF=$BRAIN_BACKUP_PATH; elif [ -n "$USB" ]; then BK_DEF="$USB/brain-backups"; else BK_DEF="$DATA/backups"; fi
-  ask BRAIN_BACKUP_PATH "Where should the daily backups go? A USB drive is best${USB:+ (found one: $USB)}." "$BK_DEF"
+  ask BRAIN_BACKUP_PATH "Where should the daily backups go? A USB drive is best${USB:+ (found one: $USB)}." "$BK_DEF" BRAIN_BACKUP_PATH
   case "$BRAIN_BACKUP_PATH" in
     /*) ;;
     *) warn "\"$BRAIN_BACKUP_PATH\" isn't a folder path (it must start with /); using $DATA/backups."; BRAIN_BACKUP_PATH="$DATA/backups" ;;

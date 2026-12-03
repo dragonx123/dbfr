@@ -28,13 +28,20 @@ sudo sh /volume1/brain/nas/install.sh
 It will:
 - work out your user ids and folders by itself
 - create a secure token
-- ask three plain questions: your PC's IP (for Brain Chat), the NAS backup AI, and Wake PC (optional)
+- ask a few plain questions: your PC's IP (for Brain Chat), pictures, voice notes, web search, the address you use, and where backups go
 - download and start everything (1–2 GB the first time)
 - print the address to open, your token, and the command to connect Claude Code
 
 It keeps the AI models and its settings in `/volume1/docker/brain` (or `/volume1/brain-data`), **outside** the synced folder, so your phone never downloads AI models.
 
-Run it again any time to change answers. It remembers everything else, including your token.
+Run it again any time. Say **yes** to keep your settings and it only asks about options it hasn't asked before. To change something, type its name at *"Change anything?"* (e.g. `pc` or `web`), or say **no** to go through every question. It always keeps your token.
+
+A few rarely used options aren't asked. Add them to the settings file (`sudo nano /volume1/docker/brain/.env`) and run the installer again:
+- `BRAIN_REMINDERS="yes"`: phone reminders and the morning briefing (see below)
+- `BRAIN_WOL_MAC="AA:BB:CC:DD:EE:FF"`: the Wake PC button
+- `BRAIN_CHAT_LAPTOP_URL="http://<laptop-ip>:11434/v1"`: a laptop as a backup computer (see below)
+- `BRAIN_CHAT_NAS_MODEL="qwen3:1.7b"`: a backup AI on the NAS itself (needs about 6 GB of RAM)
+- `ANTHROPIC_API_KEY="..."`: Claude in Brain Chat
 
 ```bash
 sudo sh /volume1/brain/nas/install.sh --update      # get newer versions
@@ -172,7 +179,7 @@ For an **MSI GF63 Thin with an RTX 3060 Laptop GPU (6 GB)**, on Windows:
    `New-NetFirewallRule -DisplayName "Ollama" -Direction Inbound -Protocol TCP -LocalPort 11434 -Action Allow -Profile Private`
    Your home Wi-Fi must be set to **Private** (Settings → Network → Wi-Fi → your network → Private).
 5. Give the laptop a **fixed IP** in your router (DHCP reservation), like the PC.
-6. Re-run the installer on the NAS. At *"a second computer"*, type the laptop's IP and choose **2 = Ollama**. That sets `BRAIN_CHAT_LAPTOP_URL=http://<laptop-ip>:11434/v1`.
+6. On the NAS, add `BRAIN_CHAT_LAPTOP_URL="http://<laptop-ip>:11434/v1"` to the settings file (`sudo nano /volume1/docker/brain/.env`), then re-run the installer and press Enter at both questions.
 
 On **Linux** instead: install Ollama, run `sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"` under `[Service]`, restart it, and open port 11434 in the firewall. LM Studio works too (port 1234, **Serve on Local Network**).
 
@@ -274,7 +281,7 @@ At the top of Brain Chat (web app and Obsidian) a menu picks who answers:
 
 **Claude is a cloud AI**, so the brain treats it that way. It sees only 🌐 normal notes, never 🏠 local-only or 🔒 private ones, and the chat shows a ☁️ notice while it's selected. What you type to it goes to Anthropic. It can search and read your normal notes with the same tools as your PC's model, and look at pictures you attach. If Opus or Sonnet declines a request, it's automatically retried on another Claude model ("refusal fallback").
 
-To set it up: create an API key at console.anthropic.com (usage is billed by Anthropic), then re-run the installer and paste it at the Claude question. It isn't shown while you type, and it's stored in the settings file only the NAS's administrator can read. Change which Claude models are offered with `BRAIN_CLAUDE_MODELS` (a comma-separated list of model IDs).
+To set it up: create an API key at console.anthropic.com (usage is billed by Anthropic), then add `ANTHROPIC_API_KEY="<your key>"` to the settings file (`sudo nano /volume1/docker/brain/.env`) and re-run the installer. That file can only be read by the NAS's administrator. Change which Claude models are offered with `BRAIN_CLAUDE_MODELS` (a comma-separated list of model IDs).
 
 ## Pictures
 
@@ -286,7 +293,7 @@ To set it up: create an API key at console.anthropic.com (usage is billed by Ant
 
 ## Phone reminders and the morning briefing
 
-Turn on **reminders** in the installer. It starts a small ntfy server on the NAS (port 8090) and picks a private topic name for you.
+Turn on **reminders** by adding `BRAIN_REMINDERS="yes"` to the settings file (`sudo nano /volume1/docker/brain/.env`) and re-running the installer. It starts a small ntfy server on the NAS (port 8090) and picks a private topic name for you.
 
 On each phone:
 1. Install the free **ntfy** app (Play Store / App Store).
