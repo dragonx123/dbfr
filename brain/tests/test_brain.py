@@ -1316,3 +1316,15 @@ class TestNoteLinksRoute(VaultTest):
         c = b.web_api("GET", "connections", {"path": ["notes/a.md"]}, {})
         self.assertIn("notes/b.md", json.dumps(c))
         self.assertIn("live", b.web_api("GET", "connections", {}, {}))   # 🔌 settings still work
+
+
+class TestSavedChat(VaultTest):
+    def test_saved_chat_drops_hidden_reasoning(self):
+        b = self.brain
+        p = b.save_chat([{"role": "user", "content": "who is natsu?"},
+                         {"role": "assistant", "content": "<think>The user asks.</think>Natsu is a dragon slayer."},
+                         {"role": "assistant", "content": "<think>only thinking, cut off"}])
+        t = p.read_text()
+        self.assertIn("**AI:** Natsu is a dragon slayer.", t)
+        self.assertNotIn("think", t)
+        self.assertEqual(t.count("**AI:**"), 1)

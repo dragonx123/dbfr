@@ -1528,8 +1528,10 @@ def claude_stream(messages: list[dict], model: str, web: bool = False):
 def save_chat(messages: list[dict], title: str | None = None) -> Path:
     first = next((m["content"] for m in messages if m.get("role") == "user"), "Chat")
     title = (title or first.strip().splitlines()[0])[:70]
-    body = "\n\n".join(f'**{"You" if m["role"] == "user" else "AI"}:** {m["content"].strip()}'
-                       for m in messages if m.get("role") in ("user", "assistant") and m.get("content"))
+    # the AI's hidden reasoning (<think>…</think>) isn't part of the conversation worth keeping
+    text = lambda m: re.sub(r"<think>.*?(</think>|$)", "", str(m["content"]), flags=re.S).strip()
+    body = "\n\n".join(f'**{"You" if m["role"] == "user" else "AI"}:** {text(m)}'
+                       for m in messages if m.get("role") in ("user", "assistant") and m.get("content") and text(m))
     # The chat may quote 🏠 local notes, so a saved chat is local-AI-only too (never shown to cloud AI).
     with _lock:
         return write_new("notes/chats", title, body, ["chat"], "local" if CHAT_LEVEL >= LOCAL else None)

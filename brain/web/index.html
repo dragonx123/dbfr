@@ -796,7 +796,7 @@ async function showSearch(query) {
     const { results } = await api("GET", "search?" + q({ q: query, mode, n: 30 }));
     $("#results").innerHTML = results.length ? results.map(r => `
       <a class="result" href="${noteHref(r.path)}"><div class="rt">${esc(r.title)}</div><div class="rp">${esc(r.path)}${r.score != null ? ` · ${Math.round(r.score * 100)}% match` : ""}</div>
-      <div class="rs">${esc(r.snippet).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</div></a>`).join("") : `<p class="empty">Nothing found.</p>`;
+      <div class="rs">${esc(r.snippet.replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</div></a>`).join("") : `<p class="empty">Nothing found.</p>`;
   } catch (e) { if (e.message !== "auth") $("#results").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
 }
 
