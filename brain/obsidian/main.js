@@ -189,7 +189,7 @@ class BrainPlugin extends Plugin {
   /* Brain Chat. Streams word by word where the platform allows it (desktop);
      otherwise (e.g. some phones) the whole answer arrives at once. */
   async chatStream(messages, onEvent, signal) {
-    const body = JSON.stringify({ messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk) });
+    const body = JSON.stringify({ messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk), teach: !!this.settings.teach });
     const handleText = text => {
       for (const block of text.split("\n\n")) {
         const line = block.trim();
@@ -266,8 +266,14 @@ class ChatView extends ItemView {
       this.plugin.settings.web = !this.plugin.settings.web; await this.plugin.saveSettings(); this.paintWeb();
       new Notice(this.plugin.settings.web ? "🌐 Web search on: the AI can look things up" : "Web search off: answers come from your notes only");
     };
+    this.teachBtn = form.createEl("button", { text: "🎓", cls: "brain-pic brain-web", attr: { type: "button", title: "Teach mode: learn something step by step" } });
+    this.teachBtn.onclick = async () => {
+      this.plugin.settings.teach = !this.plugin.settings.teach; await this.plugin.saveSettings(); this.paintWeb();
+      new Notice(this.plugin.settings.teach ? "🎓 Teach mode on: say what you want to learn" : "Teach mode off");
+    };
     this.plugin.api("GET", "info").then(i => { this.plugin.webOk = !!i.web_search; this.paintWeb(); }).catch(() => { });
     this.input = form.createEl("textarea", { attr: { rows: "2", placeholder: "Ask your brain…" } });
+    this.paintWeb();
     this.input.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); this.addPics(fs); } });
     this.send = form.createEl("button", { text: "Send", cls: "mod-cta", attr: { type: "submit" } });
     form.onsubmit = e => { e.preventDefault(); this.busy ? this.abort && this.abort.abort() : this.ask(); };
@@ -308,6 +314,11 @@ class ChatView extends ItemView {
     this.webBtn.style.display = this.plugin.webOk ? "" : "none";
     this.webBtn.toggleClass("is-on", !!this.plugin.settings.web);
     this.webBtn.setAttr("aria-pressed", String(!!this.plugin.settings.web));
+    if (this.teachBtn) {
+      this.teachBtn.toggleClass("is-on", !!this.plugin.settings.teach);
+      this.teachBtn.setAttr("aria-pressed", String(!!this.plugin.settings.teach));
+      if (this.input) this.input.placeholder = this.plugin.settings.teach ? "What to learn?" : "Ask your brain…";
+    }
   }
 
   renderCloudNote() {
@@ -409,7 +420,7 @@ class ChatView extends ItemView {
       search_brain: `🔎 Searched your brain for “${a.query || ""}”`, read_note: `📄 Read ${a.path || "a note"}`,
       remember: `💾 Remembered: ${a.fact || ""}`, journal: "📓 Added to journal", add_task: `☑ Added task: ${a.text || ""}`,
       list_tasks: "☑ Looked at your tasks", connections: `🕸️ Looked at connections of ${a.path || ""}`,
-      web_search: `🌐 Searched the web for “${a.query || ""}”`, read_page: `📄 Read ${(String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1]}`, get_weather: `🌦 Checked the weather${a.place ? " in " + a.place : ""}`,
+      web_search: `🌐 Searched the web for “${a.query || ""}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${(String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1]}`, get_weather: `🌦 Checked the weather${a.place ? " in " + a.place : ""}`,
       exchange_rate: `💱 Checked ${a.base || ""} → ${a.to || ""}`, crypto_price: `₿ Checked ${a.coins || ""} prices`,
       call_api: `🔌 Asked ${a.name || "an API"}${a.path ? " " + a.path : ""}`,
     }[name] || "🛠️ " + name);

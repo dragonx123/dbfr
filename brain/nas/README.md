@@ -347,6 +347,7 @@ Web app → **🎓 Study** (also the 🎓 button on any note, or `?go=study` as 
 - **✨ Make flashcards:** your own AI (PC, laptop or NAS, never Claude) reads a note, or your notes on a topic, and writes cards. You check and edit them, then they're added under a `## Flashcards` heading in that note.
 - **▶ Review:** cards come back just before you'd forget them (spaced repetition). After each answer press **Again / Hard / Good / Easy** (keys 1–4, space to flip). Up to 20 new cards a session. **All** goes through a whole deck, due or not.
 - **❓ Quiz me:** multiple-choice questions written from a note or a topic. At the end, one tap turns the ones you missed into flashcards.
+- **🎓 Teach mode in Brain Chat:** tap **🎓** next to the message box (web app or Obsidian) and say what you want to learn. The AI acts as a tutor. It asks what you already know, makes a short plan, then teaches one step at a time with an example and a question, and adapts when you get something wrong. At the end it saves flashcards into a new note in `notes/study`, ready in 🎓 Study. It uses your notes when they help, and the web too if 🌐 is on. Saving flashcards needs the PC, laptop or Claude; the small NAS model can teach but can't save them.
 - Your progress is kept on the NAS (`.brain/study.json`). It only has numbers, never the card text. The morning briefing tells you how many cards are due.
 
 ## Weekly digest
