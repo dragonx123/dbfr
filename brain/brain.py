@@ -871,6 +871,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return chat_status()
     if route == "chat/save" and method == "POST":
         return {"path": rel(save_chat(body.get("messages", []), body.get("title")))}
+    if route == "connections" and method == "GET" and "path" in q:   # a note's links (not 🔌 Connections)
+        return connections(arg("path", ""))
     if route.startswith("connections"):
         return conn_api(method, route, body, q)
     if route == "chats" and method == "GET":
@@ -896,8 +898,6 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             return import_files(body.get("files", []), body.get("into", ""))
     if route == "wake" and method == "POST":
         return {"message": wake_pc()}
-    if route == "connections" and method == "GET":
-        return connections(arg("path", ""))
     raise ApiError(404, f"no such API: {method} /api/{route}")
 
 
