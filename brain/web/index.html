@@ -2096,7 +2096,7 @@ function showImport() {
 
 /* ------------------------------------------------------------------ chat */
 const CHAT = { pics: [], messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
-  id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1" };
+  id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", agent: store.get("brain.agent") || "simple" };
 const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
 // Every chat is kept on the NAS (🕘 Chats), so you can reopen it on any device or delete it for good.
 async function storeChat() {
@@ -2204,14 +2204,17 @@ function renderChatTop() {
   const st = CHAT.status, top = $("#chatTop"); if (!top) return;
   const pills = st ? st.backends.map(b => `<span class="pill ${b.up ? "up" : "down"}" title="${esc(b.note || b.model || "")}"><i></i>${esc(b.label)}<span class="m">${b.up ? ` · ${esc(b.model.split("/").pop())}` : ` · ${esc(b.note || "offline")}`}</span></span>`).join("") : `<span class="pill">checking…</span>`;
   const pcDown = st && st.backends.some(b => b.name === "pc" && !b.up);
+  const agents = S.info.agents || [];
   top.innerHTML = `${pills}
     ${st ? `<select id="backendSel" class="model-sel" title="Which AI answers">${modelOptions(st).map(([v, l]) => `<option value="${esc(v)}" ${CHAT.backend === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}
+    ${agents.length > 1 ? `<select id="agentSel" class="model-sel" title="How it answers">${agents.map(a => `<option value="${esc(a.id)}" ${CHAT.agent === a.id ? "selected" : ""}>${esc(a.label)}</option>`).join("")}</select>` : ""}
     ${st?.wake && pcDown ? `<button class="btn" id="wakeBtn" title="Wake PC">⏻<span class="hide-mobile"> Wake PC</span></button>` : ""}
     <span class="spacer"></span>
     <button class="btn" id="chatsBtn" title="Your past chats">🕘<span class="hide-mobile"> Chats</span></button>
     <button class="btn" id="saveChatBtn" title="Save this chat as a note" ${CHAT.messages.length ? "" : "disabled"}>💾<span class="hide-mobile"> Save to brain</span></button>
     <button class="btn" id="newChatBtn" title="New chat">${ICON.plus}<span class="hide-mobile">New chat</span></button>`;
   $("#backendSel")?.addEventListener("change", e => { CHAT.backend = e.target.value; store.set("brain.backend", CHAT.backend); renderCloudNote(); });
+  $("#agentSel")?.addEventListener("change", e => { CHAT.agent = e.target.value; store.set("brain.agent", CHAT.agent); });
   renderCloudNote();
   $("#newChatBtn").onclick = newChat;
   $("#chatsBtn").onclick = showChats;
@@ -2280,7 +2283,7 @@ async function sendChat() {
     // only the newest message carries its pictures; older turns are text
     const sent = CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search }), signal: CHAT.abort.signal });
+    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, agent: CHAT.agent }), signal: CHAT.abort.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
     if (!r.ok || !r.body) throw new Error("Server error " + r.status);
     const reader = r.body.getReader(), dec = new TextDecoder();

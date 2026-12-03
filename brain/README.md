@@ -9,6 +9,7 @@ brain/
   memory/    short facts the AI should always know about you
   journal/   one file per day, timestamped lines
   private/   (optional) notes no AI can ever see
+  skills/    (optional) your own Brain Chat tools, one .py file each
   brain.py   the tool (Python 3.9+, zero dependencies)
   web/       the web app served by `brain.py serve`
   obsidian/  the Brain plugin for Obsidian (copied into .obsidian/plugins automatically)
@@ -34,6 +35,7 @@ python3 brain.py history notes/x.md       # saved versions of a note (restore wi
 python3 brain.py history --deleted        # deleted notes you can bring back
 python3 brain.py backup --to /mnt/usb     # make a backup archive now
 python3 brain.py digest                   # write this week's digest now
+python3 brain.py ask "what's on my plate this week?"   # one-off Brain Chat from the command line
 ```
 
 Tip: add an alias, e.g. `alias brain="python3 ~/brain/brain.py"`. To keep the vault somewhere else, set `BRAIN_DIR=~/path/to/vault`.
@@ -82,9 +84,61 @@ python3 brain.py import ~/Notes --into notes/work    # choose where it goes
 
 Mark a note `private: true` (no AI can see it) or `private: local` (only AI on your own hardware), or keep it in the `private/` folder. `brain add --private` / `--local` does it from the command line, and the web app has a menu on every note. See `nas/README.md` for exactly what's enforced.
 
+## Agents: different lenses on Brain Chat
+
+Pick an agent to change how Brain Chat answers, in the web app's agent picker (next to the AI picker) or with `--agent` on the command line:
+
+| Agent | What it does |
+|---|---|
+| `simple` (default) | A plain assistant over your notes. |
+| `research` | Searches the web and reads pages before answering, checks more than one source, and lists them. Turns 🌐 on even if you left it off. |
+| `monitor` | Short status-report answers (what's due, what's new) using only read-only tools — no `remember`, no web. |
+
+```bash
+python3 brain.py agents                                  # list them
+python3 brain.py ask --agent research "best espresso machine under $500 in 2026?"
+python3 brain.py ask --agent monitor "what needs my attention today?"
+```
+
+## Skills: add your own Brain Chat tools
+
+A skill is one `.py` file in `skills/` (next to `brain.py`, created the first time you need it) that gives the AI a new tool — no edits to `brain.py`, and no restart needed; files are reloaded whenever they change:
+
+```bash
+python3 brain.py skill new lookup_word   # writes skills/lookup_word.py from a template
+python3 brain.py skills                  # list what's loaded, and any that failed to load
+```
+
+A skill file looks like this:
+
+```python
+SKILL = {
+    "name": "lookup_word",
+    "description": "Look up a word's definition.",
+    "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"]},
+}
+
+
+def run(word: str) -> str:
+    return f"TODO: look up {word!r} and return a short definition"
+```
+
+Edit `run()` to call whatever API or logic you like (it runs with full Python, so be as careful with it as with any code you run yourself); it can raise on error, and Brain Chat sees the message. Skills show up in Brain Chat (subject to the agent you picked), in `brain skills`, in `brain doctor`, and over MCP for other AI apps.
+
+## Presets: ready-made setups
+
+`brain preset list` shows named combinations of an agent plus what to configure, so you don't have to design the setup yourself:
+
+```bash
+python3 brain.py preset list                 # chat-simple, deep-research, monitor, morning-digest, weekly-digest
+python3 brain.py preset run morning-digest    # preview what it would send, right now
+```
+
+The scheduled ones (`morning-digest`, `weekly-digest`) already run on their own inside `brain serve` once their env vars are set (`BRAIN_BRIEFING_TIME`, `BRAIN_DIGEST_DAY`/`BRAIN_DIGEST_TIME`) — see `nas/README.md`. The others are just a quick way to get the right `--agent` for what you're doing.
+
 ## Connect your AI (MCP)
 
-`brain.py mcp` is an MCP server. The AI gets these tools: `search_brain`, `read_note`, `write_note`, `append_note`, `remember`, `list_recent`, `journal`.
+`brain.py mcp` is an MCP server. The AI gets these tools: `search_brain`, `read_note`, `write_note`, `append_note`, `remember`, `list_recent`, `journal`, plus any [skills](#skills-add-your-own-brain-chat-tools) you've added.
 
 **Claude Code**
 ```bash

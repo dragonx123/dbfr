@@ -1229,6 +1229,125 @@ class TestConnections(VaultTest):
         self.assertIn("get_weather", [t["function"]["name"] for t in CHAT_LOG[-1]["tools"]])
 
 
+class TestSkills(VaultTest):
+    def write_skill(self, name, body):
+        p = self.brain.SKILLS_DIR / f"{name}.py"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+        return p
+
+    def test_skill_is_loaded_and_usable_as_a_chat_tool(self):
+        b = self.brain
+        self.write_skill("shout", '''
+SKILL = {"name": "shout", "description": "Shouts text back.",
+         "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}
+
+
+def run(text=""):
+    return text.upper()
+''')
+        names = {t["name"] for t in b.skill_tools()}
+        self.assertEqual(names, {"shout"})
+        self.assertIn("shout", {t["name"] for t in b.chat_tools()})
+        self.assertEqual(b.run_skill("shout", {"text": "hi"}), "HI")
+        self.assertEqual(b.run_chat_tool("shout", {"text": "hi"}, b.CHAT_LEVEL, False), "HI")
+        self.assertEqual(b.run_skill("nope", {}), "unknown skill: nope")
+
+    def test_skill_errors_are_reported_not_raised(self):
+        b = self.brain
+        self.write_skill("broken_syntax", "def run(:\n")
+        self.write_skill("no_skill_dict", "def run():\n    return 'x'\n")
+        skills = b.load_skills()
+        self.assertEqual(len(skills), 2)
+        self.assertTrue(all("error" in s for s in skills))
+        self.assertEqual(b.skill_tools(), [])  # broken skills don't become chat tools
+        checks = b.doctor()
+        row = next(c for c in checks if c["name"] == "Skills")
+        self.assertEqual(row["status"], "warn")
+        self.assertIn("2 failed", row["detail"])
+
+    def test_skill_that_raises_becomes_a_tool_error_not_a_crash(self):
+        b = self.brain
+        self.write_skill("boom", '''
+SKILL = {"name": "boom", "description": "always fails", "inputSchema": {"type": "object", "properties": {}}}
+
+
+def run():
+    raise ValueError("kaboom")
+''')
+        self.assertIn("kaboom", b.run_skill("boom", {}))
+
+    def test_skills_reload_when_files_change(self):
+        b = self.brain
+        p = self.write_skill("thing", '''
+SKILL = {"name": "thing", "description": "v1", "inputSchema": {"type": "object", "properties": {}}}
+
+
+def run():
+    return "v1"
+''')
+        self.assertEqual(b.run_skill("thing", {}), "v1")
+        p.write_text(p.read_text().replace("v1", "v2"), encoding="utf-8")
+        os.utime(p, (p.stat().st_mtime + 1, p.stat().st_mtime + 1))  # force a new mtime regardless of fs resolution
+        self.assertEqual(b.run_skill("thing", {}), "v2")
+
+    def test_scaffold_skill_creates_a_loadable_template(self):
+        b = self.brain
+        msg = b.scaffold_skill("My New Skill!")
+        self.assertIn("Created", msg)
+        p = b.SKILLS_DIR / "my_new_skill.py"
+        self.assertTrue(p.exists())
+        skills = b.load_skills()
+        self.assertEqual([s.get("error") for s in skills], [None])
+        self.assertEqual(skills[0]["name"], "my_new_skill")
+        self.assertIn("already exists", b.scaffold_skill("My New Skill!"))  # doesn't clobber
+
+
+class TestAgents(VaultTest):
+    env = {"BRAIN_SEARCH_URL": AI_URL, "BRAIN_CHAT_PC_URL": AI_URL + "/v1"}
+
+    def test_monitor_agent_has_no_write_tools_and_no_web(self):
+        b = self.brain
+        names = {t["name"] for t in b.chat_tools(True, "monitor")}  # 🌐 on, but monitor forces it off
+        self.assertNotIn("web_search", names)
+        self.assertNotIn("remember", names)
+        self.assertNotIn("add_task", names)
+        self.assertIn("search_brain", names)
+        self.assertEqual(b.run_chat_tool("remember", {"fact": "x"}, b.CHAT_LEVEL, True, "monitor"),
+                         "Tool remember is not available here.")
+
+    def test_research_agent_forces_web_on(self):
+        b = self.brain
+        names = {t["name"] for t in b.chat_tools(False, "research")}  # 🌐 off, but research forces it on
+        self.assertIn("web_search", names)
+        self.assertIn("read_page", names)
+
+    def test_build_context_adds_agent_instructions(self):
+        b = self.brain
+        system, _ = b.build_context([{"role": "user", "content": "hi"}], 2000, agent="monitor")
+        self.assertIn("status report", system)
+        system, _ = b.build_context([{"role": "user", "content": "hi"}], 2000, agent="simple")
+        self.assertNotIn("status report", system)
+
+    def test_unknown_agent_falls_back_to_simple(self):
+        b = self.brain
+        self.assertEqual({t["name"] for t in b.chat_tools(False, "no-such-agent")},
+                         {t["name"] for t in b.chat_tools(False, "simple")})
+
+    def test_chat_stream_honours_agent_choice(self):
+        b = self.brain
+        CHAT_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "what's due?"}], "auto", False, "monitor"))
+        tool_names = {t["function"]["name"] for t in CHAT_LOG[-1]["tools"]}
+        self.assertNotIn("remember", tool_names)
+        self.assertIn("list_tasks", tool_names)
+
+    def test_presets_reference_real_agents(self):
+        b = self.brain
+        for name, p in b.PRESETS.items():
+            self.assertIn(p["agent"], b.AGENTS, name)
+
+
 if __name__ == "__main__":
     unittest.main()
 
