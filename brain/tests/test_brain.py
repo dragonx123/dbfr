@@ -1042,11 +1042,27 @@ class TestServer(VaultTest):
         events = list(b.chat_stream(msg, "auto"))                     # web off: no web tool offered
         self.assertFalse(any(t["function"]["name"] == "web_search" for t in CHAT_LOG[-1].get("tools", [])))
         events = list(b.chat_stream(msg, "auto", web=True))
-        self.assertIn({"type": "tool", "name": "web_search", "args": {"query": "who is natsu"}}, events)
-        self.assertEqual(SEARCH_LOG, ["who is natsu"])
+        self.assertIn({"type": "tool", "name": "web_search", "args": {"query": "who is natsu?"}}, events)  # searched up front
+        self.assertEqual(SEARCH_LOG, ["who is natsu?"])                 # the model's own identical search isn't repeated
+        self.assertIn("https://example.org/natsu", CHAT_LOG[1]["messages"][0]["content"])  # results in the first prompt
         tool_msg = next(m for m in CHAT_LOG[-1]["messages"] if m.get("role") == "tool")
         self.assertIn("https://example.org/natsu", tool_msg["content"])
         self.assertIn("web_search", CHAT_LOG[-1]["messages"][0]["content"])  # the system prompt mentions it
+        self.assertIn("never guess", CHAT_LOG[-1]["messages"][0]["content"])  # answer rules: short, no guessing
+        self.assertIn("Keep answers short", CHAT_LOG[-1]["messages"][0]["content"])
+        SEARCH_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "Can you look up who beerus is"}], "auto", web=True))
+        self.assertEqual(SEARCH_LOG[0], "who beerus is")                # "look up" isn't searched for
+        self.assertEqual(b.web_query("search the web for sunsets"), "sunsets")
+        self.assertEqual(b.web_query("google"), "google")
+        nas = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_CHAT_NAS_MODEL="fake-model", BRAIN_SEARCH_URL=AI_URL)
+        CHAT_LOG.clear(); SEARCH_LOG.clear()
+        list(nas.chat_stream(msg, "nas", web=True))                     # a model without tools still gets the results
+        self.assertNotIn("tools", CHAT_LOG[-1])
+        self.assertIn("https://example.org/natsu", CHAT_LOG[-1]["messages"][0]["content"])
+        CHAT_LOG.clear(); SEARCH_LOG.clear()
+        list(b.chat_stream(msg, "auto"))                                 # 🌐 off: nothing searched
+        self.assertEqual(SEARCH_LOG, [])
         b2 = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")  # not set up: the switch does nothing
         CHAT_LOG.clear()
         list(b2.chat_stream(msg, "auto", web=True))
