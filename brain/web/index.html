@@ -1059,14 +1059,14 @@ async function loadConnections(path) {
   let c;
   try { c = await api("GET", "connections?" + q({ path })); } catch { box.innerHTML = ""; return; }
   if (S.current?.path !== path) return;
-  const list = (items, score) => items.length ? items.map(it => {
+  const list = (items, score, none = "None yet") => items.length ? items.map(it => {
     const p = typeof it === "string" ? it : it.path;
     if (p.startsWith("(missing)")) return `<div class="conn" style="color:var(--muted)"><span class="t">${esc(p.slice(10))}</span><span class="s">missing</span></div>`;
-    return `<a class="conn" href="${noteHref(p)}"><span class="dot" style="width:8px;height:8px;border-radius:50%;background:${folderColor(folderOf(p))};flex:none"></span><span class="t">${esc(titleOf(p))}</span>${score && it.score != null ? `<span class="s">${Math.round(it.score * 100)}%</span>` : ""}</a>`;
-  }).join("") : `<div class="empty">None yet</div>`;
+    return `<a class="conn" href="${noteHref(p)}"${it.why?.length ? ` title="Both about: ${esc(it.why.join(", "))}"` : ""}><span class="dot" style="width:8px;height:8px;border-radius:50%;background:${folderColor(folderOf(p))};flex:none"></span><span class="t">${esc(titleOf(p))}</span>${score && it.score != null ? `<span class="s">${Math.round(it.score * 100)}%</span>` : ""}</a>`;
+  }).join("") : `<div class="empty">${none}</div>`;
   const html = `<h3>Connections</h3><div class="mini-graph"><canvas aria-label="This note's connections"></canvas><a class="glass" href="#graph=${encodeURIComponent(path)}">Open graph ↗</a></div>
     <h3>Links to</h3>${list(c.links_to)}<h3>Linked from</h3>${list(c.linked_from)}
-    <h3>Similar</h3>${S.info.meaning ? list(c.similar.slice(0, 6), true) : `<div class="empty">Turn on meaning search to see similar notes</div>`}`;
+    <h3>Similar</h3>${S.info.meaning ? list(c.similar.slice(0, 6), true, "No closely related notes yet") : `<div class="empty">Turn on meaning search to see similar notes</div>`}`;
   box.innerHTML = html;
   const mc = $("#mobileConn"); if (mc) mc.innerHTML = html;
   miniGraph(path);

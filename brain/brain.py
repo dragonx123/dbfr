@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import datetime as dt
 import json
+import math
 import os
 import re
 import socket
@@ -100,6 +101,8 @@ WOL_BROADCAST = os.environ.get("BRAIN_WOL_BROADCAST", "255.255.255.255")
 AUTOLINK = os.environ.get("BRAIN_AUTOLINK", "1") not in ("0", "false", "no", "")
 LINK_MAX = int(os.environ.get("BRAIN_LINK_MAX", 5))         # links per note
 LINK_MIN = float(os.environ.get("BRAIN_LINK_MIN", 0.62))    # minimum similarity (0-1)
+LINK_SURE = float(os.environ.get("BRAIN_LINK_SURE", 0.82))  # this similar counts as related even with no shared topic word
+LINK_RULES = "2"  # bump when the rules for automatic links change, so every note is re-checked once
 LINK_QUIET = int(os.environ.get("BRAIN_LINK_QUIET", 120))   # don't touch notes edited this recently (s)
 RELATED_RE = re.compile(r"(?:\r?\n)*<!-- brain:related.*?<!-- /brain:related -->\r?\n?", re.S)
 WIKILINK_RE = re.compile(r"\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]")
@@ -632,6 +635,98 @@ def neighbours(vecs: dict[str, array], paths: list[str], k: int, min_sim: float)
     return out
 
 
+# Words that say nothing about what a note is about, so sharing them doesn't make two notes related.
+STOPWORDS = set("""a about above after again all also an and any are as at be because been before being below
+between both but by can could did do does doing done down during each else even every few for from further get
+gets got had has have having he her here hers him his how i if in into is it its just like make makes many may
+me might more most much must my need new no nor not now of off often on once one only or other our out over own
+per put quite rather really same see set she should since so some still such than that the their them then there
+these they thing things this those though through to too two under until up upon us use used uses using very via
+want was way we well were what when where which while who why will with within without would yes yet you your
+add added also back best better big change check day days don each first good great help here how keep know last
+let little long look lot made more next note notes old open part pick quick right run say show side small start
+step steps stuff sure take thanks time tip tips today top try turn using week work works year
+brain guide guides setup shared share video videos page pages link links related todo todos dos list lists misc
+inbox journal daily memory digest flashcards flashcard project projects private local untitled copy saved""".split())
+_topic_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _topic_terms(text: str, path: str) -> dict[str, float]:
+    """A note's topic words with weights: title, tags, sub-folders and headings count most."""
+    def words(s):
+        out = []
+        for w in re.findall(r"[a-z0-9]+", s.lower()):
+            if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+                w = w[:-1]  # phones -> phone
+            if (len(w) >= 3 or any(c.isdigit() for c in w) and len(w) >= 2) and w not in STOPWORDS and not w.isdigit():
+                out.append(w)
+        return out
+    fm = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    head = fm.group(1) if fm else ""
+    body = RELATED_RE.sub("\n", text[fm.end():] if fm else text)
+    body = re.sub(r"```.*?```", " ", body, flags=re.S)
+    body = re.sub(r"https?://\S+", " ", body)
+    terms: dict[str, float] = {}
+    def add(ws, weight):
+        for w in ws:
+            terms[w] = terms.get(w, 0) + weight
+    t = re.search(r"^title:\s*(.+)$", head, re.M)
+    add(words(t.group(1) if t else title_of(text, Path(path))), 4)
+    for key in ("tags", "aliases"):
+        m = re.search(rf"^{key}:\s*(.+)$", head, re.M)
+        if m:
+            add(words(m.group(1).replace("-", " ")) + [w for w in re.findall(r"[a-z0-9]+", m.group(1).lower())
+                                                       if w not in STOPWORDS and len(w) >= 3], 4)
+    add(words(" ".join(path.split("/")[1:-1])), 3)  # sub-folders like projects/arduino (not the top folder)
+    for h in re.findall(r"^#{1,6}\s+(.+)$", body, re.M):
+        add(words(h), 2)
+    body_counts: dict[str, int] = {}
+    for w in words(re.sub(r"^#{1,6}\s+.*$", " ", body, flags=re.M)):
+        body_counts[w] = body_counts.get(w, 0) + 1
+    for w, n in body_counts.items():
+        terms[w] = terms.get(w, 0) + min(n, 4) * 0.5
+    return terms
+
+
+def topic_words(con, top: int = 15) -> dict[str, set]:
+    """Each note's most distinctive topic words (rare in the vault, common in the note)."""
+    files = dict(con.execute("SELECT path, mtime FROM files"))
+    for p in set(_topic_cache) - set(files):
+        del _topic_cache[p]
+    for p, m in files.items():
+        if _topic_cache.get(p, (None,))[0] != m:
+            try:
+                _topic_cache[p] = (m, _topic_terms(read_raw(VAULT / p), p))
+            except OSError:
+                _topic_cache[p] = (m, {})
+    n = max(len(_topic_cache), 1)
+    df: dict[str, int] = {}
+    for _, terms in _topic_cache.values():
+        for w in terms:
+            df[w] = df.get(w, 0) + 1
+    common = max(3, n // 4)  # a word in a quarter of all notes isn't a topic
+    out = {}
+    for p, (_, terms) in _topic_cache.items():
+        scored = sorted(((sc * math.log(1 + n / df[w]), w) for w, sc in terms.items()
+                         if df[w] <= common or n <= 4), reverse=True)
+        out[p] = {w for _, w in scored[:top]}
+    return out
+
+
+def shared_topic(words: dict[str, set], a: str, b: str) -> list[str]:
+    return sorted(words.get(a, set()) & words.get(b, set()))
+
+
+def related_hits(con, vecs: dict, paths: list[str], k: int) -> dict[str, list]:
+    """Like neighbours(), but only notes that are really about the same thing: very similar
+    in meaning, or similar enough and sharing a topic word (a tag, title word, heading...)."""
+    words = topic_words(con)
+    out = {}
+    for p, hits in neighbours(vecs, paths, k * 3, LINK_MIN).items():
+        out[p] = [(n, sc) for n, sc in hits if sc >= LINK_SURE or shared_topic(words, p, n)][:k]
+    return out
+
+
 def related_block(con, targets: list[str]) -> str:
     if not targets:
         return ""
@@ -675,13 +770,17 @@ def autolink(changed: list[str] | None = None, log=None, dry_run=False, force=Fa
         con.execute("DELETE FROM related WHERE path=?", (gone,))
     changed = set(changed or ())
     affected = {p for p in vecs if p not in stored} | (changed & set(vecs))
+    con.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)")
+    rules = con.execute("SELECT v FROM meta WHERE k='link_rules'").fetchone()
+    if not rules or rules[0] != LINK_RULES:
+        affected |= set(vecs)  # the rules changed: re-check every note once (drops weak old links)
     affected |= {p for p, ts in stored.items() if p in vecs and (set(ts) & changed or set(ts) - set(vecs))}
     if changed:  # notes that should now point at a changed note
-        for hits in neighbours(vecs, sorted(changed & set(vecs)), LINK_MAX, LINK_MIN).values():
+        for hits in related_hits(con, vecs, sorted(changed & set(vecs)), LINK_MAX).values():
             affected |= {n for n, _ in hits}
     lv = levels(con)
-    result = neighbours(vecs, sorted(affected), LINK_MAX * 3, LINK_MIN)
-    written = 0
+    result = related_hits(con, vecs, sorted(affected), LINK_MAX * 3)
+    written, busy = 0, False
     for p in sorted(affected):
         # A note may only link to notes that are at most as private as itself,
         # so a normal note's Related list can't reveal a private note's title.
@@ -697,9 +796,12 @@ def autolink(changed: list[str] | None = None, log=None, dry_run=False, force=Fa
         except FileNotFoundError:
             continue
         if status == "busy":
+            busy = True
             continue  # not stored, so it's retried next pass
         con.execute("INSERT OR REPLACE INTO related VALUES(?,?)", (p, json.dumps(targets)))
         written += status == "written"
+    if not dry_run and not busy:
+        con.execute("INSERT OR REPLACE INTO meta VALUES('link_rules', ?)", (LINK_RULES,))
     con.commit()
     if log and written and not dry_run:
         log(f"updated Related links in {written} notes")
@@ -764,8 +866,9 @@ def connections(path: str, max_level: int = OWNER) -> dict:
     similar = []
     vecs = load_vectors(con)
     if p in vecs:
-        similar = [{"path": n, "title": titles.get(n, n), "score": round(sc, 3)}
-                   for n, sc in neighbours(vecs, [p], 8, -1.0).get(p, [])]
+        words = topic_words(con)
+        similar = [{"path": n, "title": titles.get(n, n), "score": round(sc, 3), "why": shared_topic(words, p, n)[:3]}
+                   for n, sc in related_hits(con, vecs, [p], 8).get(p, [])]
     if hidden:
         out_links = [x for x in out_links if x not in hidden]
         back = [x for x in back if x not in hidden]
@@ -3358,7 +3461,7 @@ def missed_connections(paths: list[str], limit: int = 5) -> list[tuple[str, str,
         if d:
             linked |= {(src, d), (d, src)}
     pairs = {}
-    for p, hits in neighbours(vecs, [p for p in paths if p in vecs], 6, LINK_MIN).items():
+    for p, hits in related_hits(con, vecs, [p for p in paths if p in vecs], 6).items():
         for q, sc in hits:
             if (p, q) not in linked and tuple(sorted((p, q))) not in pairs:
                 pairs[tuple(sorted((p, q)))] = sc

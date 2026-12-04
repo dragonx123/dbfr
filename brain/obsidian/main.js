@@ -133,7 +133,7 @@ class BrainPlugin extends Plugin {
     try {
       const c = await this.api("GET", "connections?path=" + encodeURIComponent(file.path));
       new ListModal(this, `Connected to “${c.title}”`, [
-        ...c.similar.slice(0, 8).map(s => ({ path: s.path, title: s.title, note: Math.round(s.score * 100) + "% similar" })),
+        ...c.similar.slice(0, 8).map(s => ({ path: s.path, title: s.title, note: Math.round(s.score * 100) + "% similar" + (s.why?.length ? " · " + s.why.join(", ") : "") })),
         ...c.linked_from.map(p => ({ path: p, title: p.split("/").pop().replace(/\.md$/, ""), note: "links here" })),
       ]).open();
     } catch (e) { new Notice("🧠 " + e.message); }

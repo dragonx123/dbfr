@@ -832,6 +832,40 @@ class TestAutolink(VaultTest):
         write(self.vault, "notes/bad.md", "# Bad\nfixed now")
         self.assertEqual(b.embed_pending(), ["notes/bad.md"])  # but it is when it changes
 
+    def test_only_notes_about_the_same_topic_count_as_related(self):
+        b = self.brain
+        write(self.vault, "photo/Canon 50D Film Recipes.md",
+              "---\ntags: [photography, canon50d]\n---\n# Canon 50D Film Recipes\nPortra white balance shift")
+        write(self.vault, "photo/Canon 50D Setup.md", "# Canon 50D Setup\nfirmware and lens settings")
+        write(self.vault, "guides/My laptop.md", "# My laptop\nram and battery settings")
+        write(self.vault, "guides/My phones.md", "# My phones\nstorage and settings")
+        write(self.vault, "notes/Twin.md", "# Something else\nunrelated words")
+        con = b.reindex()
+        from array import array
+        vec = lambda *xs: array("f", xs)
+        vecs = {"photo/Canon 50D Film Recipes.md": vec(1, 0, 0), "photo/Canon 50D Setup.md": vec(0.7, 0.71, 0),
+                "guides/My laptop.md": vec(0.66, 0, 0.75), "guides/My phones.md": vec(0.64, 0.1, 0.76),
+                "notes/Twin.md": vec(0.9, 0.43, 0)}
+        hits = [n for n, _ in b.related_hits(con, vecs, ["photo/Canon 50D Film Recipes.md"], 5)["photo/Canon 50D Film Recipes.md"]]
+        self.assertIn("photo/Canon 50D Setup.md", hits)       # shares "canon", "50d"
+        self.assertIn("notes/Twin.md", hits)                  # no shared word, but nearly the same meaning
+        self.assertNotIn("guides/My laptop.md", hits)         # only loosely similar, different topic
+        self.assertNotIn("guides/My phones.md", hits)
+        self.assertIn("canon", b.shared_topic(b.topic_words(con), "photo/Canon 50D Film Recipes.md", "photo/Canon 50D Setup.md"))
+
+    def test_changed_link_rules_recheck_old_links(self):
+        b = self.brain
+        write(self.vault, "notes/a.md", "# PC\nnvidia graphics card")
+        write(self.vault, "notes/b.md", "# GPU driver\ngraphics card driver")
+        write(self.vault, "notes/c.md", "# Budget\nmoney savings")
+        b.autolink(b.embed_pending())
+        con = b.reindex()
+        con.execute("INSERT OR REPLACE INTO related VALUES('notes/a.md', '[\"notes/c.md\"]')")  # a weak old link
+        con.execute("UPDATE meta SET v='old' WHERE k='link_rules'"); con.commit()
+        b.autolink()
+        self.assertEqual(json.loads(con.execute("SELECT targets FROM related WHERE path='notes/a.md'").fetchone()[0]),
+                         ["notes/b.md"])
+
     def test_quiet_period_skips_recently_edited(self):
         b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_LINK_QUIET="600")
         write(self.vault, "notes/a.md", "# PC\nnvidia graphics card")
