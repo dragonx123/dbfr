@@ -292,9 +292,12 @@ textarea.field { min-height: 130px; resize: vertical; }
 .due.today { background: var(--accent-soft); color: var(--accent); }
 .group-h { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 4px; }
 .resurface { border-left: 3px solid var(--accent); }
-.side-links { display: flex; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.side-links a { font-size: 13px; color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: 7px; }
+.side-links { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.side-links a { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px 7px; border-radius: 9px;
+  font-size: 11.5px; color: var(--muted); text-decoration: none; white-space: nowrap; min-width: 0; }
+.side-links a .ic { font-size: 19px; line-height: 1; }
 .side-links a:hover, .side-links a.on { background: var(--panel-2); color: var(--text); }
+.side-links a.on { box-shadow: inset 0 0 0 1px var(--border); }
 .check { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .check:last-child { border-bottom: 0; }
 .check .ic { font-size: 16px; line-height: 1.4; width: 20px; text-align: center; flex: none; }
@@ -709,7 +712,12 @@ function renderSidebar() {
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
   $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>
-    <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#study" class="${S.view === "study" || S.view === "studying" ? "on" : ""}">🎓 Study</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a><a href="#import" class="${S.view === "import" ? "on" : ""}" title="Import notes">📥</a><a href="#connections" class="${S.view === "connections" ? "on" : ""}" title="Connections: weather and your own APIs">🔌</a><a href="#look" title="Appearance: theme and colour">🎨</a></div>` +
+    <div class="side-links">${[
+      ["#", "🏠", "Today", S.view === "home"], ["#review", "📅", "Week", S.view === "review"],
+      ["#study", "🎓", "Study", S.view === "study" || S.view === "studying"], ["#status", "⚙️", "Status", S.view === "status"],
+      ["#deleted", "🗑️", "Deleted", S.view === "deleted", "Recently deleted notes"], ["#import", "📥", "Import", S.view === "import", "Import notes"],
+      ["#connections", "🔌", "Connect", S.view === "connections", "Connections: live data, your APIs, watched pages"], ["#look", "🎨", "Look", false, "Appearance: theme and colour"],
+    ].map(([h, ic, label, on, title]) => `<a href="${h}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}><span class="ic">${ic}</span>${label}</a>`).join("")}</div>` +
     order.filter(f => groups[f]).map(f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
         <summary>${FOLDER_ICON[f] ? `<span class="ficon">${FOLDER_ICON[f]}</span>` : `<span class="dot" style="background:${folderColor(f)}"></span>`}${esc(f === "(root)" ? "Other" : f)}<span class="count">${groups[f].length}</span></summary>
