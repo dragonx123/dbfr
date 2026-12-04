@@ -77,8 +77,18 @@ section.content { overflow-y: auto; min-height: 0; position: relative; }
 .folder > summary::-webkit-details-marker { display: none; }
 .folder > summary .dot { width: 9px; height: 9px; border-radius: 50%; }
 .folder > summary .count { margin-left: auto; font-weight: 500; font-size: 12px; }
-.note-link { display: block; padding: 6px 12px 6px 29px; color: var(--text); text-decoration: none; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 3px solid transparent; }
+.note-link { display: flex; align-items: center; gap: 6px; padding: 5px 12px 5px calc(29px + var(--depth, 0) * 14px); color: var(--text); text-decoration: none; font-size: 14px; border-left: 3px solid transparent; }
+.note-link .nt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-link .lvl { flex: none; font-size: 11px; opacity: .55; }
 .note-link:hover { background: var(--panel-2); }
+.folder .subdir > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 5px 12px 5px calc(26px + var(--depth, 0) * 14px); font-size: 13.5px; color: var(--text); }
+.folder .subdir > summary::-webkit-details-marker { display: none; }
+.folder .subdir > summary:hover { background: var(--panel-2); }
+.folder .subdir > summary .chev { width: 10px; font-size: 9px; color: var(--muted); transition: transform .15s; }
+.folder .subdir[open] > summary .chev { transform: rotate(90deg); }
+.folder .subdir > summary .count { margin-left: auto; font-size: 12px; color: var(--muted); }
+.folder .subdir > summary .nt { text-transform: capitalize; }
+.folder > summary .ficon { font-size: 13px; }
 .note-link.current { background: var(--accent-soft); border-left-color: var(--accent); }
 
 /* note */
@@ -660,6 +670,39 @@ function shell() {
 function closeDrawer() { $("#left")?.classList.remove("open"); $("#scrim")?.classList.remove("open"); }
 function go(hash) { if (location.hash === hash || (hash === "#" && !location.hash)) route(); else location.hash = hash; }
 
+const FOLDER_ICON = { inbox: "📥", notes: "📝", memory: "🧠", journal: "📔", projects: "🛠", private: "🔒", attachments: "📎" };
+function sideTitle(n, folder) {
+  let t = n.title.replace(/\s*https?:\/\/\S+/g, "").trim() || n.title.replace(/^https?:\/\/(www\.)?/, "");
+  // inside "guides", "Guide - Update the Brain" reads as just "Update the Brain"
+  const word = folder.replace(/s$/i, "").replace(/[-_]/g, " ");
+  const m = t.match(/^(.+?)\s*[-–:]\s+(.+)$/);
+  if (m && word && m[1].toLowerCase().replace(/s$/, "") === word.toLowerCase()) t = m[2];
+  return t;
+}
+function sideTree(notes, top, open) {  // a folder's notes, with its subfolders as smaller folders inside it
+  const tree = { dirs: {}, notes: [] };
+  for (const n of notes) {
+    const parts = n.path.split("/").slice(top === "(root)" ? 0 : 1, -1);
+    let node = tree;
+    for (const p of parts) node = node.dirs[p] ||= { dirs: {}, notes: [] };
+    node.notes.push(n);
+  }
+  const count = node => node.notes.length + Object.values(node.dirs).reduce((a, d) => a + count(d), 0);
+  const hasCurrent = (node, path) => S.current && S.current.path.startsWith(path + "/");
+  const draw = (node, path, depth, name) => {
+    const dirs = Object.keys(node.dirs).sort((a, b) => a.localeCompare(b));
+    const sorted = node.notes.slice().sort((a, b) => top === "journal" ? b.path.localeCompare(a.path)
+      : depth > 0 ? sideTitle(a, name).localeCompare(sideTitle(b, name)) : b.mtime - a.mtime);
+    return dirs.map(d => {
+      const p = path + "/" + d, key = "dir:" + p;
+      return `<details class="subdir" data-f="${esc(key)}" ${open[key] || hasCurrent(node.dirs[d], p) ? "open" : ""}>
+        <summary style="--depth:${depth}"><span class="chev">▶</span>📁 <span class="nt">${esc(d.replace(/[-_]/g, " "))}</span><span class="count">${count(node.dirs[d])}</span></summary>
+        ${draw(node.dirs[d], p, depth + 1, d)}</details>`;
+    }).join("") + sorted.map(n => `<a class="note-link ${S.current?.path === n.path ? "current" : ""}" style="--depth:${depth}" href="${noteHref(n.path)}" title="${esc(n.title)}">
+        <span class="nt">${esc(sideTitle(n, name))}</span>${n.level ? `<span class="lvl" title="${n.level === 2 ? "Private: only you" : "Local AI only"}">${n.level === 2 ? "🔒" : "🏠"}</span>` : ""}</a>`).join("");
+  };
+  return draw(tree, top, 0, top);
+}
 function renderSidebar() {
   const groups = {};
   S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
@@ -669,9 +712,8 @@ function renderSidebar() {
     <div class="side-links"><a href="#" class="${S.view === "home" ? "on" : ""}">🏠 Today</a><a href="#review" class="${S.view === "review" ? "on" : ""}">📅 Week</a><a href="#study" class="${S.view === "study" || S.view === "studying" ? "on" : ""}">🎓 Study</a><a href="#status" class="${S.view === "status" ? "on" : ""}">⚙ Status</a><a href="#deleted" class="${S.view === "deleted" ? "on" : ""}" title="Recently deleted notes">🗑</a><a href="#import" class="${S.view === "import" ? "on" : ""}" title="Import notes">📥</a><a href="#connections" class="${S.view === "connections" ? "on" : ""}" title="Connections: weather and your own APIs">🔌</a><a href="#look" title="Appearance: theme and colour">🎨</a></div>` +
     order.filter(f => groups[f]).map(f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
-        <summary><span class="dot" style="background:${folderColor(f)}"></span>${esc(f)}<span class="count">${groups[f].length}</span></summary>
-        ${groups[f].slice().sort((a, b) => f === "journal" ? b.path.localeCompare(a.path) : b.mtime - a.mtime)
-          .map(n => `<a class="note-link ${S.current?.path === n.path ? "current" : ""}" href="${noteHref(n.path)}" title="${esc(n.path)}">${levelIcon(n.level)}${esc(n.title)}</a>`).join("")}
+        <summary>${FOLDER_ICON[f] ? `<span class="ficon">${FOLDER_ICON[f]}</span>` : `<span class="dot" style="background:${folderColor(f)}"></span>`}${esc(f === "(root)" ? "Other" : f)}<span class="count">${groups[f].length}</span></summary>
+        ${sideTree(groups[f], f, open)}
       </details>`).join("");
   $("#newBtn").onclick = () => newNote();
   $("#left a[href='#look']").onclick = e => { e.preventDefault(); closeDrawer(); showLook(); };
