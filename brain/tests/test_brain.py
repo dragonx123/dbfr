@@ -1419,6 +1419,9 @@ class TestConnections(VaultTest):
         for bad in ("/v1/billing/auto-reload", "/v1/search/../keys/free", "/v1/jobs/abc/retry", "/"):
             self.assertIn("allowed", b.call_api("contextfetch", bad, body={"x": 1}), bad)
         self.assertEqual(len(LIVE_LOG), n)                                   # nothing was sent
+        b.web_api("POST", "connections/api", {}, {"name": "Down", "base": "http://127.0.0.1:9", "post": "/x"})
+        self.assertIn("Couldn't reach Down", b.call_api("down", "/x", body={}))         # a clear message, not a crash
+        self.assertFalse(b.web_api("POST", "connections/test", {}, {"id": "down"})["ok"])
         b.web_api("POST", "connections/api", {}, {"name": "Read only", "base": AI_URL + "/cf"})
         self.assertIn("read-only", b.call_api("read-only", "/v1/search", body={}))
         with self.assertRaises(b.ApiError):
@@ -1426,6 +1429,7 @@ class TestConnections(VaultTest):
         page = (HERE / "web/index.html").read_text()
         self.assertIn("contextfetch:", page)
         self.assertIn("transcriptdock:", page)
+        self.assertIn('base: "https://api.crawlbrulee.com"', page)
 
     def test_chat_can_use_live_tools(self):
         b = self.live_brain()
