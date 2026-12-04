@@ -317,8 +317,10 @@ Give a task a date **and a time** to be reminded: `- [ ] Call the vet 📅 2026-
 
 Turn on **web search** in the installer. It starts SearXNG on the NAS: a private search engine with no account or tracking. In Brain Chat, press **🌐** to let the AI look things up (news, people, prices, "who is this character?"). It cites the links it used. With 🌐 off, answers come only from your notes. The AI writes the search words; your notes themselves are never sent anywhere.
 
-With 🌐 on it can also **read whole pages** (📄 in the chat): a search result when the snippet isn't enough, or a link you paste in ("summarise this: https://…"). It reads the text of the page, not pictures, and pages that only work with JavaScript may come back empty.
-- It only opens **public** websites. Anything on your home network or Tailscale (the NAS, your router, Vaultwarden, the PC) is blocked, even through redirects.
+With 🌐 on it can also **read whole pages** (📄 in the chat): a search result when the snippet isn't enough, or a link you paste in ("summarise this: https://…"). Pages open in a **real web browser** on the NAS (headless Chromium, the `brain-browser` container), so sites built with JavaScript work, and the AI sees the page's links and can open them to dig further ("find the release date on their site"). It reads text, not pictures.
+- The browser starts with web search. It downloads about 1 GB once, and uses up to about 1 GB of RAM only while reading a page (it closes after two idle minutes). It keeps no cookies or logins between pages.
+- Don't want it? Set `BRAIN_BROWSER="no"` in `/volume1/docker/brain/.env` and run the installer again. Pages are then read without JavaScript.
+- It only opens **public** websites. Anything on your home network or Tailscale (the NAS, your router, Vaultwarden, the PC) is blocked, even through redirects and from scripts or frames inside a page.
 - Web pages can contain hidden text that tries to give the AI orders. The AI is told to treat page text as information only, but small models don't always listen, so turn 🌐 off for chats about private things.
 
 ## Live data and your own APIs (🔌 Connections)

@@ -61,6 +61,7 @@ services:
       - BRAIN_PUBLIC_URL=${BRAIN_PUBLIC_URL:-}               # pre-filled in the Obsidian plugin (e.g. http://192.168.1.20:8765)
       - BRAIN_BACKUP_DIR=/backups                           # daily backup archives (see BRAIN_BACKUP_PATH)
       - BRAIN_SEARCH_URL=${BRAIN_SEARCH_URL:-}              # web search (🌐 in Brain Chat): http://searxng:8080 when on
+      - BRAIN_BROWSER_URL=${BRAIN_BROWSER_URL:-}            # real web browser for reading pages: http://browser:3000 when on
       - BRAIN_NTFY_URL=${BRAIN_NTFY_URL:-}                  # phone reminders: http://ntfy when on
       - BRAIN_NTFY_TOPIC=${BRAIN_NTFY_TOPIC:-}
       - BRAIN_BRIEFING_TIME=${BRAIN_BRIEFING_TIME:-08:00}   # morning briefing on your phone ("off" = none)
@@ -111,6 +112,25 @@ services:
       - SEARXNG_BASE_URL=http://searxng:8080/
     volumes:
       - ./searxng:/etc/searxng          # settings.yml (written by the installer)
+
+  # A real web browser (headless Chromium) so Brain Chat can read pages that need JavaScript and follow
+  # their links. It only ever opens public internet addresses (never your home network), keeps no
+  # cookies, and closes itself after two idle minutes. Started with web search (--profile browser).
+  browser:
+    image: mcr.microsoft.com/playwright/python:v1.49.1-noble
+    container_name: brain-browser
+    restart: unless-stopped
+    profiles: ["browser"]
+    user: pwuser
+    init: true
+    command: >-
+      sh -c "python3 -c 'import playwright' 2>/dev/null ||
+      pip install --quiet --user --break-system-packages playwright==1.49.1;
+      exec python3 /app/browser.py"
+    volumes:
+      - ${BRAIN_PATH:-/volume1/brain}/nas/browser.py:/app/browser.py:ro
+    shm_size: 256m
+    mem_limit: 1g
 
   # Phone reminders: the ntfy app on your phones subscribes to your topic here (over Tailscale when
   # away). Only started when the installer's "reminders" option is on (--profile notify).

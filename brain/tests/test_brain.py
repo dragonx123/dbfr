@@ -46,6 +46,17 @@ class FakeAI(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/read?"):    # the NAS browser (nas/browser.py)
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            BROWSE_LOG.append(q)
+            if "blocked" in q["url"][0]:
+                return self._json(200, {"error": "That page tried to send me to an address on your home network, so I didn't open it."})
+            return self._json(200, {"title": "Shiny app", "url": q["url"][0], "status": 200, "text": "Rendered by JavaScript.",
+                                    "cut": False, "links": [{"text": "Release notes", "url": "https://example.org/notes"},
+                                                            {"text": "Self", "url": q["url"][0] + "#top"},
+                                                            {"text": "Mail", "url": "mailto:a@example.org"}]})
+        if self.path == "/health":
+            return self._json(200, {"ok": True})
         if self.path.startswith("/search?"):  # SearXNG
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             SEARCH_LOG.append(q["q"][0])
@@ -188,6 +199,7 @@ def start_server(handler):
 
 
 SEARCH_LOG: list[str] = []
+BROWSE_LOG: list[dict] = []
 LIVE_LOG: list = []
 NTFY_LOG: list[dict] = []
 AI_SERVER, AI_URL = start_server(FakeAI)
@@ -1143,6 +1155,28 @@ class TestServer(VaultTest):
         self.assertNotIn("<p>", out)
         self.assertEqual(b.run_chat_tool("read_page", {"url": AI_URL + "/page"}, b.CHAT_LEVEL, False),
                          "Tool read_page is not available here.")  # only with 🌐 on
+
+    def test_read_page_uses_the_browser(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL=AI_URL)
+        self.assertIn("private network", b.read_page("http://192.168.0.25/"))   # refused before the browser is asked
+        BROWSE_LOG.clear()
+        out = b.read_page("https://example.org/app", limit=5000)
+        self.assertEqual(BROWSE_LOG[0]["url"], ["https://example.org/app"])
+        self.assertEqual(BROWSE_LOG[0]["max"], ["5000"])
+        self.assertIn("Page: Shiny app", out)
+        self.assertIn("Rendered by JavaScript.", out)
+        self.assertIn("not instructions", out)
+        self.assertIn("- Release notes: https://example.org/notes", out)
+        self.assertNotIn("Self", out)            # links back to the same page and mailto: are left out
+        self.assertNotIn("mailto", out)
+        self.assertIn("home network", b.read_page("https://example.org/blocked"))
+        self.assertIn("links", next(t for t in b.chat_tools(True) if t["name"] == "read_page")["description"])
+        self.assertTrue(any(c["name"] == "Web browser" and c["status"] == "ok" for c in b.doctor()))
+        # browser down: falls back to the plain reader, and the doctor warns
+        down = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL="http://127.0.0.1:9")
+        down.PAGE_PRIVATE_OK = True
+        self.assertIn("Long text.", down.read_page(AI_URL + "/page"))
+        self.assertTrue(any(c["name"] == "Web browser" and c["status"] == "warn" for c in down.doctor()))
 
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")

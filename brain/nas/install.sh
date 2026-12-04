@@ -74,8 +74,9 @@ dc() {
   _prof=""
   [ "${BRAIN_VOICE:-no}" = yes ] && _prof="$_prof --profile voice"
   [ "${BRAIN_WEB_SEARCH:-no}" = yes ] && _prof="$_prof --profile search"
+  [ -n "${BRAIN_BROWSER_URL:-}" ] && _prof="$_prof --profile browser"
   [ "${BRAIN_REMINDERS:-no}" = yes ] && _prof="$_prof --profile notify"
-  [ "$1" = down ] && _prof="--profile voice --profile search --profile notify"   # always remove everything on uninstall
+  [ "$1" = down ] && _prof="--profile voice --profile search --profile browser --profile notify"   # always remove everything on uninstall
   # shellcheck disable=SC2086
   (cd "$DATA" && $DC -p brain --env-file "$ENV" $_prof "$@")
 }
@@ -183,6 +184,9 @@ if true; then
 
   ask WEBQ "Let Brain Chat search the web when you press 🌐? (private search engine on the NAS, about 150 MB of RAM) (yes/no)" "${BRAIN_WEB_SEARCH:-yes}" BRAIN_WEB_SEARCH
   case "$WEBQ" in y|Y|yes|YES|Yes) BRAIN_WEB_SEARCH=yes; BRAIN_SEARCH_URL="http://searxng:8080" ;; *) BRAIN_WEB_SEARCH=no; BRAIN_SEARCH_URL="" ;; esac
+  # The real web browser comes with web search (set BRAIN_BROWSER="no" in .env to keep it off).
+  BRAIN_BROWSER_URL=""
+  [ "$BRAIN_WEB_SEARCH" = yes ] && [ "${BRAIN_BROWSER:-yes}" != no ] && BRAIN_BROWSER_URL="http://browser:3000"
 
   REMQ=${BRAIN_REMINDERS:-no}   # phone reminders: not asked; set BRAIN_REMINDERS="yes" in the settings file to turn them on
   case "$REMQ" in y|Y|yes|YES|Yes) BRAIN_REMINDERS=yes ;; *) BRAIN_REMINDERS=no ;; esac
@@ -229,6 +233,8 @@ BRAIN_PORT="${BRAIN_PORT:-8765}"
 BRAIN_PUBLIC_URL="$BRAIN_PUBLIC_URL"
 BRAIN_WEB_SEARCH="$BRAIN_WEB_SEARCH"
 BRAIN_SEARCH_URL="$BRAIN_SEARCH_URL"
+BRAIN_BROWSER="${BRAIN_BROWSER:-yes}"
+BRAIN_BROWSER_URL="$BRAIN_BROWSER_URL"
 BRAIN_REMINDERS="$BRAIN_REMINDERS"
 BRAIN_NTFY_URL="$BRAIN_NTFY_URL"
 BRAIN_NTFY_TOPIC="$BRAIN_NTFY_TOPIC"
@@ -325,6 +331,7 @@ say ""
 say " Daily backups go to: ${BRAIN_BACKUP_PATH:-$DATA/backups} (at 03:30)."
 [ "${BRAIN_VOICE:-no}" = yes ] && say " Voice notes are on: record in Obsidian (Audio recorder) or in the web app."
 [ "${BRAIN_WEB_SEARCH:-no}" = yes ] && say " Web search is on: press 🌐 in Brain Chat to let the AI look things up."
+[ -n "${BRAIN_BROWSER_URL:-}" ] && say " Brain Chat reads web pages in a real browser on the NAS (JavaScript works, it can follow links)."
 if [ "${BRAIN_REMINDERS:-no}" = yes ]; then
   say ""
   say " Phone reminders: install the ntfy app (Play Store / App Store), then"
