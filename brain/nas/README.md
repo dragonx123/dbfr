@@ -260,7 +260,9 @@ Good to know:
 
 ## Share to brain from your phone
 
-Shared links get the page title, an AI summary and tags. Text and photos are saved as they are. Everything lands in `inbox/`.
+Shared links get the page title, an AI summary and tags, plus a **saved copy** of the page's text, so you can still read it if the site changes or disappears (untick "Keep a copy" in ✨ Capture → 🔗 Link to skip it). Text and photos are saved as they are. Everything lands in `inbox/`. In Brain Chat (🌐 on) you can also say "save this page: https://…".
+
+**Video notes:** with TranscriptDock added in 🔌 Connections, a YouTube, TikTok or Instagram Reel link becomes a 🎬 note with a summary, key points, flashcards (in 🎓 Study) and the transcript. It uses the video's captions (1 TranscriptDock credit), and takes a minute or two. In Brain Chat: "make notes from this video: https://…".
 
 **Android, the nicest way:** the web app can be installed and then appears in Android's normal **Share** menu as "Brain". Android only installs web apps over a secure (`https`) address. With **Tailscale** on the NAS, run `sudo tailscale serve --bg 8765` once; that gives the brain an `https://<nas-name>.<tailnet>.ts.net` address. Open that in Chrome, then ⋮ → **Install app**.
 
@@ -331,6 +333,19 @@ Brain Chat can look things up while it answers. Open **🔌 Connections** in the
 - **Your APIs:** add any service with a key (presets for Home Assistant, NewsAPI, OpenWeatherMap, ContextFetch web search and TranscriptDock video transcripts, or any JSON API). Describe what it's for, e.g. "Football scores: GET /matches?date=YYYY-MM-DD", and the AI uses it when it fits. **Test** checks it works.
 
 Your keys stay on the NAS (`.brain/connections.json`, readable only by the brain): they're never shown again, never synced, and never given to the AI, which can only read (GET) from the address you entered. It can send data (POST) only to the paths you list under "How the key is sent" (the ContextFetch and TranscriptDock presets fill these in; their billing is never allowed). The AI only sends what it looks up (a city, "USD to EUR"), never your notes. Your home town is used on the NAS and isn't told to cloud AIs like Claude. Turn it all off with the switch at the top.
+
+## Watched pages
+
+The NAS can keep an eye on web pages for you (🔌 Connections → **👁 Watched pages**, or ask Brain Chat with 🌐 on: "watch this page and tell me when it's under £200"):
+- **Price drops** below what you want to pay. If the page shows several prices, add the words just before the right one (like "Our price").
+- **Words appear**, like "In stock" or "Episode 12".
+- **Anything changes**: new lines on the page.
+
+It checks every 3 hours to once a week (your choice) and tells you with a task due today on the Today page (and on your phone if reminders are on). **Check now** looks straight away. Only public websites can be watched, never anything on your home network.
+
+## Arduino projects
+
+**New note → 🔌 Arduino project** makes a note in `projects/arduino/` with sections for the goal, parts (linked to your kit note), a wiring table, the code, steps (as tasks), what went wrong and how you fixed it, and flashcards. In Obsidian it's the **Arduino project** template.
 
 ## Keeping the web app safe
 
@@ -418,3 +433,8 @@ Your brain is your data, so back it up:
 - UGOS **Snapshots** on the `brain` folder (protects against bad edits and deletes).
 - Syncthing → folder → **File Versioning** → "Staggered" keeps old versions of changed files.
 - Optional: UGOS **Sync & Backup** to a USB drive or cloud.
+
+**Off-site copy (recommended):** run the installer and type `offsite` at **Change anything?**. Give it a second USB drive, or a folder such as `/volume1/docker/brain/offsite` that UGOS **Sync & Backup** uploads to Google Drive or OneDrive. After every nightly backup the brain puts a **locked** copy there (AES-256 encrypted, `brain-….tar.gz.enc`; the last 7 days and 4 weeks are kept), so the cloud company can't read your notes.
+- The installer makes a **backup password** and shows it once. Save it in Vaultwarden straight away: without it nobody, you included, can open the copies.
+- ⚙ Status shows an "Off-site backup" line, and **Back up now** makes a locked copy too.
+- To open one on the PC (fish): `brain decrypt ~/Downloads/brain-2026-12-04-0330.tar.gz.enc`, type the password, then `tar -xzf ~/Downloads/brain-2026-12-04-0330.tar.gz`. It needs `python-cryptography` (`sudo pacman -S python-cryptography`).

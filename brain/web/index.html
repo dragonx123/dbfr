@@ -1036,7 +1036,9 @@ function capture(kind = "note", opts = {}) {
   modal(`<h3>Quick capture</h3>
     <div class="seg">${Object.entries(kinds).map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-k="${k}">${l}</button>`).join("")}</div>
     ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
-    ${kind === "link" ? `<input class="field" id="capUrl" type="url" placeholder="https://…" value="${esc(opts.url || "")}">` : ""}
+    ${kind === "link" ? `<input class="field" id="capUrl" type="url" placeholder="https://…" value="${esc(opts.url || "")}">
+      <label class="hint" style="display:flex;gap:8px;align-items:center;margin:-4px 0 10px"><input type="checkbox" id="capKeep" checked> Keep a copy of the page (still readable if the site changes or disappears)</label>
+      ${S.info.video_notes ? `<p class="hint" style="margin:-6px 0 10px">🎬 YouTube, TikTok and Instagram links become video notes: summary, key points, flashcards and transcript.</p>` : ""}` : ""}
     <textarea class="field" id="capText" placeholder="${{ link: "A note about it (optional). Your AI adds a summary.", note: "What's on your mind?", task: "What needs doing?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
     ${kind === "task" ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">Due <input type="date" class="field" id="capDue" style="margin:0;width:auto">
       ${S.info.reminders ? `⏰ <input type="time" class="field" id="capTime" style="margin:0;width:auto" title="Phone reminder at this time (optional)">` : ""}</label>` : ""}
@@ -1053,7 +1055,7 @@ function capture(kind = "note", opts = {}) {
         if (kind === "link") {
           const url = $("#capUrl").value.trim(); if (!url && !text) return $("#capUrl").focus();
           $("#capSave").disabled = true;
-          try { const r = await api("POST", "share", { url, text, title: opts.title || "" }); closeModal(); toast("Saved: a summary will be added shortly"); await loadNotes(); if (S.view === "home") home(); location.hash = noteHref(r.path); }
+          try { const r = await api("POST", "share", { url, text, title: opts.title || "", keep: $("#capKeep").checked }); closeModal(); toast("Saved: a summary will be added shortly"); await loadNotes(); if (S.view === "home") home(); location.hash = noteHref(r.path); }
           catch (e) { $("#capSave").disabled = false; if (e.message !== "auth") toast("Not saved: " + e.message); }
           return;
         }
@@ -1081,6 +1083,7 @@ function capture(kind = "note", opts = {}) {
 function newNote(title = "") {
   const folders = [...new Set([...S.info.folders, ...S.notes.map(n => folderOf(n.path)).filter(Boolean)])];
   modal(`<h3>New note</h3>
+    <div class="seg"><button class="btn active" data-tpl="">📝 Note</button><button class="btn" data-tpl="arduino">🔌 Arduino project</button></div>
     <input class="field" id="nTitle" placeholder="Title" value="${esc(title)}">
     <textarea class="field" id="nText" placeholder="Write your note (optional, you can also write after creating it)" rows="5"></textarea>
     <select class="field" id="nFolder">${folders.map(f => `<option ${f === (title ? "notes" : "notes") ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
@@ -1088,12 +1091,19 @@ function newNote(title = "") {
     <div class="row"><button class="btn" id="nCancel">Cancel</button><button class="btn primary" id="nCreate">Create</button></div>`,
     m => {
       const t = $("#nTitle"); t.focus(); t.select();
+      let tpl = "";
+      m.querySelectorAll("[data-tpl]").forEach(b => b.onclick = () => {
+        tpl = b.dataset.tpl; m.querySelectorAll("[data-tpl]").forEach(x => x.classList.toggle("active", x === b));
+        $("#nFolder").style.display = tpl ? "none" : "";
+        $("#nText").placeholder = tpl ? "What's the project? (optional) Parts, wiring, code and steps are filled in for you." : "Write your note (optional, you can also write after creating it)";
+        t.placeholder = tpl ? "Project name, e.g. Parking sensor" : "Title"; t.focus();
+      });
       const create = async () => {
         const title = t.value.trim(); if (!title) return t.focus();
         const text = $("#nText").value;
         try {
-          const r = await api("POST", "new", { folder: $("#nFolder").value, title, text, privacy: $("#nPriv").value }); closeModal(); await loadNotes();
-          if (!text.trim()) S.editNext = r.path;   // empty note: open it ready to type
+          const r = await api("POST", "new", tpl ? { template: tpl, title, text, privacy: $("#nPriv").value } : { folder: $("#nFolder").value, title, text, privacy: $("#nPriv").value }); closeModal(); await loadNotes();
+          if (!text.trim() && !tpl) S.editNext = r.path;   // empty note: open it ready to type
           if (location.hash === noteHref(r.path)) showNote(r.path); else location.hash = noteHref(r.path);
         }
         catch (e) { if (e.message !== "auth") toast(e.message); }
@@ -1558,7 +1568,7 @@ async function showStatus() {
   };
   $("#backupNow").onclick = async () => {
     const b = $("#backupNow"); b.disabled = true; b.textContent = "Backing up…";
-    try { const r = await api("POST", "backup"); toast("Backup saved: " + r.path.split("/").pop()); showStatus(); }
+    try { const r = await api("POST", "backup"); toast(r.message || "Backup saved: " + r.path.split("/").pop()); showStatus(); }
     catch (e) { b.disabled = false; b.textContent = "💾 Back up now"; if (e.message !== "auth") toast(e.message); }
   };
 }
@@ -1966,7 +1976,7 @@ const API_PRESETS = {
 };
 async function showConnections() {
   S.view = "connections"; S.current = null; setRight(false); renderSidebar();
-  let C; try { C = await api("GET", "connections"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  let C, W; try { [C, W] = await Promise.all([api("GET", "connections"), api("GET", "watches")]); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
   if (S.view !== "connections") return;
   const paint = () => {
     $("#content").innerHTML = `<div class="list"><h2>🔌 Connections</h2>
@@ -1981,12 +1991,22 @@ async function showConnections() {
         <div class="seg" style="margin:10px 0 0">${[["metric", "°C · km/h"], ["imperial", "°F · mph"]].map(([v, l]) => `<button class="btn ${C.units === v ? "active" : ""}" data-u="${v}">${l}</button>`).join("")}</div>
         <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="liveTest">Try it</button></div><div class="hint" id="liveOut" style="white-space:pre-wrap"></div></div>
       <h3 style="margin:22px 0 6px">Your APIs</h3>
-      <p class="hint" style="margin-top:0">Connect any web service with a key: your smart home, news, sports, anything with a JSON API. The key stays on your NAS: it's never shown again, never synced, and never given to the AI. The AI can only <b>read</b> (GET) from the address you enter.</p>
+      <p class="hint" style="margin-top:0">Connect any web service with a key: your smart home, news, sports, anything with a JSON API. The key stays on your NAS: it's never shown again, never synced, and never given to the AI. The AI can only <b>read</b> (GET) from the address you enter, and send data only to the paths you allow.</p>
       ${C.apis.map(a => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <b style="flex:1">${esc(a.name)}</b><span class="hint">${a.has_key ? "🔑 key saved" : "no key"}</span>
           <button class="btn" data-test="${esc(a.id)}">Test</button><button class="btn" data-edit="${esc(a.id)}">Edit</button><button class="btn ghost" data-del="${esc(a.id)}" title="Remove">🗑</button></div>
           <div class="hint">${esc(a.base)}${a.desc ? " · " + esc(a.desc) : ""}</div><div class="hint" id="out-${esc(a.id)}" style="white-space:pre-wrap"></div></div>`).join("") || `<p class="empty">None yet.</p>`}
-      <div class="row" style="justify-content:flex-start"><button class="btn primary" id="addApi">${ICON.plus} Add an API</button></div></div>`;
+      <div class="row" style="justify-content:flex-start"><button class="btn primary" id="addApi">${ICON.plus} Add an API</button></div>
+      <h3 style="margin:22px 0 6px">👁 Watched pages</h3>
+      <p class="hint" style="margin-top:0">The NAS looks at these pages for you and tells you when a price drops, some words appear (“In stock”, “Episode 12”) or anything changes. Alerts show up as a task on the Today page${W.phone ? " and on your phone" : ""}. You can also ask Brain Chat (with 🌐 on): “watch this page and tell me when it's under £200”.</p>
+      ${W.watches.map(w => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <b style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(w.title || w.url)}</b>
+          <button class="btn" data-wcheck="${esc(w.id)}">Check now</button><button class="btn ghost" data-wdel="${esc(w.id)}" title="Stop watching">🗑</button></div>
+          <div class="hint" style="overflow-wrap:anywhere"><a href="${esc(w.url)}" target="_blank" rel="noopener">${esc(w.url)}</a></div>
+          <div class="hint">${{ price: `Price under ${esc(String(w.below))}${w.near ? ` (after “${esc(w.near)}”)` : ""}`, text: `When “${esc(w.phrase)}” appears`, change: "When anything new appears" }[w.kind]} · every ${w.hours} h
+            ${w.last_check ? ` · checked ${esc(new Date(w.last_check * 1000).toLocaleString())}: ${esc(w.last_error ? "⚠ " + w.last_error : w.last_value)}` : ""}</div>
+          ${w.last_alert ? `<div class="hint">🔔 ${esc(w.last_alert)}</div>` : ""}</div>`).join("") || `<p class="empty">Nothing watched yet.</p>`}
+      <div class="row" style="justify-content:flex-start"><button class="btn primary" id="addWatch">${ICON.plus} Watch a page</button></div></div>`;
     const put = async body => { try { C = await api("PUT", "connections", body); paint(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
     $("#liveOn").onchange = e => put({ live: e.target.checked });
     $("#placeForm").onsubmit = e => { e.preventDefault(); const v = $("#place").value.trim(); if (v) put({ place: v }); };
@@ -1994,6 +2014,16 @@ async function showConnections() {
     $("#content").querySelectorAll("[data-u]").forEach(b => b.onclick = () => put({ units: b.dataset.u }));
     $("#liveTest").onclick = async () => { $("#liveOut").textContent = "Checking…"; try { const r = await api("POST", "connections/test", {}); $("#liveOut").textContent = r.result; } catch (e) { $("#liveOut").textContent = e.message; } };
     $("#addApi").onclick = () => editApi(null);
+    $("#addWatch").onclick = () => addWatch();
+    $("#content").querySelectorAll("[data-wcheck]").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "Checking…";
+      try { const r = await api("POST", "watches/check", { id: b.dataset.wcheck }); W.watches = r.watches; paint(); toast(r.watch.message || r.watch.last_error || "Nothing new: " + r.watch.last_value); }
+      catch (e) { b.disabled = false; b.textContent = "Check now"; if (e.message !== "auth") toast(e.message); }
+    });
+    $("#content").querySelectorAll("[data-wdel]").forEach(b => b.onclick = async () => {
+      if (!confirm("Stop watching this page?")) return;
+      try { W.watches = (await api("DELETE", "watches?" + q({ id: b.dataset.wdel }))).watches; paint(); } catch (e) { if (e.message !== "auth") toast(e.message); }
+    });
     $("#content").querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editApi(C.apis.find(a => a.id === b.dataset.edit)));
     $("#content").querySelectorAll("[data-test]").forEach(b => b.onclick = async () => {
       const out = $("#out-" + b.dataset.test); out.textContent = "Testing…";
@@ -2003,6 +2033,33 @@ async function showConnections() {
       if (!confirm("Remove this connection and its saved key?")) return;
       try { C = await api("DELETE", "connections/api?" + q({ id: b.dataset.del })); paint(); } catch (e) { if (e.message !== "auth") toast(e.message); }
     });
+  };
+  const addWatch = () => {
+    let kind = "price";
+    const form = () => {
+      modal(`<h3>Watch a page</h3>
+        <input class="field" id="wUrl" type="url" placeholder="https://… the page to watch">
+        <div class="seg">${[["price", "💷 Price drops"], ["text", "🔤 Words appear"], ["change", "🔄 Anything changes"]].map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-wk="${k}">${l}</button>`).join("")}</div>
+        ${kind === "price" ? `<input class="field" id="wBelow" inputmode="decimal" placeholder="Tell me when it's under… e.g. 200">
+          <input class="field" id="wNear" placeholder="Words just before the price (optional, if the page shows several prices)">` : ""}
+        ${kind === "text" ? `<input class="field" id="wPhrase" placeholder="Words to look for, e.g. In stock">` : ""}
+        <label class="hint">Check every <select class="field" id="wHours" style="width:auto;margin:4px 0">${[[3, "3 hours"], [6, "6 hours"], [12, "12 hours"], [24, "day"], [168, "week"]].map(([v, l]) => `<option value="${v}" ${v === 12 ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <div class="row"><button class="btn" id="wCancel">Cancel</button><button class="btn primary" id="wSave">Watch it</button></div>`, m => {
+        m.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => { const u = $("#wUrl").value; kind = b.dataset.wk; form(); $("#wUrl").value = u; });
+        $("#wCancel").onclick = closeModal;
+        $("#wSave").onclick = async () => {
+          const url = $("#wUrl").value.trim(); if (!url) return $("#wUrl").focus();
+          $("#wSave").disabled = true; $("#wSave").textContent = "Looking at the page…";
+          try {
+            const r = await api("POST", "watches", { url, kind, below: $("#wBelow")?.value, near: $("#wNear")?.value, phrase: $("#wPhrase")?.value, hours: +$("#wHours").value });
+            W.watches = r.watches; closeModal(); paint();
+            toast(r.watch.last_error ? "Watching, but: " + r.watch.last_error : "Watching it. Right now: " + r.watch.last_value + (r.watch.message ? ". " + r.watch.message : ""));
+          } catch (e) { $("#wSave").disabled = false; $("#wSave").textContent = "Watch it"; if (e.message !== "auth") toast(e.message); }
+        };
+        $("#wUrl").focus();
+      });
+    };
+    form();
   };
   const editApi = a => {
     const form = preset => {
@@ -2352,7 +2409,9 @@ async function sendChat() {
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
             exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
             wikipedia: `📚 Looked up “${esc(a.query || "")}” on Wikipedia`, anime_info: `🎌 Looked up ${a.kind === "season" ? "this season's anime" : "“" + esc(a.query || "") + "” on MyAnimeList"}`, sun_times: `🌅 Checked sun times${a.place ? " for " + esc(a.place) : ""}${a.date ? " on " + esc(a.date) : ""}`, define_word: `📖 Looked up “${esc(a.word || "")}”`,
-            call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
+            call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}`,
+            save_page: `💾 Saved ${esc(a.url || "a page")}`, watch_page: `👁 Watching ${esc(a.url || "a page")}`,
+            video_to_note: `🎬 Making notes from ${esc(a.url || "a video")}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
         else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);

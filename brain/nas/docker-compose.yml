@@ -37,7 +37,7 @@ services:
     user: "${PUID:-1000}:${PGID:-10}"   # same ids as Syncthing, so files stay yours
     working_dir: /brain
     # numpy makes automatic linking fast for big vaults; if the install fails it still works, just slower.
-    command: ["sh", "-c", "pip install --quiet --user --retries 1 --timeout 15 numpy anthropic || true; exec python3 /brain/brain.py serve --port 8765"]
+    command: ["sh", "-c", "pip install --quiet --user --retries 1 --timeout 15 numpy anthropic cryptography || true; exec python3 /brain/brain.py serve --port 8765"]
     environment:
       - BRAIN_DIR=/brain
       - TZ=${TZ:-Etc/UTC}
@@ -66,6 +66,8 @@ services:
       - BRAIN_NTFY_TOPIC=${BRAIN_NTFY_TOPIC:-}
       - BRAIN_BRIEFING_TIME=${BRAIN_BRIEFING_TIME:-08:00}   # morning briefing on your phone ("off" = none)
       - BRAIN_BACKUP_TIME=${BRAIN_BACKUP_TIME:-03:30}
+      - BRAIN_OFFSITE_DIR=${BRAIN_OFFSITE_DIR:-}            # /offsite when an off-site folder is set (see BRAIN_OFFSITE_PATH)
+      - BRAIN_BACKUP_PASSWORD=${BRAIN_BACKUP_PASSWORD:-}    # locks the off-site copies; also in your password manager
       - BRAIN_STT_URL=${BRAIN_STT_URL:-}                    # voice notes: http://whisper:8000/v1 when the "voice" part is on
       - BRAIN_STT_PC_URL=${BRAIN_STT_PC_URL:-}
       - BRAIN_STT_MODEL=${BRAIN_STT_MODEL:-Systran/faster-whisper-small}
@@ -84,6 +86,7 @@ services:
     volumes:
       - ${BRAIN_PATH:-/volume1/brain}:/brain
       - ${BRAIN_BACKUP_PATH:-./backups}:/backups               # ideally a USB drive, e.g. /mnt/@usb/sdb1/brain-backups
+      - ${BRAIN_OFFSITE_PATH:-./offsite}:/offsite              # locked copies: a second drive, or a folder UGOS Cloud Sync uploads
     ports:
       - "${BRAIN_PORT:-8765}:8765"
 

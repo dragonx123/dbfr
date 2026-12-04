@@ -104,7 +104,7 @@ if [ -f "$ENV" ]; then
   if [ "$ACTION" = update ]; then KEEP=yes; else ask KEEP "Found your saved settings. Keep them? (yes = only ask about new options, no = go through every question)" "yes"; fi
   case "$KEEP" in y|Y|yes|YES|Yes) KEEP=yes ;; *) KEEP=no ;; esac
   if [ "$KEEP" = yes ] && [ "$ACTION" != update ]; then
-    ask CHANGE "Change anything? Type one or more of:  pc  pictures  voice  web  address  backups  token
+    ask CHANGE "Change anything? Type one or more of:  pc  pictures  voice  web  address  backups  offsite  token
   or press Enter to change nothing." ""
     CHANGE_KEYS=""
     for w in $(printf '%s' "$CHANGE" | tr ',A-Z' ' a-z'); do
@@ -115,6 +115,7 @@ if [ -f "$ENV" ]; then
         web|search) CHANGE_KEYS="$CHANGE_KEYS BRAIN_WEB_SEARCH" ;;
         address|url) CHANGE_KEYS="$CHANGE_KEYS BRAIN_PUBLIC_URL" ;;
         backups|backup) CHANGE_KEYS="$CHANGE_KEYS BRAIN_BACKUP_PATH" ;;
+        offsite|off-site|cloud) CHANGE_KEYS="$CHANGE_KEYS BRAIN_OFFSITE_PATH" ;;
         token|tokens)
           ask SURE "Make a NEW token? Your current one stops working in the web app, Obsidian and your phones. (yes/no)" "no"
           case "$SURE" in y|Y|yes|YES|Yes) BRAIN_TOKEN="" BRAIN_LOCAL_AI_TOKEN="" NEW_TOKEN=yes ;; *) say "Keeping your token." ;; esac ;;
@@ -213,6 +214,24 @@ if true; then
   case "$BRAIN_BACKUP_PATH/" in "$BRAIN_PATH"/*) warn "Backups can't go inside the brain folder; using $DATA/backups."; BRAIN_BACKUP_PATH="$DATA/backups" ;; esac
   case "$BRAIN_BACKUP_PATH" in "$DATA"/*) warn "Backups are on the same disk as your notes. Plug in a USB drive and run this again when you can." ;; esac
 
+  # Off-site: a locked (encrypted) copy of each backup somewhere else: a second USB drive, or a folder
+  # that a cloud sync app on the NAS uploads (Google Drive, OneDrive…). Only you can open it, with the backup password.
+  ask BRAIN_OFFSITE_PATH "Also keep a LOCKED copy of each backup somewhere else, so a dead or stolen NAS can't take everything?
+  Type a folder: a second USB drive, or a folder your NAS's cloud sync uploads (e.g. $DATA/offsite and sync that to Google Drive).
+  Type none to skip." "${BRAIN_OFFSITE_PATH:-none}" BRAIN_OFFSITE_PATH
+  case "$BRAIN_OFFSITE_PATH" in
+    ""|none|no|NONE|No) BRAIN_OFFSITE_PATH="" ;;
+    /*) ;;
+    *) warn "\"$BRAIN_OFFSITE_PATH\" isn't a folder path (it must start with /); no off-site copy for now."; BRAIN_OFFSITE_PATH="" ;;
+  esac
+  case "$BRAIN_OFFSITE_PATH/" in "$BRAIN_PATH"/*) warn "The off-site copy can't go inside the brain folder; skipped."; BRAIN_OFFSITE_PATH="" ;; esac
+  [ -n "$BRAIN_OFFSITE_PATH" ] && [ "$BRAIN_OFFSITE_PATH" = "$BRAIN_BACKUP_PATH" ] && { warn "That's the backup folder itself; pick another place. Skipped."; BRAIN_OFFSITE_PATH=""; }
+  BRAIN_OFFSITE_DIR=""
+  if [ -n "$BRAIN_OFFSITE_PATH" ]; then
+    BRAIN_OFFSITE_DIR="/offsite"
+    [ -n "${BRAIN_BACKUP_PASSWORD:-}" ] || { BRAIN_BACKUP_PASSWORD=$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n'); NEW_BACKUP_PW=yes; }
+  fi
+
   umask 077
   cat > "$ENV" <<EOF
 # Brain settings, written by install.sh on $(date). Run the installer again to change them.
@@ -232,6 +251,9 @@ BRAIN_VISION_MODEL="$BRAIN_VISION_MODEL"
 ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"
 BRAIN_STT_URL="$BRAIN_STT_URL"
 BRAIN_BACKUP_PATH="$BRAIN_BACKUP_PATH"
+BRAIN_OFFSITE_PATH="$BRAIN_OFFSITE_PATH"
+BRAIN_OFFSITE_DIR="$BRAIN_OFFSITE_DIR"
+BRAIN_BACKUP_PASSWORD="${BRAIN_BACKUP_PASSWORD:-}"
 BRAIN_PORT="${BRAIN_PORT:-8765}"
 BRAIN_PUBLIC_URL="$BRAIN_PUBLIC_URL"
 BRAIN_WEB_SEARCH="$BRAIN_WEB_SEARCH"
@@ -294,6 +316,7 @@ say "Starting the brain (the first time downloads about 1–2 GB, so it can take
 # shellcheck disable=SC1090
 . "$ENV"
 mkdir -p "${BRAIN_BACKUP_PATH:-$DATA/backups}" && chown "$PUID:$PGID" "${BRAIN_BACKUP_PATH:-$DATA/backups}" 2>/dev/null || true
+mkdir -p "${BRAIN_OFFSITE_PATH:-$DATA/offsite}" && chown "$PUID:$PGID" "${BRAIN_OFFSITE_PATH:-$DATA/offsite}" 2>/dev/null || true
 if [ "$ACTION" = update ]; then dc pull; fi
 # The brain compares this with its own copy of the file after updating itself, to know when to ask for this installer.
 BRAIN_COMPOSE_HASH=$( (sha256sum "$DATA/docker-compose.yml" 2>/dev/null || openssl dgst -sha256 -r "$DATA/docker-compose.yml" 2>/dev/null) | cut -c1-64)
@@ -333,6 +356,11 @@ say " For AI apps running on your own PC (they may also see 🏠 local notes), u
 say "   $BRAIN_LOCAL_AI_TOKEN"
 say ""
 say " Daily backups go to: ${BRAIN_BACKUP_PATH:-$DATA/backups} (at 03:30)."
+if [ -n "${BRAIN_OFFSITE_PATH:-}" ]; then
+  say " A locked copy of each one goes to: $BRAIN_OFFSITE_PATH"
+  say " Backup password (opens those copies):  $BRAIN_BACKUP_PASSWORD"
+  [ "${NEW_BACKUP_PW:-}" = yes ] && say "   ⚠ Save it in your password manager NOW. Without it the locked copies can't be opened by anyone, including you."
+fi
 [ "${BRAIN_VOICE:-no}" = yes ] && say " Voice notes are on: record in Obsidian (Audio recorder) or in the web app."
 [ "${BRAIN_WEB_SEARCH:-no}" = yes ] && say " Web search is on: press 🌐 in Brain Chat to let the AI look things up."
 [ -n "${BRAIN_BROWSER_URL:-}" ] && say " Brain Chat reads web pages in a real browser on the NAS (JavaScript works, it can follow links)."
