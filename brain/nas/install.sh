@@ -115,7 +115,9 @@ if [ -f "$ENV" ]; then
         web|search) CHANGE_KEYS="$CHANGE_KEYS BRAIN_WEB_SEARCH" ;;
         address|url) CHANGE_KEYS="$CHANGE_KEYS BRAIN_PUBLIC_URL" ;;
         backups|backup) CHANGE_KEYS="$CHANGE_KEYS BRAIN_BACKUP_PATH" ;;
-        token|tokens) BRAIN_TOKEN="" BRAIN_LOCAL_AI_TOKEN="" NEW_TOKEN=yes ;;   # new ones are made below
+        token|tokens)
+          ask SURE "Make a NEW token? Your current one stops working in the web app, Obsidian and your phones. (yes/no)" "no"
+          case "$SURE" in y|Y|yes|YES|Yes) BRAIN_TOKEN="" BRAIN_LOCAL_AI_TOKEN="" NEW_TOKEN=yes ;; *) say "Keeping your token." ;; esac ;;
         *) warn "\"$w\" isn't one of the choices; ignored." ;;
       esac
     done
