@@ -1480,3 +1480,136 @@ class TestTeachClaude(VaultTest):
         CLAUDE_LOG.clear()
         list(b.chat_stream([{"role": "user", "content": "end the lesson"}], "claude:claude-opus-5-5"))  # teach off
         self.assertNotIn("save_flashcards", [t["name"] for t in CLAUDE_LOG[0]["body"]["tools"]])
+
+
+# ------------------------------------------------------------------ automatic updates (NAS)
+
+class FakeGitHub(BaseHTTPRequestHandler):
+    sha = "a" * 40
+    tarballs: dict = {}
+    hits: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        FakeGitHub.hits.append(self.path)
+        if self.path == "/repos/me/dbfr/commits/main":
+            body = FakeGitHub.sha.encode()
+        elif self.path.startswith("/me/dbfr/tar.gz/") and self.path.rsplit("/", 1)[1] in FakeGitHub.tarballs:
+            body = FakeGitHub.tarballs[self.path.rsplit("/", 1)[1]]
+        else:
+            self.send_response(404); self.end_headers(); return
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+
+
+def make_tarball(files: dict, prefix: str = "dbfr-x") -> bytes:
+    import io, tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in files.items():
+            data = data.encode() if isinstance(data, str) else data
+            info = tarfile.TarInfo(name if name.startswith("/") or name.startswith(prefix) else f"{prefix}/{name}")
+            info.size = len(data)
+            tar.addfile(info, __import__("io").BytesIO(data))
+    return buf.getvalue()
+
+
+class TestAutoUpdate(VaultTest):
+    @classmethod
+    def setUpClass(cls):
+        cls.gh = ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
+        threading.Thread(target=cls.gh.serve_forever, daemon=True).start()
+        cls.gh_url = f"http://127.0.0.1:{cls.gh.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.gh.shutdown()
+
+    def setUp(self):
+        self.env = {"BRAIN_AUTO_UPDATE": "1", "BRAIN_UPDATE_REPO": "me/dbfr", "BRAIN_UPDATE_API": self.gh_url,
+                    "BRAIN_UPDATE_DOWNLOAD": self.gh_url}
+        super().setUp()
+        self.real_py = (Path(__file__).resolve().parent.parent / "brain.py").read_text()
+        for f, text in {"brain.py": "# old brain\n", "web/index.html": "old web", "nas/docker-compose.yml": "old compose",
+                        "obsidian/manifest.json": '{"version": "1.0.0"}'}.items():
+            write(self.vault, f, text)
+        self.brain.APP_DIR = self.vault.resolve()       # as on the NAS: the app lives in the vault
+        FakeGitHub.hits.clear()
+
+    def serve(self, sha, files):
+        FakeGitHub.sha = sha
+        FakeGitHub.tarballs[sha] = make_tarball(files)
+
+    def test_updates_safely_and_only_when_needed(self):
+        b = self.brain
+        self.assertTrue(b.update_ready())
+        new = {"brain/brain.py": self.real_py + "\n# new version\n", "brain/web/index.html": "new web",
+               "brain/obsidian/manifest.json": '{"version": "1.0.0"}', "brain/nas/docker-compose.yml": "old compose",
+               "brain/tests/test_brain.py": "tests are not copied", "README.md": "repo readme is not copied",
+               "brain/../../evil.txt": "escape", "brain/web/../../../evil2.txt": "escape"}
+        self.serve("b" * 40, new)
+        r = b.check_update()
+        self.assertEqual((r["status"], r["version"]), ("updated", "b" * 40))
+        self.assertEqual(sorted(r["changed"]), ["brain.py", "web/index.html"])         # only files that differ
+        self.assertTrue((self.vault / "brain.py").read_text().endswith("# new version\n"))
+        self.assertEqual((self.vault / "web/index.html").read_text(), "new web")
+        self.assertEqual((self.vault / ".brain/update/previous/brain.py").read_text(), "# old brain\n")  # kept
+        self.assertFalse((self.vault / "tests").exists())
+        self.assertFalse(any(self.vault.parent.glob("evil*.txt")) or any(self.vault.rglob("evil*.txt")))
+        FakeGitHub.hits.clear()
+        self.assertEqual(b.check_update()["status"], "current")                          # same version: no download
+        self.assertFalse(any("tar.gz" in h for h in FakeGitHub.hits))
+        line = next(c for c in b.doctor() if c["name"] == "Updates")
+        self.assertEqual(line["status"], "ok"); self.assertIn("bbbbbbb", line["detail"])
+
+    def test_broken_version_changes_nothing(self):
+        b = self.brain
+        self.serve("c" * 40, {"brain/brain.py": "raise SystemExit('boom')\n", "brain/web/index.html": "broken web"})
+        with self.assertRaises(RuntimeError) as e:
+            b.check_update()
+        self.assertIn("start-up test", str(e.exception))
+        self.assertEqual((self.vault / "brain.py").read_text(), "# old brain\n")
+        self.assertEqual((self.vault / "web/index.html").read_text(), "old web")
+        self.serve("d" * 40, {"brain/README.md": "not the app"})                         # not the brain at all
+        with self.assertRaises(RuntimeError):
+            b.check_update()
+        FakeGitHub.sha = "not-a-sha"
+        with self.assertRaises(RuntimeError):
+            b.check_update()
+
+    def test_worker_restarts_only_after_a_real_update(self):
+        b = self.brain
+        exits = []
+        real_exit = b.os._exit
+        b.os._exit = lambda code: exits.append(code)
+        try:
+            self.serve("e" * 40, {"brain/brain.py": "# old brain\n", "brain/web/index.html": "old web",
+                                  "brain/nas/docker-compose.yml": "old compose"})
+            b._auto_update(lambda m: None)                                                # nothing new: no restart
+            self.assertEqual(exits, [])
+            self.serve("f" * 40, {"brain/brain.py": self.real_py, "brain/web/index.html": "old web"})
+            b._auto_update(lambda m: None)
+            self.assertEqual(exits, [0])
+        finally:
+            b.os._exit = real_exit
+
+    def test_installer_and_off_switches(self):
+        import hashlib
+        b = self.brain
+        h = hashlib.sha256(b"old compose").hexdigest()
+        os.environ["BRAIN_COMPOSE_HASH"] = h
+        self.assertFalse(b.installer_needed())
+        write(self.vault, "nas/docker-compose.yml", "new compose")                        # an update changed it
+        self.assertTrue(b.installer_needed())
+        self.assertIn("Installer", [c["name"] for c in b.doctor()])
+        del os.environ["BRAIN_COMPOSE_HASH"]
+        self.assertFalse(b.installer_needed())                                            # unknown: don't nag
+        b.AUTO_UPDATE = False
+        self.assertFalse(b.update_ready())
+        self.assertEqual(next(c for c in b.doctor() if c["name"] == "Updates")["status"], "warn")
+        b.APP_DIR = Path(__file__).resolve().parent.parent                                # a git checkout (the PC)
+        b.AUTO_UPDATE = True
+        self.assertFalse(b.update_ready())
+        self.assertNotIn("Updates", [c["name"] for c in b.doctor()])

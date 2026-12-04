@@ -70,6 +70,10 @@ services:
       - BRAIN_STT_MODEL=${BRAIN_STT_MODEL:-Systran/faster-whisper-small}
       - BRAIN_DIGEST_DAY=${BRAIN_DIGEST_DAY:-sunday}
       - BRAIN_DIGEST_TIME=${BRAIN_DIGEST_TIME:-18:00}
+      - BRAIN_AUTO_UPDATE=${BRAIN_AUTO_UPDATE:-1}           # get new versions from GitHub by itself (0 = off)
+      - BRAIN_UPDATE_TIME=${BRAIN_UPDATE_TIME:-04:15}
+      - BRAIN_UPDATE_REPO=${BRAIN_UPDATE_REPO:-dragonx123/dbfr}
+      - BRAIN_COMPOSE_HASH=${BRAIN_COMPOSE_HASH:-}          # set by install.sh: tells the brain when it needs re-running
       - PYTHONUSERBASE=/brain/.brain/py                   # where numpy is installed (never synced)
       - PIP_NO_CACHE_DIR=1
       - PIP_DISABLE_PIP_VERSION_CHECK=1

@@ -57,6 +57,12 @@ CHAT_NAS_URL = os.environ.get("BRAIN_CHAT_NAS_URL", (OLLAMA + "/v1") if OLLAMA a
 HISTORY_DIR = Path(os.environ.get("BRAIN_HISTORY_DIR", VAULT / ".brain-history")).expanduser()
 BACKUP_DIR = os.environ.get("BRAIN_BACKUP_DIR", "").strip()
 BACKUP_TIME = os.environ.get("BRAIN_BACKUP_TIME", "03:30")
+AUTO_UPDATE = os.environ.get("BRAIN_AUTO_UPDATE", "0").strip().lower() in ("1", "true", "yes", "on")
+UPDATE_REPO = os.environ.get("BRAIN_UPDATE_REPO", "dragonx123/dbfr").strip()   # GitHub owner/name; the app is in brain/
+UPDATE_BRANCH = os.environ.get("BRAIN_UPDATE_BRANCH", "main").strip()
+UPDATE_TIME = os.environ.get("BRAIN_UPDATE_TIME", "04:15")
+UPDATE_API = os.environ.get("BRAIN_UPDATE_API", "https://api.github.com").rstrip("/")
+UPDATE_DOWNLOAD = os.environ.get("BRAIN_UPDATE_DOWNLOAD", "https://codeload.github.com").rstrip("/")
 STT_URL = os.environ.get("BRAIN_STT_URL", "").rstrip("/")        # OpenAI-compatible speech-to-text, e.g. http://whisper:8000/v1
 STT_PC_URL = os.environ.get("BRAIN_STT_PC_URL", "").rstrip("/")  # optional, faster: one on the PC's graphics card
 STT_MODEL = os.environ.get("BRAIN_STT_MODEL", "Systran/faster-whisper-small")
@@ -3074,6 +3080,141 @@ def _due(hhmm: str, last: float | None, min_gap_h: float) -> bool:
         (last is None or dt.datetime.fromtimestamp(last).astimezone() < today_at)
 
 
+# ---------------------------------------------------------------- automatic updates (NAS)
+
+APP_DIR = Path(__file__).resolve().parent
+UPDATE_FILES = ("brain.py", "README.md", "INSTALL.md", "OBSIDIAN.md")   # plus everything in UPDATE_DIRS
+UPDATE_DIRS = ("web", "obsidian", "nas")
+
+
+def installer_needed() -> bool:
+    """True when the container settings (nas/docker-compose.yml) changed since install.sh last ran."""
+    made_from = os.environ.get("BRAIN_COMPOSE_HASH", "").strip().lower()
+    try:
+        return bool(made_from) and hashlib.sha256((APP_DIR / "nas" / "docker-compose.yml").read_bytes()).hexdigest() != made_from
+    except OSError:
+        return False
+
+
+def update_ready() -> bool:
+    """Auto-update only the copy the NAS runs from inside the vault, never a git checkout on a PC."""
+    return AUTO_UPDATE and bool(UPDATE_REPO) and APP_DIR == VAULT and not (APP_DIR / ".git").exists()
+
+
+def _update_state() -> dict:
+    row = last_job("update")
+    try:
+        return json.loads(row[1]) if row else {}
+    except ValueError:
+        return {}
+
+
+def _app_member(name: str) -> str | None:
+    """'dbfr-<sha>/brain/web/x.js' -> 'web/x.js' if it's an app file we update, else None."""
+    parts = name.split("/")
+    if len(parts) < 3 or parts[1] != "brain" or any(p in ("", ".", "..") for p in parts[2:]):
+        return None
+    relp = "/".join(parts[2:])
+    return relp if relp in UPDATE_FILES or parts[2] in UPDATE_DIRS and len(parts) > 3 else None
+
+
+def update_checks() -> list[dict]:
+    """The 'Updates' lines of `brain doctor` / the Status page (only where the brain runs from the vault, i.e. the NAS)."""
+    if APP_DIR != VAULT:
+        return []
+    out = []
+    if not AUTO_UPDATE:
+        out.append({"name": "Updates", "status": "warn", "detail": "automatic updates are off",
+                    "fix": "Add BRAIN_AUTO_UPDATE=\"1\" to the settings file (.env) and run install.sh again."})
+    else:
+        st, last, err = _update_state(), last_job("update"), worker_status().get("update_error")
+        ver = (st.get("version") or "")[:7]
+        when = f", last check {(time.time() - last[0]) / 3600:.0f} h ago" if last else ""
+        if err:
+            out.append({"name": "Updates", "status": "warn", "detail": f"automatic, but the last check failed: {err}" + (f" (still on {ver})" if ver else ""),
+                        "fix": f"The NAS needs to reach github.com. It tries again daily at {UPDATE_TIME}."})
+        else:
+            out.append({"name": "Updates", "status": "ok",
+                        "detail": f"automatic, daily at {UPDATE_TIME}" + (f": version {ver}" if ver else ": first check pending") + when})
+    if installer_needed():
+        out.append({"name": "Installer", "status": "warn", "detail": "an update changed the container settings",
+                    "fix": "Run the installer once: sudo sh install.sh (in the nas folder of your brain), and press Enter at every question."})
+    return out
+
+
+def check_update(force: bool = False, log=None) -> dict:
+    """Get the newest app from GitHub, test that it starts, then swap the changed files in.
+    Returns {"status": "current"|"updated"|"off", "version": sha, "changed": [...], "installer": bool}."""
+    import io
+    import tarfile
+    import tempfile
+    log = log or (lambda m: None)
+    if not UPDATE_REPO or not re.fullmatch(r"[\w.-]+/[\w.-]+", UPDATE_REPO):
+        return {"status": "off"}
+    state = _update_state()
+    req = urllib.request.Request(f"{UPDATE_API}/repos/{UPDATE_REPO}/commits/{urllib.parse.quote(UPDATE_BRANCH)}",
+                                 headers={"Accept": "application/vnd.github.sha", "User-Agent": "brain"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        sha = r.read(100).decode().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise RuntimeError(f"unexpected answer from GitHub: {sha[:40]!r}")
+    if sha == state.get("version") and not force:
+        hdb().execute("INSERT OR REPLACE INTO jobs VALUES('update', ?, ?)", (time.time(), json.dumps(state)))
+        return {"status": "current", "version": sha, "changed": [], "installer": installer_needed()}
+    req = urllib.request.Request(f"{UPDATE_DOWNLOAD}/{UPDATE_REPO}/tar.gz/{sha}", headers={"User-Agent": "brain"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        blob = r.read(50_000_000)
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
+        for m in tar.getmembers():
+            relp = _app_member(m.name)
+            if relp and m.isfile() and m.size < 10_000_000:
+                files[relp] = tar.extractfile(m).read()
+    if "brain.py" not in files or "web/index.html" not in files:
+        raise RuntimeError("the download doesn't look like the brain app")
+    changed = [f for f, data in sorted(files.items())
+               if not (APP_DIR / f).is_file() or (APP_DIR / f).read_bytes() != data]
+    if changed:
+        with tempfile.TemporaryDirectory() as tmp:   # the new version must start before anything is replaced
+            app, vault = Path(tmp) / "app", Path(tmp) / "vault"
+            for f, data in files.items():
+                (app / f).parent.mkdir(parents=True, exist_ok=True)
+                (app / f).write_bytes(data)
+            vault.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("BRAIN_")}
+            env.update(BRAIN_DIR=str(vault), BRAIN_QUIET_LOG="1", HOME=tmp)
+            r = subprocess.run([sys.executable, str(app / "brain.py"), "where"], env=env, cwd=tmp,
+                               capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                raise RuntimeError("the new version failed its start-up test, so nothing was changed: "
+                                   + (r.stderr or r.stdout).strip()[-300:])
+        keep = VAULT / ".brain" / "update" / "previous"            # the files we replace, in case
+        shutil.rmtree(keep, ignore_errors=True)
+        for f in changed:
+            dest = APP_DIR / f
+            if dest.is_file():
+                (keep / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, keep / f)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmpf = dest.with_name(f".{dest.name}.update")
+            tmpf.write_bytes(files[f])
+            os.replace(tmpf, dest)
+        log(f"updated to {sha[:7]}: {', '.join(changed)}")
+    installer = installer_needed()
+    state = {"version": sha, "changed": changed if changed else state.get("changed", []),
+             "updated": now().isoformat(timespec="seconds") if changed else state.get("updated")}
+    hdb().execute("INSERT OR REPLACE INTO jobs VALUES('update', ?, ?)", (time.time(), json.dumps(state)))
+    return {"status": "updated" if changed else "current", "version": sha, "changed": changed, "installer": installer}
+
+
+def _auto_update(log) -> None:
+    r = check_update(log=log)
+    worker_status(update_error="")
+    if r["status"] == "updated" and any(f == "brain.py" or f.startswith("web/") or f.startswith("obsidian/") for f in r["changed"]):
+        log("restarting to use the new version")
+        os._exit(0)   # Docker starts the brain again (restart: unless-stopped), now on the new files
+
+
 def housekeeping_worker(interval: int = 20) -> None:
     """History every 20 s, voice notes, nightly backup and pruning, Sunday digest."""
     log = lambda m: print(f"[brain] {m}", file=sys.stderr, flush=True)
@@ -3104,6 +3245,11 @@ def housekeeping_worker(interval: int = 20) -> None:
         days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
         if DIGEST_DAY in days and now().weekday() == days.index(DIGEST_DAY) and _due(DIGEST_TIME, last[0] if last else None, 24):
             run("digest", lambda: log(f"weekly digest: {make_digest()}"))
+        if update_ready():
+            last = last_job("update")
+            if _due(UPDATE_TIME, last[0] if last else None, 20):
+                hdb().execute("INSERT OR REPLACE INTO jobs VALUES('update', ?, ?)", (time.time(), json.dumps(_update_state())))
+                run("update", lambda: _auto_update(log))
         time.sleep(interval)
 
 
@@ -3649,6 +3795,10 @@ def doctor() -> list[dict]:
     """Health check: every part of the brain, with a plain-language fix for anything wrong."""
     out = []
     add = lambda name, status, detail, fix="": out.append({"name": name, "status": status, "detail": detail, "fix": fix})
+    try:
+        out.extend(update_checks())
+    except Exception:
+        pass
     # files
     try:
         INDEX.parent.mkdir(parents=True, exist_ok=True)
@@ -4206,6 +4356,8 @@ def main() -> None:
     sub.add_parser("doctor", help="check that every part of the brain works")
     s = sub.add_parser("history", help="list saved versions of a note (or restore one with --restore ID)")
     s.add_argument("path", nargs="?"); s.add_argument("--restore", type=int); s.add_argument("--deleted", action="store_true")
+    s = sub.add_parser("update", help="get the newest version from GitHub now (the NAS also does this daily)")
+    s.add_argument("--force", action="store_true", help="re-check every file even if the version looks current")
     s = sub.add_parser("backup", help="make a backup archive now")
     s.add_argument("--to", help="folder to write it to (default: $BRAIN_BACKUP_DIR)")
     sub.add_parser("digest", help="write this week's digest now")
@@ -4288,6 +4440,15 @@ def main() -> None:
         else:
             for v in list_versions(rel(safe_path(a.path))):
                 print(f"#{v['id']:<6} {dt.datetime.fromtimestamp(v['ts']):%Y-%m-%d %H:%M}  {v['event']:<8} +{v['added']} -{v['removed']}")
+    elif a.cmd == "update":
+        if APP_DIR != VAULT or (APP_DIR / ".git").exists():
+            sys.exit("This copy isn't the one the NAS runs (it's a git checkout or outside the brain folder): use git pull.")
+        r = check_update(force=a.force, log=print)
+        print(f"version {r.get('version', '?')[:7]}: " + ("updated " + ", ".join(r["changed"]) if r["status"] == "updated" else "already up to date"))
+        if r["status"] == "updated":
+            print("Restart the brain to use it:  sudo docker restart brain-server")
+        if r.get("installer"):
+            print("The container settings changed too: run install.sh once.")
     elif a.cmd == "backup":
         print(do_backup(a.to))
     elif a.cmd == "digest":
