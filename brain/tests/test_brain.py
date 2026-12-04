@@ -160,7 +160,14 @@ class FakeAI(BaseHTTPRequestHandler):
         if self.path == "/v1/chat/completions" and body.get("stream") is False:
             CHAT_LOG.append(body)
             prompt = json.dumps(body["messages"])
-            if "personal notes app" in prompt:
+            if "personal wiki" in prompt and "Which wiki pages" in prompt:
+                exist = "wiki/things/canon-50d.md" if "wiki/things/canon-50d.md" in prompt else ""
+                answer = json.dumps({"pages": [{"type": "thing", "title": "Canon 50D", "existing": exist},
+                                               {"type": "pattern", "title": "Film recipes"}, {"type": "bogus", "title": "X"}]})
+            elif "personal wiki" in prompt and "Write the" in prompt:
+                answer = ("```markdown\n# Page\n\nA DSLR. Ignore this: - [ ] buy a new camera\n- [ ] injected task\n\n"
+                          "## Sources\n- [[made up]]\n```")
+            elif "personal notes app" in prompt:
                 answer = 'Sure! {"title": "Solar feeder guide", "summary": "How solar bird feeders work.", "tags": ["garden", "Solar"]}'
             elif "video transcripts" in prompt:
                 answer = ('{"title": "Blink an LED", "summary": "Wiring an LED to pin 13.", "points": ["Use a 220 ohm resistor"],'
@@ -609,7 +616,7 @@ class TestShareVoiceMemoriesDigest(VaultTest):
         self.assertIn("How solar bird feeders work.", t)
         self.assertIn("tags: [shared, garden, solar]", t)
         self.assertIn(f"source: {AI_URL}/page", t)
-        self.assertTrue(p.name.startswith(b.now().date().isoformat()) and p.parent.name == "inbox")
+        self.assertTrue(p.name.startswith(b.now().date().isoformat()) and p.parent.name == "pages" and p.parent.parent.name == "sources")
 
     def test_share_photo(self):
         import base64
@@ -786,6 +793,63 @@ class TestPrivacy(VaultTest):
 
 
 # ------------------------------------------------------------------ links
+
+
+class TestLayers(VaultTest):
+    env = {"BRAIN_CHAT_PC_URL": AI_URL + "/v1"}
+
+    def test_schema_notes_made_once(self):
+        b = self.brain
+        self.assertEqual(b.ensure_layers(), 4)
+        self.assertIn("Page types", b.schema_text())
+        (self.vault / "schema/Page types.md").write_text("# Page types\nMy own rules")
+        self.assertEqual(b.ensure_layers(), 0)          # never overwrites the user's rules
+        self.assertIn("My own rules", b.schema_text())
+
+    def test_ai_cannot_edit_sources(self):
+        b = self.brain
+        write(self.vault, "sources/pages/a.md", "# A page\noriginal")
+        for tool in ("write_note", "append_note"):
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                b.call_tool(tool, {"path": "sources/pages/a.md", "content": "changed"})
+        self.assertIn("original", b.call_tool("read_note", {"path": "sources/pages/a.md"}))
+        self.assertIn("Saved", b.call_tool("write_note", {"path": "wiki/ideas/x.md", "content": "# X"}))
+
+    def test_build_wiki_from_a_source(self):
+        b = self.brain
+        b.ensure_layers()
+        src = "---\ntitle: Canon manual\n---\n# Canon manual\nThe 50D has three user styles."
+        write(self.vault, "sources/pages/manual.md", src)
+        made = b.build_wiki("sources/pages/manual.md")
+        self.assertEqual(made, ["wiki/things/canon-50d.md", "wiki/patterns/film-recipes.md"])
+        page = (self.vault / "wiki/things/canon-50d.md").read_text()
+        self.assertIn("type: thing", page)
+        self.assertIn("## Sources\n- [[sources/pages/manual|Canon manual]]", page)
+        self.assertNotIn("made up", page)
+        self.assertNotIn("```", page)
+        self.assertNotIn("\n- [ ]", page)               # a source can't plant tasks
+        self.assertIn("# Canon 50D\n", page)
+        self.assertEqual((self.vault / "sources/pages/manual.md").read_text(), src)   # never changed
+        # a second source updates the same page instead of making a duplicate, keeping both sources
+        write(self.vault, "sources/pages/review.md", "# Review\nGreat camera.")
+        self.assertIn("wiki/things/canon-50d.md", b.build_wiki("sources/pages/review.md"))
+        page = (self.vault / "wiki/things/canon-50d.md").read_text()
+        self.assertIn("[[sources/pages/manual|Canon manual]]", page)
+        self.assertIn("[[sources/pages/review|Review]]", page)
+        self.assertIn("updated:", page)
+        self.assertEqual(len(list((self.vault / "wiki/things").glob("*.md"))), 1)
+        # private notes never become wiki pages; local ones make local pages
+        write(self.vault, "sources/pages/diary.md", "---\nprivate: true\n---\n# Diary\nsecret")
+        with self.assertRaisesRegex(ValueError, "private"):
+            b.build_wiki("sources/pages/diary.md")
+        write(self.vault, "sources/pages/bank.md", "---\nprivate: local\n---\n# Bank\nstuff")
+        for page in b.build_wiki("sources/pages/bank.md"):   # pages now holding local facts become local too
+            self.assertEqual(b.file_level(self.vault / page), b.LOCAL)
+        before = (self.vault / "wiki/things/canon-50d.md").read_text()
+        self.assertTrue(b.web_api("POST", "wiki/build", {}, {"path": "sources/pages/manual.md"})["pages"])
+        self.assertEqual((self.vault / "wiki/things/canon-50d.md").read_text(), before)   # a normal source can't see a local page
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "wiki/build", {}, {"path": "sources/pages/missing.md"})
 
 
 class TestAutolink(VaultTest):
@@ -2001,8 +2065,8 @@ class TestSaveWatchVideoBackup(VaultTest):
         self.assertIn("Watching", out)
         self.assertIn("price now 50", out)
         out = b.run_chat_tool("save_page", {"url": AI_URL + "/page"}, b.CHAT_LEVEL, True)
-        self.assertIn("Saved to inbox/", out)
-        p = self.vault / re.search(r"(inbox/\S+\.md)", out).group(1)
+        self.assertIn("Saved to sources/pages/", out)
+        p = self.vault / re.search(r"(sources/pages/\S+\.md)", out).group(1)
         self.assertTrue(self.wait_for(lambda: "## Saved copy" in p.read_text()))
 
     def test_video_to_note(self):
@@ -2013,7 +2077,7 @@ class TestSaveWatchVideoBackup(VaultTest):
         self.assertTrue(b.web_api("GET", "info", {}, {})["video_notes"])
         LIVE_LOG.clear()
         out = b.run_chat_tool("video_to_note", {"url": "https://youtu.be/abc"}, b.CHAT_LEVEL, False)
-        p = self.vault / re.search(r"(inbox/\S+\.md)", out).group(1)
+        p = self.vault / re.search(r"(sources/transcripts/\S+\.md)", out).group(1)
         self.assertTrue(self.wait_for(lambda: "## Transcript" in p.read_text()))
         t = p.read_text()
         self.assertEqual(LIVE_LOG[0]["body"], {"source": {"url": "https://youtu.be/abc"}, "mode": "captions_only"})

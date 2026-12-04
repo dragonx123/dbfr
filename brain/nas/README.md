@@ -260,7 +260,7 @@ Good to know:
 
 ## Share to brain from your phone
 
-Shared links get the page title, an AI summary and tags, plus a **saved copy** of the page's text, so you can still read it if the site changes or disappears (untick "Keep a copy" in ✨ Capture → 🔗 Link to skip it). Text and photos are saved as they are. Everything lands in `inbox/`. In Brain Chat (🌐 on) you can also say "save this page: https://…".
+Shared links get the page title, an AI summary and tags, plus a **saved copy** of the page's text, so you can still read it if the site changes or disappears (untick "Keep a copy" in ✨ Capture → 🔗 Link to skip it). Text and photos are saved as they are and land in `inbox/`. Links kept with a saved copy go to `sources/pages/`, and video notes to `sources/transcripts/` (see **Sources, wiki and schema** below). In Brain Chat (🌐 on) you can also say "save this page: https://…".
 
 **Video notes:** with TranscriptDock added in 🔌 Connections, a YouTube, TikTok or Instagram Reel link becomes a 🎬 note with a summary, key points, flashcards (in 🎓 Study) and the transcript. It uses the video's captions (1 TranscriptDock credit), and takes a minute or two. In Brain Chat: "make notes from this video: https://…".
 
@@ -399,6 +399,18 @@ The `ollama` service runs **nomic-embed-text**, a small embedding model (~300 MB
 - RAM: about 0.5 GB while in use; the model unloads after 30 idle minutes.
 - Other languages: set `BRAIN_EMBED_MODEL=bge-m3` (bigger and slower, but multilingual). Everything is re-indexed automatically.
 
+## Sources, wiki and schema (three layers)
+
+The sidebar's **Library** groups your knowledge into three layers:
+
+1. **Sources** (`sources/`): the raw material. Saved pages, video transcripts, documents you drop in. The AI reads these but can never change them, so the original is always there.
+2. **Wiki** (`wiki/`): pages the AI writes and keeps up to date from your sources, one per subject: **Things & people** (`wiki/things`), **Ideas** (`wiki/ideas`), **Patterns & how-tos** (`wiki/patterns`) and **Summaries** (`wiki/summaries`). Each page ends with a **Sources** list linking back to where its facts came from. A new source updates the existing page instead of making a duplicate, and the old version stays in 🕘 History.
+3. **Schema** (`schema/`): the rules the AI follows when it writes the wiki: *Page types*, *Linking rules*, *Quality checklist* and *AI instructions*. They're made once with sensible defaults; edit them like any note.
+
+New sources are turned into wiki pages by themselves (with your local AI) once they've been summarised. On any source note, **Build wiki** does it on demand, and in Brain Chat you can say "build the wiki from my Canon manual note". Set `BRAIN_AUTO_WIKI="0"` to only do it when you ask.
+
+Privacy carries over: 🔒 private sources are never turned into wiki pages, and a wiki page that takes facts from a 🏠 local-only source becomes local-only too, so cloud AI never sees it.
+
 ## Automatic links (graph view)
 
 Once meaning search is running, the NAS adds a **Related** section to the end of each note, linking it to its most similar notes:
@@ -417,6 +429,7 @@ Open the vault in Obsidian → **Graph view** and you'll see clusters form aroun
 - Links update by themselves as notes are added, changed or deleted, in both directions.
 - A note edited in the last 2 minutes is skipped and done on a later pass, so it won't fight with you while you type.
 - Don't want links on a note? Add `autolink: false` to its frontmatter.
+- Two notes only link when they share a real topic (a tag, a title word, a heading or a sub-folder that's rare in your vault), or are almost the same in meaning (`BRAIN_LINK_SURE`, 0.82). Hover a note under **Related** in the web app to see what they share.
 - Too many weak links? Raise `BRAIN_LINK_MIN` (e.g. `0.7`). Too few? Lower it (e.g. `0.55`). Then run `python3 brain.py link --all` once inside the container, or just wait for new notes.
 - Undo everything: `docker exec brain-server python3 /brain/brain.py link --remove`, and set `BRAIN_AUTOLINK=0`.
 - **Only the NAS should add links.** Don't run `brain link` on your PCs, or two devices may write the same notes at once.

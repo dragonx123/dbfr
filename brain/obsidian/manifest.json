@@ -1,7 +1,7 @@
 {
   "id": "brain",
   "name": "Brain",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "minAppVersion": "1.4.0",
   "description": "Chat with your notes using your own AI, search by meaning, and see similar notes. Connects to your brain server (e.g. on your NAS).",
   "author": "you",

@@ -8,35 +8,35 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg viewBox='0 0 32 32' xmlns='http://www.w3.org/2000/svg'><rect x='.5' y='.5' width='31' height='31' rx='8.5' fill='%23fff' stroke='%237c3aed' stroke-opacity='.22'/><g id='brainHalf'><path d='M15.2 6.3c-2-1-4.6-.4-5.6 1.6-2.4.1-4 2.3-3.5 4.6-1.8 1.2-2.1 3.8-.7 5.4-.8 2.2.6 4.6 2.9 5 .6 2 2.7 3.2 4.8 2.6.8.6 1.5.8 2.1.8z' fill='%237c3aed'/><path d='M10 11c1.4.2 2.2 1.3 1.8 2.6M7.8 15.6c1.6-.4 3 .4 3.3 1.8M10.6 20.4c.3-1.4 1.6-2.2 3-1.9M13.4 9.6c.6 1.2.2 2.6-1 3.2' stroke='%23fff' stroke-width='1.3' stroke-linecap='round' fill='none' stroke-opacity='.7'/></g><use href='%23brainHalf' transform='translate(32 0) scale(-1 1)'/></svg>">
 <style>
 :root {
   --bg: #f7f7f5; --panel: #ffffff; --panel-2: #f0f0ed; --text: #1d1f23; --muted: #6b6f76;
   --border: #e3e3df; --accent: #6d5bd0; --accent-soft: #ece9fb; --danger: #c2413b; --ok: #2f8f5b;
   --code: #f2f1ee; --shadow: 0 8px 30px rgba(0,0,0,.12);
-  --f-inbox: #d08b2c; --f-notes: #6d5bd0; --f-memory: #2f8f8a; --f-journal: #c25579; --f-other: #7b8088;
+  --f-inbox: #d08b2c; --f-notes: #6d5bd0; --f-memory: #2f8f8a; --f-journal: #c25579; --f-other: #7b8088; --f-sources: #8a7a66; --f-wiki: #7c3aed; --f-schema: #c47a00;
 }
 /* Themes: no data-theme = follow the device (light, or AMOLED black when it's in dark mode).
    Picked in 🎨 Appearance: light, dark (soft grey) or black (AMOLED). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     --bg: #000000; --panel: #0b0b0c; --panel-2: #151517; --text: #e6e7ea; --muted: #949aa3;
-    --border: #232326; --accent: #9d8df5; --accent-soft: #1f1b36; --danger: #e5675f; --ok: #5cc28a;
+    --border: #232326; --accent: #9d8df5; --on-accent: #14092b; --accent-soft: #1f1b36; --danger: #e5675f; --ok: #5cc28a;
     --code: #121214; --shadow: 0 8px 30px rgba(0,0,0,.8);
-    --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
+    --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8; --f-sources: #b3a48f; --f-wiki: #a78bfa; --f-schema: #f0a830;
   }
 }
 :root[data-theme="black"] {
   --bg: #000000; --panel: #0b0b0c; --panel-2: #151517; --text: #e6e7ea; --muted: #949aa3;
-  --border: #232326; --accent: #9d8df5; --accent-soft: #1f1b36; --danger: #e5675f; --ok: #5cc28a;
+  --border: #232326; --accent: #9d8df5; --on-accent: #14092b; --accent-soft: #1f1b36; --danger: #e5675f; --ok: #5cc28a;
   --code: #121214; --shadow: 0 8px 30px rgba(0,0,0,.8);
-  --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
+  --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8; --f-sources: #b3a48f; --f-wiki: #a78bfa; --f-schema: #f0a830;
 }
 :root[data-theme="dark"] {
   --bg: #14161a; --panel: #1b1e23; --panel-2: #22262c; --text: #e6e7ea; --muted: #949aa3;
-  --border: #2c3037; --accent: #9d8df5; --accent-soft: #2b2745; --danger: #e5675f; --ok: #5cc28a;
+  --border: #2c3037; --accent: #9d8df5; --on-accent: #14092b; --accent-soft: #2b2745; --danger: #e5675f; --ok: #5cc28a;
   --code: #23272e; --shadow: 0 8px 30px rgba(0,0,0,.5);
-  --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8;
+  --f-inbox: #e2a54e; --f-notes: #9d8df5; --f-memory: #4fc1bb; --f-journal: #e07b9d; --f-other: #9aa0a8; --f-sources: #b3a48f; --f-wiki: #a78bfa; --f-schema: #f0a830;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -69,27 +69,34 @@ aside { background: var(--panel); border-right: 1px solid var(--border); overflo
 aside.right { border-right: 0; border-left: 1px solid var(--border); padding: 14px; }
 section.content { overflow-y: auto; min-height: 0; position: relative; }
 
-/* sidebar */
-.side-top { display: flex; gap: 6px; padding: 10px; position: sticky; top: 0; background: var(--panel); z-index: 1; border-bottom: 1px solid var(--border); }
-.side-top .btn { flex: 1; justify-content: center; }
-.folder { border-bottom: 1px solid var(--border); }
-.folder > summary { list-style: none; cursor: pointer; padding: 9px 12px; font-weight: 600; font-size: 13px; text-transform: capitalize; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+/* sidebar: a few shortcuts, a "More" dropdown, then folders that fold away */
+.side-nav { padding: 10px 8px 4px; }
+.side-nav a, .side-more > summary { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 14px; cursor: pointer; }
+.side-nav a:hover, .side-more > summary:hover, .folder > summary:hover, .folder .subdir > summary:hover, .note-link:hover { background: var(--panel-2); }
+.side-nav a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.side-more > summary { list-style: none; color: var(--muted); }
+.side-more > summary::-webkit-details-marker { display: none; }
+.side-more[open] > summary { color: var(--text); }
+.side-more .side-nav { padding: 0 0 4px 12px; }
+svg.ic { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+svg.chev { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); transition: transform .15s; }
+details[open] > summary > svg.chev { transform: rotate(90deg); }
+.side-label { font-size: 12px; font-weight: 600; color: var(--muted); padding: 14px 18px 4px; }
+.side-folders { padding: 0 8px 16px; }
+.folder > summary { list-style: none; cursor: pointer; padding: 7px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 8px; color: var(--text); }
 .folder > summary::-webkit-details-marker { display: none; }
-.folder > summary .dot { width: 9px; height: 9px; border-radius: 50%; }
-.folder > summary .count { margin-left: auto; font-weight: 500; font-size: 12px; }
-.note-link { display: flex; align-items: center; gap: 6px; padding: 5px 12px 5px calc(29px + var(--depth, 0) * 14px); color: var(--text); text-decoration: none; font-size: 14px; border-left: 3px solid transparent; }
+.folder > summary .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.folder > summary .nm { text-transform: capitalize; }
+.folder > summary .count, .folder .subdir > summary .count { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--muted); }
+.folder .kids { margin: 1px 0 4px 16px; padding-left: 6px; border-left: 1px solid var(--border); }
+.folder .subdir > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; font-size: 13.5px; color: var(--text); }
+.folder .subdir > summary::-webkit-details-marker { display: none; }
+.note-link { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px; color: var(--text); text-decoration: none; font-size: 13.5px; }
 .note-link .nt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note-link .lvl { flex: none; font-size: 11px; opacity: .55; }
-.note-link:hover { background: var(--panel-2); }
-.folder .subdir > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 5px 12px 5px calc(26px + var(--depth, 0) * 14px); font-size: 13.5px; color: var(--text); }
-.folder .subdir > summary::-webkit-details-marker { display: none; }
-.folder .subdir > summary:hover { background: var(--panel-2); }
-.folder .subdir > summary .chev { width: 10px; font-size: 9px; color: var(--muted); transition: transform .15s; }
-.folder .subdir[open] > summary .chev { transform: rotate(90deg); }
-.folder .subdir > summary .count { margin-left: auto; font-size: 12px; color: var(--muted); }
-.folder .subdir > summary .nt { text-transform: capitalize; }
-.folder > summary .ficon { font-size: 13px; }
-.note-link.current { background: var(--accent-soft); border-left-color: var(--accent); }
+.note-link.current { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.conn .why { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.layer-pill { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; white-space: nowrap; background: color-mix(in srgb, var(--lc) 14%, transparent); color: var(--lc); }
 
 /* note */
 .note { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; position: relative; }
@@ -292,12 +299,6 @@ textarea.field { min-height: 130px; resize: vertical; }
 .due.today { background: var(--accent-soft); color: var(--accent); }
 .group-h { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 4px; }
 .resurface { border-left: 3px solid var(--accent); }
-.side-links { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-.side-links a { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px 7px; border-radius: 9px;
-  font-size: 11.5px; color: var(--muted); text-decoration: none; white-space: nowrap; min-width: 0; }
-.side-links a .ic { font-size: 19px; line-height: 1; }
-.side-links a:hover, .side-links a.on { background: var(--panel-2); color: var(--text); }
-.side-links a.on { box-shadow: inset 0 0 0 1px var(--border); }
 .check { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .check:last-child { border-bottom: 0; }
 .check .ic { font-size: 16px; line-height: 1.4; width: 20px; text-align: center; flex: none; }
@@ -468,7 +469,7 @@ const S = {
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const folderOf = p => p.includes("/") ? p.split("/")[0] : "";
-const folderColor = f => `var(--f-${["inbox", "notes", "memory", "journal"].includes(f) ? f : "other"})`;
+const folderColor = f => `var(--f-${["inbox", "notes", "memory", "journal", "sources", "wiki", "schema"].includes(f) ? f : "other"})`;
 const titleOf = p => (S.notes.find(n => n.path === p) || {}).title || p.split("/").pop().replace(/\.md$/, "");
 const noteHref = p => "#note=" + encodeURIComponent(p);
 const LEVELS = [["normal", "🌐 Normal: you and any AI"], ["local", "🏠 Local AI only"], ["private", "🔒 Private: only you"]];
@@ -495,6 +496,11 @@ const ICON = {
   bolt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
   chat: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg>',
   send: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  today: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>',
+  tasks: '<svg class="ic" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8 12 3 3 5-6"/></svg>',
+  study: '<svg class="ic" viewBox="0 0 24 24"><path d="M2.5 9 12 4.5 21.5 9 12 13.5z"/><path d="M6.5 11v5c3 2.4 8 2.4 11 0v-5M21.5 9v5"/></svg>',
+  more: '<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
+  chev: '<svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
   home: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 11 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
 };
 
@@ -646,13 +652,14 @@ function shell() {
   <div class="app">
     <header>
       <button class="btn ghost icon-btn only-mobile" id="menuBtn" aria-label="Notes">${ICON.menu}</button>
-      <a class="logo" href="#" style="color:inherit;text-decoration:none">🧠 <span class="hide-mobile">Brain</span></a>
-      <form class="search" id="searchForm" role="search">${ICON.search}<input id="searchBox" type="search" placeholder="Search your brain…" autocomplete="off"></form>
+      <a class="logo" href="#" style="color:inherit;text-decoration:none"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect x=".5" y=".5" width="31" height="31" rx="8.5" fill="#fff" stroke="#7c3aed" stroke-opacity=".22"/><g id="brainHalf"><path d="M15.2 6.3c-2-1-4.6-.4-5.6 1.6-2.4.1-4 2.3-3.5 4.6-1.8 1.2-2.1 3.8-.7 5.4-.8 2.2.6 4.6 2.9 5 .6 2 2.7 3.2 4.8 2.6.8.6 1.5.8 2.1.8z" fill="#7c3aed"/><path d="M10 11c1.4.2 2.2 1.3 1.8 2.6M7.8 15.6c1.6-.4 3 .4 3.3 1.8M10.6 20.4c.3-1.4 1.6-2.2 3-1.9M13.4 9.6c.6 1.2.2 2.6-1 3.2" stroke="#fff" stroke-width="1.3" stroke-linecap="round" fill="none" stroke-opacity=".7"/></g><use href="#brainHalf" transform="translate(32 0) scale(-1 1)"/></svg><span class="hide-mobile">Brain</span></a>
+      <form class="search" id="searchForm" role="search">${ICON.search}<input id="searchBox" type="search" placeholder="Search your notes…" autocomplete="off"></form>
       <div class="spacer hide-mobile"></div>
       <button class="btn ghost icon-btn hide-mobile" id="homeBtn" title="Home">${ICON.home}</button>
       <button class="btn ghost" id="chatBtn" title="Chat with your brain">${ICON.chat}<span class="hide-mobile">Chat</span></button>
       <button class="btn ghost" id="graphBtn" title="Graph">${ICON.graph}<span class="hide-mobile">Graph</span></button>
-      <button class="btn primary" id="captureBtn" title="Quick capture (Ctrl+K)">${ICON.bolt}<span class="hide-mobile">Capture</span></button>
+      <button class="btn ghost" id="captureBtn" title="Quick capture (Ctrl+K)">${ICON.bolt}<span class="hide-mobile">Capture</span></button>
+      <button class="btn primary" id="newBtn" title="New note">${ICON.plus}<span class="hide-mobile">New</span></button>
     </header>
     <div class="main" id="main">
       <aside class="left" id="left"></aside>
@@ -667,13 +674,18 @@ function shell() {
   $("#chatBtn").onclick = () => go("#chat");
   $("#homeBtn").onclick = () => go("#");
   $("#captureBtn").onclick = () => capture();
+  $("#newBtn").onclick = () => newNote();
   $("#menuBtn").onclick = () => { $("#left").classList.toggle("open"); $("#scrim").classList.toggle("open"); };
   $("#scrim").onclick = closeDrawer;
 }
 function closeDrawer() { $("#left")?.classList.remove("open"); $("#scrim")?.classList.remove("open"); }
 function go(hash) { if (location.hash === hash || (hash === "#" && !location.hash)) route(); else location.hash = hash; }
 
-const FOLDER_ICON = { inbox: "📥", notes: "📝", memory: "🧠", journal: "📔", projects: "🛠", private: "🔒", attachments: "📎" };
+const LAYERS = ["sources", "wiki", "schema"];
+const LAYER_INFO = { sources: ["Source", "the AI reads it but never changes it"], wiki: ["Wiki page", "written and kept up to date by the AI"],
+                     schema: ["Schema", "rules the AI follows when it writes the wiki"] };
+const DIR_NAME = { things: "Things & people", ideas: "Ideas", patterns: "Patterns & how-tos", summaries: "Summaries",
+                   pages: "Saved pages", transcripts: "Transcripts", documents: "Documents" };
 function sideTitle(n, folder) {
   let t = n.title.replace(/\s*https?:\/\/\S+/g, "").trim() || n.title.replace(/^https?:\/\/(www\.)?/, "");
   // inside "guides", "Guide - Update the Brain" reads as just "Update the Brain"
@@ -682,7 +694,7 @@ function sideTitle(n, folder) {
   if (m && word && m[1].toLowerCase().replace(/s$/, "") === word.toLowerCase()) t = m[2];
   return t;
 }
-function sideTree(notes, top, open) {  // a folder's notes, with its subfolders as smaller folders inside it
+function sideTree(notes, top, open) {  // a folder's notes, with its subfolders as dropdowns inside it
   const tree = { dirs: {}, notes: [] };
   for (const n of notes) {
     const parts = n.path.split("/").slice(top === "(root)" ? 0 : 1, -1);
@@ -691,17 +703,18 @@ function sideTree(notes, top, open) {  // a folder's notes, with its subfolders 
     node.notes.push(n);
   }
   const count = node => node.notes.length + Object.values(node.dirs).reduce((a, d) => a + count(d), 0);
-  const hasCurrent = (node, path) => S.current && S.current.path.startsWith(path + "/");
+  const hasCurrent = path => S.current && S.current.path.startsWith(path + "/");
   const draw = (node, path, depth, name) => {
     const dirs = Object.keys(node.dirs).sort((a, b) => a.localeCompare(b));
     const sorted = node.notes.slice().sort((a, b) => top === "journal" ? b.path.localeCompare(a.path)
-      : depth > 0 ? sideTitle(a, name).localeCompare(sideTitle(b, name)) : b.mtime - a.mtime);
+      : depth > 0 || LAYERS.includes(top) ? sideTitle(a, name).localeCompare(sideTitle(b, name)) : b.mtime - a.mtime);
     return dirs.map(d => {
       const p = path + "/" + d, key = "dir:" + p;
-      return `<details class="subdir" data-f="${esc(key)}" ${open[key] || hasCurrent(node.dirs[d], p) ? "open" : ""}>
-        <summary style="--depth:${depth}"><span class="chev">▶</span>📁 <span class="nt">${esc(d.replace(/[-_]/g, " "))}</span><span class="count">${count(node.dirs[d])}</span></summary>
-        ${draw(node.dirs[d], p, depth + 1, d)}</details>`;
-    }).join("") + sorted.map(n => `<a class="note-link ${S.current?.path === n.path ? "current" : ""}" style="--depth:${depth}" href="${noteHref(n.path)}" title="${esc(n.title)}">
+      const label = DIR_NAME[d.toLowerCase()] || d.replace(/[-_]/g, " ").replace(/^./, c => c.toUpperCase());
+      return `<details class="subdir" data-f="${esc(key)}" ${open[key] || hasCurrent(p) ? "open" : ""}>
+        <summary>${ICON.chev}<span class="nt">${esc(label)}</span><span class="count">${count(node.dirs[d])}</span></summary>
+        <div class="kids">${draw(node.dirs[d], p, depth + 1, d)}</div></details>`;
+    }).join("") + sorted.map(n => `<a class="note-link ${S.current?.path === n.path ? "current" : ""}" href="${noteHref(n.path)}" title="${esc(n.title)}">
         <span class="nt">${esc(sideTitle(n, name))}</span>${n.level ? `<span class="lvl" title="${n.level === 2 ? "Private: only you" : "Local AI only"}">${n.level === 2 ? "🔒" : "🏠"}</span>` : ""}</a>`).join("");
   };
   return draw(tree, top, 0, top);
@@ -709,21 +722,27 @@ function sideTree(notes, top, open) {  // a folder's notes, with its subfolders 
 function renderSidebar() {
   const groups = {};
   S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
-  const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f)).sort()];
-  const open = JSON.parse(store.get("brain.open") || '{"inbox":true,"notes":true,"memory":false,"journal":false}');
-  $("#left").innerHTML = `<div class="side-top"><button class="btn" id="newBtn">${ICON.plus} New note</button><a class="btn" href="#tasks" style="text-decoration:none">☑ Tasks</a></div>
-    <div class="side-links">${[
-      ["#", "🏠", "Today", S.view === "home"], ["#review", "📅", "Week", S.view === "review"],
-      ["#study", "🎓", "Study", S.view === "study" || S.view === "studying"], ["#status", "⚙️", "Status", S.view === "status"],
-      ["#deleted", "🗑️", "Deleted", S.view === "deleted", "Recently deleted notes"], ["#import", "📥", "Import", S.view === "import", "Import notes"],
-      ["#connections", "🔌", "Connect", S.view === "connections", "Connections: live data, your APIs, watched pages"], ["#look", "🎨", "Look", false, "Appearance: theme and colour"],
-    ].map(([h, ic, label, on, title]) => `<a href="${h}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}><span class="ic">${ic}</span>${label}</a>`).join("")}</div>` +
-    order.filter(f => groups[f]).map(f => `
-      <details class="folder" data-f="${esc(f)}" ${open[f] !== false ? "open" : ""}>
-        <summary>${FOLDER_ICON[f] ? `<span class="ficon">${FOLDER_ICON[f]}</span>` : `<span class="dot" style="background:${folderColor(f)}"></span>`}${esc(f === "(root)" ? "Other" : f)}<span class="count">${groups[f].length}</span></summary>
-        ${sideTree(groups[f], f, open)}
-      </details>`).join("");
-  $("#newBtn").onclick = () => newNote();
+  const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f) && !LAYERS.includes(f)).sort()];
+  const open = JSON.parse(store.get("brain.open") || '{"inbox":true}');
+  const v = S.view;
+  const link = (h, ic, label, on, title) => `<a href="${h}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}>${ic}${label}</a>`;
+  const folder = f => `
+      <details class="folder" data-f="${esc(f)}" ${open[f] || (S.current && folderOf(S.current.path) === f) ? "open" : ""}>
+        <summary>${ICON.chev}<span class="dot" style="background:${folderColor(f)}"></span><span class="nm">${esc(f === "(root)" ? "Other" : f)}</span><span class="count">${groups[f].length}</span></summary>
+        <div class="kids">${sideTree(groups[f], f, open)}</div>
+      </details>`;
+  const layers = LAYERS.filter(f => groups[f]);
+  $("#left").innerHTML = `<nav class="side-nav">
+      ${link("#", ICON.today, "Today", v === "home")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}
+    </nav>
+    <details class="side-more" data-f="more" ${open.more || ["review", "status", "deleted", "import", "connections"].includes(v) ? "open" : ""}>
+      <summary>${ICON.more}More</summary>
+      <nav class="side-nav">${[["#review", "Week review", "review"], ["#status", "Status", "status"], ["#connections", "Connections & APIs", "connections"],
+        ["#import", "Import", "import"], ["#deleted", "Recently deleted", "deleted"], ["#look", "Appearance", ""]].map(([h, l, name]) => link(h, "", l, name && v === name)).join("")}</nav>
+    </details>
+    ${layers.length ? `<div class="side-label">Library</div><div class="side-folders">${layers.map(folder).join("")}</div>` : ""}
+    <div class="side-label">Folders</div>
+    <div class="side-folders">${order.filter(f => groups[f]).map(folder).join("")}</div>`;
   $("#left a[href='#look']").onclick = e => { e.preventDefault(); closeDrawer(); showLook(); };
   $("#left").querySelectorAll("details").forEach(d => d.addEventListener("toggle", () => {
     const o = JSON.parse(store.get("brain.open") || "{}"); o[d.dataset.f] = d.open; store.set("brain.open", JSON.stringify(o));
@@ -871,6 +890,7 @@ function renderNote(conflict) {
     ${conflict ? `<div class="banner"><b>Changed on another device.</b><span style="flex:1">Your edits are still in the editor.</span>
       <button class="btn" id="takeTheirs">Load their version</button><button class="btn danger" id="keepMine">Overwrite with mine</button></div>` : ""}
     <div class="note-bar">
+      ${LAYER_INFO[folderOf(n.path)] ? `<span class="layer-pill" style="--lc:${folderColor(folderOf(n.path))}" title="${LAYER_INFO[folderOf(n.path)][1]}">${LAYER_INFO[folderOf(n.path)][0]}</span>` : ""}
       <span class="path" title="${esc(n.path)}">${esc(n.path)}</span>
       <span class="status" id="status"></span>
       ${S.editing ? `<label class="btn" title="Add a picture or file (or paste / drag it into the text)">📎<input type="file" id="attachIn" accept="image/*,audio/*,application/pdf" multiple hidden></label><button class="btn" id="cancelBtn">Done</button><button class="btn primary" id="saveBtn">Save</button>`
@@ -878,6 +898,7 @@ function renderNote(conflict) {
                      <select class="move" id="moveSel" title="Move to another folder"><option value="">📁 Move…</option></select>
                      <button class="btn" id="histBtn" title="Version history">🕘</button>
                      <button class="btn" id="studyBtn" title="Study this note: flashcards or a quiz">🎓</button>
+                     ${folderOf(n.path) === "sources" && n.level < 2 && S.info.chat ? `<button class="btn" id="wikiBtn" title="Create or update the wiki pages about this source">Build wiki</button>` : ""}
                      <button class="btn" id="editBtn">Edit</button>`}
       <button class="btn ghost danger" id="delBtn" title="Move to trash">Delete</button>
     </div>
@@ -920,6 +941,17 @@ function renderNote(conflict) {
     $("#cancelBtn").onclick = async () => { if (S.dirty && !confirm("Discard unsaved changes?")) return; S.editing = false; S.dirty = false; renderNote(); loadConnections(n.path); };
   } else {
     $("#editBtn").onclick = () => { S.editing = true; renderNote(); };
+    if ($("#wikiBtn")) $("#wikiBtn").onclick = async () => {
+      const b = $("#wikiBtn"); b.disabled = true; b.textContent = "Building…";
+      try {
+        const { pages } = await api("POST", "wiki/build", { path: n.path });
+        await loadNotes();
+        if (S.current?.path === n.path) renderSidebar();
+        toast(pages.length ? `Wiki: ${pages.length} page${pages.length > 1 ? "s" : ""} written` : "Nothing in this source for the wiki");
+        if (pages[0]) go(noteHref(pages[0]));
+      } catch (e) { if (e.message !== "auth") toast("Couldn't build the wiki: " + e.message); }
+      finally { if (b.isConnected) { b.disabled = false; b.textContent = "Build wiki"; } }
+    };
     loadAttachments($("#content"));
     $("#histBtn").onclick = () => showHistory(n.path);
     $("#studyBtn").onclick = () => modal(`<h3>🎓 Study “${esc(n.title)}”</h3><div class="row" style="justify-content:flex-start;flex-wrap:wrap">
@@ -1062,11 +1094,11 @@ async function loadConnections(path) {
   const list = (items, score, none = "None yet") => items.length ? items.map(it => {
     const p = typeof it === "string" ? it : it.path;
     if (p.startsWith("(missing)")) return `<div class="conn" style="color:var(--muted)"><span class="t">${esc(p.slice(10))}</span><span class="s">missing</span></div>`;
-    return `<a class="conn" href="${noteHref(p)}"${it.why?.length ? ` title="Both about: ${esc(it.why.join(", "))}"` : ""}><span class="dot" style="width:8px;height:8px;border-radius:50%;background:${folderColor(folderOf(p))};flex:none"></span><span class="t">${esc(titleOf(p))}</span>${score && it.score != null ? `<span class="s">${Math.round(it.score * 100)}%</span>` : ""}</a>`;
+    return `<a class="conn" href="${noteHref(p)}"><span class="dot" style="width:8px;height:8px;border-radius:50%;background:${folderColor(folderOf(p))};flex:none"></span><span class="t">${esc(titleOf(p))}${it.why?.length ? `<small class="why">both about ${esc(it.why.join(", "))}</small>` : ""}</span>${score && it.score != null ? `<span class="s">${Math.round(it.score * 100)}%</span>` : ""}</a>`;
   }).join("") : `<div class="empty">${none}</div>`;
   const html = `<h3>Connections</h3><div class="mini-graph"><canvas aria-label="This note's connections"></canvas><a class="glass" href="#graph=${encodeURIComponent(path)}">Open graph ↗</a></div>
     <h3>Links to</h3>${list(c.links_to)}<h3>Linked from</h3>${list(c.linked_from)}
-    <h3>Similar</h3>${S.info.meaning ? list(c.similar.slice(0, 6), true, "No closely related notes yet") : `<div class="empty">Turn on meaning search to see similar notes</div>`}`;
+    <h3>Related</h3>${S.info.meaning ? list(c.similar.slice(0, 6), true, "No closely related notes yet") : `<div class="empty">Turn on meaning search to see similar notes</div>`}`;
   box.innerHTML = html;
   const mc = $("#mobileConn"); if (mc) mc.innerHTML = html;
   miniGraph(path);
@@ -2464,7 +2496,7 @@ async function sendChat() {
             exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
             wikipedia: `📚 Looked up “${esc(a.query || "")}” on Wikipedia`, anime_info: `🎌 Looked up ${a.kind === "season" ? "this season's anime" : "“" + esc(a.query || "") + "” on MyAnimeList"}`, sun_times: `🌅 Checked sun times${a.place ? " for " + esc(a.place) : ""}${a.date ? " on " + esc(a.date) : ""}`, define_word: `📖 Looked up “${esc(a.word || "")}”`,
             call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}`,
-            save_page: `💾 Saved ${esc(a.url || "a page")}`, watch_page: `👁 Watching ${esc(a.url || "a page")}`,
+            save_page: `💾 Saved ${esc(a.url || "a page")}`, build_wiki: `📚 Built wiki pages from ${esc(a.path || "a source")}`, watch_page: `👁 Watching ${esc(a.url || "a page")}`,
             video_to_note: `🎬 Making notes from ${esc(a.url || "a video")}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
