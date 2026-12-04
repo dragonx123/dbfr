@@ -80,6 +80,9 @@ CHATS_DIR = Path(os.environ.get("BRAIN_CHATS_DIR", VAULT / ".brain" / "chats")).
 # Live data for Brain Chat (🔌 Connections). Free services that need no key; overridable for testing.
 WEATHER_URL = os.environ.get("BRAIN_WEATHER_URL", "https://api.open-meteo.com").rstrip("/")
 GEOCODE_URL = os.environ.get("BRAIN_GEOCODE_URL", "https://geocoding-api.open-meteo.com").rstrip("/")
+WIKI_URL = os.environ.get("BRAIN_WIKI_URL", "https://{lang}.wikipedia.org").rstrip("/")
+JIKAN_URL = os.environ.get("BRAIN_JIKAN_URL", "https://api.jikan.moe").rstrip("/")
+DICT_URL = os.environ.get("BRAIN_DICT_URL", "https://api.dictionaryapi.dev").rstrip("/")
 FX_URL = os.environ.get("BRAIN_FX_URL", "https://api.frankfurter.app").rstrip("/")
 CRYPTO_URL = os.environ.get("BRAIN_CRYPTO_URL", "https://api.coingecko.com").rstrip("/")
 CONN_FILE = VAULT / ".brain" / "connections.json"   # your API keys: on the NAS only, never synced
@@ -3473,6 +3476,147 @@ def crypto_price(coins: str, currency: str = "usd") -> str:
     return "\n".join(out) or f"No prices found for {coins}. Use CoinGecko ids like bitcoin, ethereum, solana."
 
 
+def _clip(text, n: int) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0] + "…"
+
+
+def wikipedia(query: str, lang: str = "en") -> str:
+    """The Wikipedia summary of the best match, plus the other close matches."""
+    lang = lang.strip().lower() if re.fullmatch(r"[a-z]{2,3}", (lang or "").strip().lower()) else "en"
+    base = WIKI_URL.replace("{lang}", lang)
+    found = get_json(base + "/w/rest.php/v1/search/page?" + urllib.parse.urlencode({"q": query[:200], "limit": 4}))
+    pages = (found or {}).get("pages") or []
+    if not pages:
+        return f"Wikipedia has no page matching {query!r}."
+    key = pages[0].get("key") or pages[0]["title"].replace(" ", "_")
+    d = get_json(base + "/api/rest_v1/page/summary/" + urllib.parse.quote(key, safe=""))
+    url = ((d.get("content_urls") or {}).get("desktop") or {}).get("page") or f"{base}/wiki/{urllib.parse.quote(key)}"
+    out = [f"Wikipedia: {d.get('title', pages[0]['title'])}" + (f" ({d['description']})" if d.get("description") else ""),
+           _clip(d.get("extract"), 1500), f"Source: {url}"]
+    others = [p["title"] for p in pages[1:]]
+    if others:
+        out.append("Other matches: " + "; ".join(others))
+    return "\n".join(out)
+
+
+def anime_info(query: str = "", kind: str = "anime") -> str:
+    """MyAnimeList data through Jikan: anime, manga, characters, or what's airing this season."""
+    kind = kind if kind in ("anime", "manga", "character", "season") else "anime"
+    if kind == "season":
+        d = get_json(JIKAN_URL + "/v4/seasons/now?limit=15")
+        rows = [f"- {a.get('title_english') or a.get('title')} ({a.get('type')}, score {a.get('score') or '–'})" for a in d.get("data", [])]
+        return "Airing this season (MyAnimeList):\n" + "\n".join(rows) if rows else "Couldn't get this season's anime."
+    if not query.strip():
+        return "Say what to look up."
+    if kind == "character":
+        hits = get_json(JIKAN_URL + "/v4/characters?" + urllib.parse.urlencode({"q": query[:100], "limit": 3, "order_by": "favorites", "sort": "desc"})).get("data", [])
+        if not hits:
+            return f"No character called {query!r} on MyAnimeList."
+        c = get_json(JIKAN_URL + f"/v4/characters/{int(hits[0]['mal_id'])}/full").get("data", hits[0])
+        shows = [x.get("anime", {}).get("title") for x in (c.get("anime") or [])[:6]]
+        out = [f"{c.get('name')}" + (f" ({', '.join(c['nicknames'][:3])})" if c.get("nicknames") else ""),
+               _clip(c.get("about"), 1200)]
+        if shows:
+            out.append("Appears in: " + "; ".join(x for x in shows if x))
+        out.append(f"Source: {c.get('url')}")
+        if len(hits) > 1:
+            out.append("Other matches: " + "; ".join(h.get("name", "") for h in hits[1:]))
+        return "\n".join(x for x in out if x)
+    hits = get_json(JIKAN_URL + f"/v4/{kind}?" + urllib.parse.urlencode({"q": query[:100], "limit": 3, "order_by": "members", "sort": "desc"})).get("data", [])
+    if not hits:
+        return f"No {kind} called {query!r} on MyAnimeList."
+    out = []
+    for a in hits[:3]:
+        size = f"{a.get('episodes') or '?'} episodes" if kind == "anime" else f"{a.get('chapters') or '?'} chapters"
+        out.append(f"{a.get('title_english') or a.get('title')} ({a.get('type')}, {size}, {a.get('status')}, "
+                   f"{(a.get('aired') or a.get('published') or {}).get('string', '')}), score {a.get('score') or '–'}, "
+                   f"genres: {', '.join(g['name'] for g in a.get('genres', []))}\n  {_clip(a.get('synopsis'), 500)}\n  {a.get('url')}")
+    return f"MyAnimeList {kind} results:\n" + "\n".join(out)
+
+
+def define_word(word: str) -> str:
+    """Meanings, pronunciation and examples of an English word."""
+    w = word.strip().lower()[:60]
+    try:
+        d = get_json(DICT_URL + "/api/v2/entries/en/" + urllib.parse.quote(w))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return f"No dictionary entry for {word!r}. Check the spelling."
+        raise
+    if not isinstance(d, list) or not d:
+        return f"No dictionary entry for {word!r}."
+    e = d[0]
+    out = [f"{e.get('word', w)}" + (f" {e['phonetic']}" if e.get("phonetic") else "")]
+    for m in [m for entry in d for m in entry.get("meanings", [])][:4]:
+        for df in m.get("definitions", [])[:2]:
+            out.append(f"- ({m.get('partOfSpeech')}) {df.get('definition')}" + (f' e.g. "{df["example"]}"' if df.get("example") else ""))
+        if m.get("synonyms"):
+            out.append(f"  synonyms: {', '.join(m['synonyms'][:5])}")
+    return "\n".join(out)
+
+
+def _sun_elevation(lat: float, lon: float, t: dt.datetime) -> float:
+    """The sun's height above the horizon in degrees (good to a few minutes of time)."""
+    import math
+    n = t.timestamp() / 86400 + 2440587.5 - 2451545.0
+    g = math.radians((357.528 + 0.9856003 * n) % 360)
+    lam = math.radians((280.460 + 0.9856474 * n + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g)) % 360)
+    eps = math.radians(23.439 - 0.0000004 * n)
+    ra = math.atan2(math.cos(eps) * math.sin(lam), math.cos(lam))
+    dec = math.asin(math.sin(eps) * math.sin(lam))
+    ha = math.radians(((18.697374558 + 24.06570982441908 * n) % 24) * 15 + lon) - ra
+    la = math.radians(lat)
+    return math.degrees(math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha)))
+
+
+def sun_times(place: str = "", date: str = "") -> str:
+    """Sunrise, sunset, golden hour (sun from -4° to 6°) and blue hour (-6° to -4°) for a place and day, in local time."""
+    c = load_conn()
+    loc = geocode(place) if place.strip() else c["location"]
+    if not loc:
+        return "No home location is set. Ask the user for a place, or they can set one in 🔌 Connections."
+    # Open-Meteo tells us the place's time zone; the sun's position is worked out here, so any date works
+    d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode({"latitude": loc["lat"], "longitude": loc["lon"],
+                 "timezone": "auto", "daily": "sunrise", "forecast_days": 1}))
+    offset = dt.timedelta(seconds=int(d.get("utc_offset_seconds") or 0))
+    try:
+        day = dt.date.fromisoformat(date.strip()) if (date or "").strip() else (dt.datetime.now(dt.timezone.utc) + offset).date()
+    except ValueError:
+        return f"Couldn't read the date {date!r}: use YYYY-MM-DD."
+    start = dt.datetime(day.year, day.month, day.day, tzinfo=dt.timezone.utc) - offset   # local midnight, in UTC
+    elev = [_sun_elevation(loc["lat"], loc["lon"], start + dt.timedelta(minutes=m)) for m in range(0, 1441)]
+    hhmm = lambda m: (start + offset + dt.timedelta(minutes=m)).strftime("%H:%M")
+    def windows(lo, hi):   # stretches of the day with the sun between lo and hi degrees
+        out, begin = [], None
+        for m, e in enumerate(elev):
+            inside = lo <= e < hi
+            if inside and begin is None:
+                begin = m
+            if (not inside or m == 1440) and begin is not None:
+                out.append((begin, m)); begin = None
+        return out
+    noon = max(range(1441), key=lambda m: elev[m])
+    def describe(lo, hi):
+        ws = windows(lo, hi)
+        return ", ".join(f"{hhmm(a)}–{hhmm(b)}" + (" (morning)" if b <= noon else " (evening)" if a >= noon else "") for a, b in ws) or "none"
+    up = windows(-0.833, 91)
+    if not up:
+        sun = "the sun doesn't rise today (polar night)"
+    elif up == [(0, 1440)]:
+        sun = "the sun doesn't set today (midnight sun)"
+    else:
+        sun = "; ".join(f"sunrise {hhmm(a)}" * (a > 0) + ", " * (a > 0 and b < 1440) + f"sunset {hhmm(b)}" * (b < 1440) for a, b in up)
+    soon = abs((day - (dt.datetime.now(dt.timezone.utc) + offset).date()).days) <= 30
+    return "\n".join([
+        f"Sun for {loc['name']} on {day:%A %d %B %Y} (local time):",
+        sun[0].upper() + sun[1:],
+        f"Golden hour: {describe(-4, 6)}",
+        f"Blue hour: {describe(-6, -4)}",
+        "(Golden hour: sun between 4° below and 6° above the horizon. Blue hour: 6° to 4° below. Times are about ±3 min"
+        + ("" if soon else ", in today's time zone: a daylight-saving change before that date shifts them an hour") + ".)"])
+
+
 def call_api(name: str, path: str = "", params: dict | None = None) -> str:
     """GET from one of the user's own APIs, with its key added. Only under the base address they saved."""
     a = next((x for x in load_conn()["apis"] if x["id"] == name or x["name"].lower() == str(name).lower()), None)
@@ -3513,6 +3657,22 @@ def live_tools() -> list[dict]:
          "inputSchema": {"type": "object", "properties": {"base": {"type": "string", "description": "3-letter code, e.g. USD"},
                                                            "to": {"type": "string", "description": "one or more codes, comma separated"},
                                                            "amount": {"type": "number"}}, "required": ["base", "to"]}},
+        {"name": "wikipedia", "description": "Look something up on Wikipedia: people, places, history, science, "
+                                             "characters from shows and games. Use it for facts instead of guessing.",
+         "inputSchema": {"type": "object", "properties": {"query": {"type": "string"},
+                                                           "lang": {"type": "string", "description": "Wikipedia language, default en"}},
+                         "required": ["query"]}},
+        {"name": "anime_info", "description": "Anime and manga facts from MyAnimeList: a show, a manga, a character "
+                                              "(who they are, which shows), or what's airing this season.",
+         "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "title or character name"},
+                                                           "kind": {"type": "string", "enum": ["anime", "manga", "character", "season"]}},
+                         "required": ["kind"]}},
+        {"name": "sun_times", "description": "Sunrise, sunset, golden hour and blue hour for photography, for a place and day "
+                                             "(leave place empty for the user's home" + ("" if c["location"] else ", not set yet") + ").",
+         "inputSchema": {"type": "object", "properties": {"place": {"type": "string"},
+                                                           "date": {"type": "string", "description": "YYYY-MM-DD, default today"}}}},
+        {"name": "define_word", "description": "Dictionary: meanings, pronunciation, examples and synonyms of an English word.",
+         "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"]}},
         {"name": "crypto_price", "description": "Live cryptocurrency prices and 24 h change.",
          "inputSchema": {"type": "object", "properties": {"coins": {"type": "string", "description": "CoinGecko ids, e.g. bitcoin,ethereum"},
                                                            "currency": {"type": "string", "description": "e.g. usd, eur"}}, "required": ["coins"]}},
@@ -3536,6 +3696,14 @@ def run_live_tool(name: str, a: dict) -> str:
             return exchange_rate(str(a["base"]), str(a["to"]), float(a.get("amount") or 1))
         if name == "crypto_price":
             return crypto_price(str(a["coins"]), str(a.get("currency") or "usd"))
+        if name == "wikipedia":
+            return wikipedia(str(a["query"]), str(a.get("lang") or "en"))
+        if name == "anime_info":
+            return anime_info(str(a.get("query") or ""), str(a.get("kind") or "anime"))
+        if name == "sun_times":
+            return sun_times(str(a.get("place") or ""), str(a.get("date") or ""))
+        if name == "define_word":
+            return define_word(str(a["word"]))
         if name == "call_api":
             return call_api(str(a["name"]), str(a.get("path") or ""), a.get("params") if isinstance(a.get("params"), dict) else None)
     except (urllib.error.URLError, TimeoutError, OSError) as e:
@@ -3980,7 +4148,7 @@ def doctor() -> list[dict]:
     lc = load_conn()
     if lc["live"]:
         add("Live data", "ok", "weather" + (f" (home: {lc['location']['name']})" if lc["location"] else " (no home set)")
-            + ", currency, crypto" + (f", {len(lc['apis'])} of your own API{'s' if len(lc['apis']) != 1 else ''}" if lc["apis"] else ""),
+            + ", currency, crypto, Wikipedia, anime, sun times, dictionary" + (f", {len(lc['apis'])} of your own API{'s' if len(lc['apis']) != 1 else ''}" if lc["apis"] else ""),
             "" if lc["location"] else "Set your home in 🔌 Connections for weather and the briefing.")
     else:
         add("Live data", "ok", "off (turn it on in 🔌 Connections)")

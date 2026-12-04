@@ -1964,7 +1964,7 @@ async function showConnections() {
       <p class="sub">Live information your AI can look up while it answers: weather, money, and services you connect with an API key.</p>
       <div class="card" style="padding:14px 16px">
         <label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="liveOn" ${C.live ? "checked" : ""}> Let Brain Chat use live data</label>
-        <p class="hint" style="margin:4px 0 0">Built in, no key needed: 🌦 weather and forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko). The AI sends only what it looks up, like a city name or “USD to EUR”, never your notes.</p></div>
+        <p class="hint" style="margin:4px 0 0">Built in, no key needed: 🌦 weather and forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko), 📚 Wikipedia, 🎌 anime and manga (MyAnimeList, via Jikan), 🌅 sunrise, sunset, golden and blue hour, 📖 an English dictionary. The AI sends only what it looks up, like a city name or “USD to EUR”, never your notes.</p></div>
       <div class="card" style="padding:14px 16px;margin-top:12px"><div class="look-label">🏠 Home, for the weather</div>
         <form class="quick" id="placeForm" style="margin-top:6px"><input type="text" id="place" placeholder="Your town, e.g. Leeds" value=""><button class="btn primary">Save</button></form>
         <p class="hint" style="margin:6px 0 0">${C.location ? `Set to <b>${esc(C.location.name)}</b>. Your morning briefing includes its weather.` : "Not set yet."}
@@ -2340,6 +2340,7 @@ async function sendChat() {
             web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
             exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
+            wikipedia: `📚 Looked up “${esc(a.query || "")}” on Wikipedia`, anime_info: `🎌 Looked up ${a.kind === "season" ? "this season's anime" : "“" + esc(a.query || "") + "” on MyAnimeList"}`, sun_times: `🌅 Checked sun times${a.place ? " for " + esc(a.place) : ""}${a.date ? " on " + esc(a.date) : ""}`, define_word: `📖 Looked up “${esc(a.word || "")}”`,
             call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }

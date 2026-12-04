@@ -62,6 +62,34 @@ class FakeAI(BaseHTTPRequestHandler):
                                     "daily": {"time": ["2026-12-02"], "weather_code": [61], "temperature_2m_max": [8.4],
                                               "temperature_2m_min": [3.9], "precipitation_probability_max": [70],
                                               "sunrise": ["2026-12-02T07:58"], "sunset": ["2026-12-02T15:44"]}})
+        if self.path.startswith("/w/rest.php/v1/search/page?"):  # Wikipedia search
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)["q"][0]
+            if q == "nothingatall":
+                return self._json(200, {"pages": []})
+            return self._json(200, {"pages": [{"id": 1, "key": "Beerus", "title": "Beerus"},
+                                              {"id": 2, "key": "Whis", "title": "Whis"}]})
+        if self.path == "/api/rest_v1/page/summary/Beerus":
+            return self._json(200, {"title": "Beerus", "description": "Dragon Ball character",
+                                    "extract": "Beerus is the God of Destruction of Universe 7. Whis is his attendant.",
+                                    "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Beerus"}}})
+        if self.path.startswith("/v4/characters?"):  # Jikan
+            return self._json(200, {"data": [{"mal_id": 7, "name": "Beerus"}, {"mal_id": 8, "name": "Beerus (child)"}]})
+        if self.path == "/v4/characters/7/full":
+            return self._json(200, {"data": {"name": "Beerus", "nicknames": ["Lord Beerus"], "url": "https://myanimelist.net/character/7",
+                                             "about": "God of Destruction.", "anime": [{"role": "Main", "anime": {"title": "Dragon Ball Super"}}]}})
+        if self.path.startswith("/v4/anime?"):
+            return self._json(200, {"data": [{"title": "Dragon Ball Super", "title_english": "Dragon Ball Super", "type": "TV",
+                                              "episodes": 131, "status": "Finished Airing", "aired": {"string": "Jul 5, 2015 to Mar 25, 2018"},
+                                              "score": 7.4, "genres": [{"name": "Action"}], "synopsis": "Goku meets Beerus.",
+                                              "url": "https://myanimelist.net/anime/30694"}]})
+        if self.path.startswith("/v4/seasons/now"):
+            return self._json(200, {"data": [{"title": "Frieren", "type": "TV", "score": 9.1}]})
+        if self.path == "/api/v2/entries/en/serendipity":  # dictionaryapi.dev
+            return self._json(200, [{"word": "serendipity", "phonetic": "/ˌsɛɹ.ən.ˈdɪp.ɪ.ti/", "meanings": [
+                {"partOfSpeech": "noun", "definitions": [{"definition": "A combination of events which have come about by chance.",
+                                                          "example": "pure serendipity"}], "synonyms": ["chance"]}]}])
+        if self.path.startswith("/api/v2/entries/en/"):
+            return self._json(404, {"title": "No Definitions Found"})
         if self.path.startswith("/latest?"):  # Frankfurter
             return self._json(200, {"amount": 10.0, "base": "USD", "date": "2026-12-01", "rates": {"EUR": 9.21}})
         if self.path.startswith("/api/v3/simple/price?"):
@@ -1214,7 +1242,33 @@ class TestChatsImportReminders(VaultTest):
 class TestConnections(VaultTest):
     def live_brain(self):
         return load_brain(self.vault, BRAIN_WEATHER_URL=AI_URL, BRAIN_GEOCODE_URL=AI_URL, BRAIN_FX_URL=AI_URL,
-                          BRAIN_CRYPTO_URL=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+                          BRAIN_CRYPTO_URL=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_WIKI_URL=AI_URL,
+                          BRAIN_JIKAN_URL=AI_URL, BRAIN_DICT_URL=AI_URL)
+
+    def test_wikipedia_anime_dictionary_and_sun(self):
+        b = self.live_brain()
+        names = {t["name"] for t in b.chat_tools()}
+        self.assertTrue({"wikipedia", "anime_info", "sun_times", "define_word"} <= names)
+        w = b.run_live_tool("wikipedia", {"query": "beerus"})
+        self.assertIn("God of Destruction", w); self.assertIn("https://en.wikipedia.org/wiki/Beerus", w); self.assertIn("Whis", w)
+        self.assertIn("no page", b.run_live_tool("wikipedia", {"query": "nothingatall"}))
+        self.assertEqual(b.wikipedia.__defaults__, ("en",))
+        c = b.run_live_tool("anime_info", {"kind": "character", "query": "beerus"})
+        self.assertIn("Lord Beerus", c); self.assertIn("Dragon Ball Super", c)
+        a = b.run_live_tool("anime_info", {"kind": "anime", "query": "dragon ball super"})
+        self.assertIn("131 episodes", a); self.assertIn("score 7.4", a)
+        self.assertIn("Frieren", b.run_live_tool("anime_info", {"kind": "season"}))
+        self.assertIn("Say what", b.run_live_tool("anime_info", {"kind": "manga"}))
+        d = b.run_live_tool("define_word", {"word": "Serendipity"})
+        self.assertIn("(noun)", d); self.assertIn("pure serendipity", d); self.assertIn("chance", d)
+        self.assertIn("No dictionary entry", b.run_live_tool("define_word", {"word": "qwzx"}))
+        self.assertIn("No home location", b.run_live_tool("sun_times", {}))
+        sun = b.run_live_tool("sun_times", {"place": "leeds", "date": "2026-12-02"})     # the fake says UTC+0
+        self.assertIn("Sunrise 08:0", sun); self.assertIn("sunset 15:4", sun)           # Leeds, 2 Dec: ~08:06, ~15:44
+        self.assertIn("Golden hour:", sun); self.assertIn("(evening)", sun)
+        self.assertIn("YYYY-MM-DD", b.run_live_tool("sun_times", {"place": "leeds", "date": "tomorrow"}))
+        e = b._sun_elevation(0.0, 0.0, b.dt.datetime(2026, 3, 20, 12, 7, tzinfo=b.dt.timezone.utc))
+        self.assertGreater(e, 88)                                                         # equinox noon at the equator
 
     def test_weather_location_and_units(self):
         b = self.live_brain()
