@@ -795,6 +795,33 @@ class TestPrivacy(VaultTest):
 # ------------------------------------------------------------------ links
 
 
+class TestWorkFolder(VaultTest):
+    def test_work_notes_are_local_only(self):
+        b = self.brain
+        write(self.vault, "work/standup.md", "# Standup\nrelease freeze on the 15th")
+        write(self.vault, "work/hr.md", "---\nprivate: true\n---\n# HR\nsalary talk")
+        write(self.vault, "work/sneaky.md", "---\nprivate: normal\n---\n# Sneaky\nstill work")
+        write(self.vault, "notes/home.md", "# Home\nnormal note")
+        lv = b.levels(b.reindex())
+        self.assertEqual(lv["work/standup.md"], b.LOCAL)
+        self.assertEqual(lv["work/sneaky.md"], b.LOCAL)          # frontmatter can't make it normal
+        self.assertEqual(lv["work/hr.md"], b.PRIVATE)            # but can make it stricter
+        self.assertEqual(lv["notes/home.md"], b.PUBLIC)
+        with self.assertRaisesRegex(ValueError, "not found"):     # cloud AI can't read it
+            b.call_tool("read_note", {"path": "work/standup.md"}, b.PUBLIC)
+        self.assertIn("freeze", b.call_tool("read_note", {"path": "work/standup.md"}, b.LOCAL))
+        note = b.web_api("GET", "note", {"path": ["work/standup.md"]}, {})
+        self.assertEqual((note["level"], note["floor"]), (b.LOCAL, b.LOCAL))
+        self.assertIn("work", b.web_api("GET", "folders", {}, {})["folders"])
+
+    def test_old_index_is_rerated(self):
+        b = self.brain
+        write(self.vault, "work/old.md", "# Old\nfrom before")
+        con = b.reindex()
+        con.execute("UPDATE privacy SET level=0 WHERE path='work/old.md'"); con.commit()   # rated by an older version
+        self.assertEqual(b.levels(b.reindex())["work/old.md"], b.LOCAL)
+
+
 class TestLayers(VaultTest):
     env = {"BRAIN_CHAT_PC_URL": AI_URL + "/v1"}
 

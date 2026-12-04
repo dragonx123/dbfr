@@ -885,7 +885,7 @@ async function showNote(path, { edit = false } = {}) {
 function renderNote(conflict) {
   const n = S.current, { fm, body, related } = splitNote(n.text);
   const tags = (fm.tags || "").replace(/^\[|\]$/g, "").split(/[,\s]+/).filter(Boolean);
-  const chips = [n.level === 2 && `<span class="chip lock">🔒 private: no AI can see this</span>`, n.level === 1 && `<span class="chip lock">🏠 local AI only</span>`, fm.created && `<span class="chip">${esc(fm.created.slice(0, 16).replace("T", " "))}</span>`, fm.device && `<span class="chip">📍 ${esc(fm.device)}</span>`, ...tags.map(t => `<span class="chip tag">#${esc(t)}</span>`)].filter(Boolean).join("");
+  const chips = [n.level === 2 && `<span class="chip lock">🔒 private: no AI can see this</span>`, n.level === 1 && `<span class="chip lock">${n.floor === 1 ? "💼 work: local AI only, never cloud AI" : "🏠 local AI only"}</span>`, fm.created && `<span class="chip">${esc(fm.created.slice(0, 16).replace("T", " "))}</span>`, fm.device && `<span class="chip">📍 ${esc(fm.device)}</span>`, ...tags.map(t => `<span class="chip tag">#${esc(t)}</span>`)].filter(Boolean).join("");
   $("#content").innerHTML = `<div class="note">
     ${conflict ? `<div class="banner"><b>Changed on another device.</b><span style="flex:1">Your edits are still in the editor.</span>
       <button class="btn" id="takeTheirs">Load their version</button><button class="btn danger" id="keepMine">Overwrite with mine</button></div>` : ""}
@@ -894,7 +894,7 @@ function renderNote(conflict) {
       <span class="path" title="${esc(n.path)}">${esc(n.path)}</span>
       <span class="status" id="status"></span>
       ${S.editing ? `<label class="btn" title="Add a picture or file (or paste / drag it into the text)">📎<input type="file" id="attachIn" accept="image/*,audio/*,application/pdf" multiple hidden></label><button class="btn" id="cancelBtn">Done</button><button class="btn primary" id="saveBtn">Save</button>`
-                  : `<select class="privacy" id="privSel" ${n.locked ? "disabled" : ""} title="${n.locked ? "Private because of its folder or a #private tag" : "Who can see this note"}">${LEVELS.map(([v, l], i) => `<option value="${v}" ${(n.level || 0) === i ? "selected" : ""}>${l}</option>`).join("")}</select>
+                  : `<select class="privacy" id="privSel" ${n.locked ? "disabled" : ""} title="${n.locked ? "Private because of its folder or a #private tag" : "Who can see this note"}">${LEVELS.map(([v, l], i) => `<option value="${v}" ${(n.level || 0) === i ? "selected" : ""} ${i < (n.floor || 0) ? "disabled" : ""}>${l}</option>`).join("")}</select>
                      <select class="move" id="moveSel" title="Move to another folder"><option value="">📁 Move…</option></select>
                      <button class="btn" id="histBtn" title="Version history">🕘</button>
                      <button class="btn" id="studyBtn" title="Study this note: flashcards or a quiz">🎓</button>
