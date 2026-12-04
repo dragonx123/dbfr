@@ -1526,7 +1526,7 @@ async function showStatus() {
     <p class="sub">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to look at` : "Everything is working 🎉"} · <a href="#status" id="recheck">check again</a></p>
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
       <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}</div></div>`).join("")}</div>
-    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="backupNow">💾 Back up now</button><a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
+    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="backupNow">💾 Back up now</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
     ${S.info.reminders ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🔔 Phone reminders</b>
       <p class="hint" style="margin:6px 0 10px">On each phone: install the free <b>ntfy</b> app → ＋ → <i>Use another server</i>: <code>http://&lt;NAS Tailscale IP&gt;:8090</code> → topic <code>${esc(S.info.ntfy_topic || "")}</code>. Give a task a date and a ⏰ time to get a reminder, plus a morning briefing each day.</p>
       <div class="row" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn" id="testNotify">🔔 Test reminder</button><button class="btn" id="briefNow">🌅 Send today's briefing now</button></div></div>` : ""}
@@ -1537,6 +1537,24 @@ async function showStatus() {
     const b = $("#" + id); if (!b) continue;
     b.onclick = async () => { b.disabled = true; try { toast((await api("POST", route)).message); } catch (e) { if (e.message !== "auth") toast(e.message); } b.disabled = false; };
   }
+  const up = $("#updateNow");
+  if (up) up.onclick = async () => {
+    up.disabled = true; up.textContent = "Checking GitHub…";
+    let r;
+    try { r = await api("POST", "update"); }
+    catch (e) { up.disabled = false; up.textContent = "⬇️ Update now"; if (e.message !== "auth") toast(e.message); return; }
+    if (!r.restart) {
+      toast(r.status === "updated" ? "Updated" + (r.installer ? ". Run the installer once (see above)." : ".") : "Already up to date ✨");
+      return showStatus();
+    }
+    up.textContent = "Restarting…";
+    toast("Updated to " + r.version.slice(0, 7) + ". Restarting…");
+    for (let i = 0; i < 60; i++) {           // wait for the brain to come back, then load the new version
+      await new Promise(res => setTimeout(res, 2000));
+      try { if ((await fetch("health", { cache: "no-store" })).ok && i > 0) return location.reload(); } catch {}
+    }
+    up.textContent = "Still restarting: reload in a minute";
+  };
   $("#backupNow").onclick = async () => {
     const b = $("#backupNow"); b.disabled = true; b.textContent = "Backing up…";
     try { const r = await api("POST", "backup"); toast("Backup saved: " + r.path.split("/").pop()); showStatus(); }
@@ -2325,6 +2343,7 @@ async function sendChat() {
             call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
+        else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
         else if (ev.type === "error") ai.error = ev.message;
         paint();
       }

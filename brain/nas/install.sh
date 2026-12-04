@@ -234,6 +234,7 @@ BRAIN_NTFY_URL="$BRAIN_NTFY_URL"
 BRAIN_NTFY_TOPIC="$BRAIN_NTFY_TOPIC"
 BRAIN_BRIEFING_TIME="${BRAIN_BRIEFING_TIME:-08:00}"
 BRAIN_NTFY_PORT="${BRAIN_NTFY_PORT:-8090}"
+BRAIN_AUTO_UPDATE="${BRAIN_AUTO_UPDATE:-1}"
 EOF
   umask 022
   ok "Settings saved to $ENV (only root can read it)"
@@ -285,6 +286,9 @@ say "Starting the brain (the first time downloads about 1–2 GB, so it can take
 . "$ENV"
 mkdir -p "${BRAIN_BACKUP_PATH:-$DATA/backups}" && chown "$PUID:$PGID" "${BRAIN_BACKUP_PATH:-$DATA/backups}" 2>/dev/null || true
 if [ "$ACTION" = update ]; then dc pull; fi
+# The brain compares this with its own copy of the file after updating itself, to know when to ask for this installer.
+BRAIN_COMPOSE_HASH=$( (sha256sum "$DATA/docker-compose.yml" 2>/dev/null || openssl dgst -sha256 -r "$DATA/docker-compose.yml" 2>/dev/null) | cut -c1-64)
+export BRAIN_COMPOSE_HASH
 dc up -d --remove-orphans
 
 PORT=${BRAIN_PORT:-8765}
@@ -333,5 +337,5 @@ say " The AI models download in the background. Watch progress on the"
 say " Status page in the web app (side menu → ⚙ Status) or:  sudo docker logs -f brain-server"
 say ""
 say " Change settings:  sudo sh $SCRIPT_DIR/install.sh"
-say " Update later:     sudo sh $SCRIPT_DIR/install.sh --update"
+say " Updates:          automatic, daily (see ⚙ Status). Containers: sudo sh $SCRIPT_DIR/install.sh --update"
 say "=================================================================="

@@ -43,10 +43,20 @@ A few rarely used options aren't asked. Add them to the settings file (`sudo nan
 - `BRAIN_CHAT_NAS_MODEL="qwen3:1.7b"`: a backup AI on the NAS itself (needs about 6 GB of RAM)
 - `ANTHROPIC_API_KEY="..."`: Claude in Brain Chat
 
+- `BRAIN_AUTO_UPDATE="0"`: turn automatic updates off (see below)
+
 ```bash
-sudo sh /volume1/brain/nas/install.sh --update      # get newer versions
+sudo sh /volume1/brain/nas/install.sh --update      # newer versions of the containers (Ollama, Syncthing, …)
 sudo sh /volume1/brain/nas/install.sh --uninstall   # remove the containers (notes are kept)
 ```
+
+**Automatic updates.** Every day at 04:15 the brain checks GitHub (`BRAIN_UPDATE_REPO`, branch `main`) for a new version.
+If there is one, it downloads it, checks that it starts, keeps a copy of the files it replaces in
+`.brain/update/previous/`, swaps the new files in and restarts itself. The Obsidian plugin updates with it (Syncthing
+brings it to every device; restart Obsidian to load it). If an update changes the container settings, **⚙ Status**
+asks you to run the installer once. Update right now: `sudo docker exec brain-server python3 /brain/brain.py update`,
+then `sudo docker restart brain-server`. Anyone who can change that GitHub repository can change what runs on your
+NAS, so keep it yours (or set `BRAIN_AUTO_UPDATE="0"`).
 
 ## 3. Check it works
 

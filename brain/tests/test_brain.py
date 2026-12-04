@@ -1480,3 +1480,226 @@ class TestTeachClaude(VaultTest):
         CLAUDE_LOG.clear()
         list(b.chat_stream([{"role": "user", "content": "end the lesson"}], "claude:claude-opus-5-5"))  # teach off
         self.assertNotIn("save_flashcards", [t["name"] for t in CLAUDE_LOG[0]["body"]["tools"]])
+
+
+# ------------------------------------------------------------------ automatic updates (NAS)
+
+class FakeGitHub(BaseHTTPRequestHandler):
+    sha = "a" * 40
+    tarballs: dict = {}
+    hits: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        FakeGitHub.hits.append(self.path)
+        if self.path == "/repos/me/dbfr/commits/main":
+            body = FakeGitHub.sha.encode()
+        elif self.path.startswith("/me/dbfr/tar.gz/") and self.path.rsplit("/", 1)[1] in FakeGitHub.tarballs:
+            body = FakeGitHub.tarballs[self.path.rsplit("/", 1)[1]]
+        else:
+            self.send_response(404); self.end_headers(); return
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+
+
+def make_tarball(files: dict, prefix: str = "dbfr-x") -> bytes:
+    import io, tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in files.items():
+            data = data.encode() if isinstance(data, str) else data
+            info = tarfile.TarInfo(name if name.startswith("/") or name.startswith(prefix) else f"{prefix}/{name}")
+            info.size = len(data)
+            tar.addfile(info, __import__("io").BytesIO(data))
+    return buf.getvalue()
+
+
+class TestAutoUpdate(VaultTest):
+    @classmethod
+    def setUpClass(cls):
+        cls.gh = ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
+        threading.Thread(target=cls.gh.serve_forever, daemon=True).start()
+        cls.gh_url = f"http://127.0.0.1:{cls.gh.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.gh.shutdown()
+
+    def setUp(self):
+        self.env = {"BRAIN_AUTO_UPDATE": "1", "BRAIN_UPDATE_REPO": "me/dbfr", "BRAIN_UPDATE_API": self.gh_url,
+                    "BRAIN_UPDATE_DOWNLOAD": self.gh_url}
+        super().setUp()
+        self.real_py = (Path(__file__).resolve().parent.parent / "brain.py").read_text()
+        for f, text in {"brain.py": "# old brain\n", "web/index.html": "old web", "nas/docker-compose.yml": "old compose",
+                        "obsidian/manifest.json": '{"version": "1.0.0"}'}.items():
+            write(self.vault, f, text)
+        self.brain.APP_DIR = self.vault.resolve()       # as on the NAS: the app lives in the vault
+        FakeGitHub.hits.clear()
+
+    def serve(self, sha, files):
+        FakeGitHub.sha = sha
+        FakeGitHub.tarballs[sha] = make_tarball(files)
+
+    def test_updates_safely_and_only_when_needed(self):
+        b = self.brain
+        self.assertTrue(b.update_ready())
+        new = {"brain/brain.py": self.real_py + "\n# new version\n", "brain/web/index.html": "new web",
+               "brain/obsidian/manifest.json": '{"version": "1.0.0"}', "brain/nas/docker-compose.yml": "old compose",
+               "brain/tests/test_brain.py": "tests are not copied", "README.md": "repo readme is not copied",
+               "brain/../../evil.txt": "escape", "brain/web/../../../evil2.txt": "escape"}
+        self.serve("b" * 40, new)
+        r = b.check_update()
+        self.assertEqual((r["status"], r["version"]), ("updated", "b" * 40))
+        self.assertEqual(sorted(r["changed"]), ["brain.py", "web/index.html"])         # only files that differ
+        self.assertTrue((self.vault / "brain.py").read_text().endswith("# new version\n"))
+        self.assertEqual((self.vault / "web/index.html").read_text(), "new web")
+        self.assertEqual((self.vault / ".brain/update/previous/brain.py").read_text(), "# old brain\n")  # kept
+        self.assertFalse((self.vault / "tests").exists())
+        self.assertFalse(any(self.vault.parent.glob("evil*.txt")) or any(self.vault.rglob("evil*.txt")))
+        FakeGitHub.hits.clear()
+        self.assertEqual(b.check_update()["status"], "current")                          # same version: no download
+        self.assertFalse(any("tar.gz" in h for h in FakeGitHub.hits))
+        line = next(c for c in b.doctor() if c["name"] == "Updates")
+        self.assertEqual(line["status"], "ok"); self.assertIn("bbbbbbb", line["detail"])
+
+    def test_broken_version_changes_nothing(self):
+        b = self.brain
+        self.serve("c" * 40, {"brain/brain.py": "raise SystemExit('boom')\n", "brain/web/index.html": "broken web"})
+        with self.assertRaises(RuntimeError) as e:
+            b.check_update()
+        self.assertIn("start-up test", str(e.exception))
+        self.assertEqual((self.vault / "brain.py").read_text(), "# old brain\n")
+        self.assertEqual((self.vault / "web/index.html").read_text(), "old web")
+        self.serve("d" * 40, {"brain/README.md": "not the app"})                         # not the brain at all
+        with self.assertRaises(RuntimeError):
+            b.check_update()
+        FakeGitHub.sha = "not-a-sha"
+        with self.assertRaises(RuntimeError):
+            b.check_update()
+
+    def test_worker_restarts_only_after_a_real_update(self):
+        b = self.brain
+        exits = []
+        real_exit = b.os._exit
+        b.os._exit = lambda code: exits.append(code)
+        try:
+            self.serve("e" * 40, {"brain/brain.py": "# old brain\n", "brain/web/index.html": "old web",
+                                  "brain/nas/docker-compose.yml": "old compose"})
+            b._auto_update(lambda m: None)                                                # nothing new: no restart
+            self.assertEqual(exits, [])
+            self.serve("f" * 40, {"brain/brain.py": self.real_py, "brain/web/index.html": "old web"})
+            b._auto_update(lambda m: None)
+            self.assertEqual(exits, [0])
+        finally:
+            b.os._exit = real_exit
+
+    def test_installer_and_off_switches(self):
+        import hashlib
+        b = self.brain
+        h = hashlib.sha256(b"old compose").hexdigest()
+        os.environ["BRAIN_COMPOSE_HASH"] = h
+        self.assertFalse(b.installer_needed())
+        write(self.vault, "nas/docker-compose.yml", "new compose")                        # an update changed it
+        self.assertTrue(b.installer_needed())
+        self.assertIn("Installer", [c["name"] for c in b.doctor()])
+        del os.environ["BRAIN_COMPOSE_HASH"]
+        self.assertFalse(b.installer_needed())                                            # unknown: don't nag
+        b.AUTO_UPDATE = False
+        self.assertFalse(b.update_ready())
+        self.assertEqual(next(c for c in b.doctor() if c["name"] == "Updates")["status"], "warn")
+        b.APP_DIR = Path(__file__).resolve().parent.parent                                # a git checkout (the PC)
+        b.AUTO_UPDATE = True
+        self.assertFalse(b.update_ready())
+        self.assertNotIn("Updates", [c["name"] for c in b.doctor()])
+
+    def test_update_now_from_the_status_page(self):
+        b = self.brain
+        self.assertTrue(b.web_api("GET", "info", {}, {})["updates"])
+        self.serve("1" * 40, {"brain/brain.py": "# old brain\n", "brain/web/index.html": "old web"})
+        r = b.web_api("POST", "update", {}, {})
+        self.assertEqual((r["status"], r["restart"]), ("current", False))
+        self.serve("2" * 40, {"brain/brain.py": "# old brain\n", "brain/web/index.html": "old web",
+                              "brain/nas/README.md": "docs only"})
+        r = b.web_api("POST", "update", {}, {})                              # docs only: no restart needed
+        self.assertEqual((r["status"], r["changed"], r["restart"]), ("updated", ["nas/README.md"], False))
+        timers = []
+        real_timer = b.threading.Timer
+        b.threading.Timer = lambda delay, fn: type("T", (), {"start": lambda self: timers.append(delay)})()
+        try:
+            self.serve("3" * 40, {"brain/brain.py": self.real_py, "brain/web/index.html": "old web"})
+            r = b.web_api("POST", "update", {}, {})
+            self.assertTrue(r["restart"])
+            self.assertEqual(timers, [1.5])                                   # restarts just after answering
+        finally:
+            b.threading.Timer = real_timer
+        b.APP_DIR = Path(__file__).resolve().parent.parent                    # not the NAS copy: refused
+        self.assertFalse(b.web_api("GET", "info", {}, {})["updates"])
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "update", {}, {})
+
+
+class TestChatFitsAndMatches(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_PC_URL": AI_URL + "/v1"}
+
+    def test_only_notes_that_really_match_are_attached(self):
+        b = self.brain
+        write(self.vault, "notes/gpu.md", "# GPU\nMy graphics card")
+        write(self.vault, "notes/nas.md", "# NAS\nMy nas")
+        b.semantic_search = lambda con, q, limit, folder: [
+            {"path": "notes/gpu.md", "title": "GPU", "score": 0.71, "snippet": ""},
+            {"path": "notes/nas.md", "title": "NAS", "score": 0.38, "snippet": ""}]
+        _, sources = b.build_context([{"role": "user", "content": "zzqx wibble"}], 6000)
+        self.assertEqual([s["path"] for s in sources], ["notes/gpu.md"])          # the weak match is left out
+        b.semantic_search = lambda con, q, limit, folder: [
+            {"path": "notes/nas.md", "title": "NAS", "score": 0.41, "snippet": ""}]
+        _, sources = b.build_context([{"role": "user", "content": "who is beerus"}], 6000)
+        self.assertEqual(sources, [])                                             # nothing related: no chips
+        self.assertEqual(len(b.search("zzqx wibble", 5)), 1)                      # normal search still shows it
+
+    def test_fit_history_keeps_the_newest(self):
+        b = self.brain
+        h = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i} " + "x" * 1000} for i in range(10)]
+        kept, dropped = b.fit_history(h, 3500)
+        self.assertEqual(dropped, 8); self.assertEqual(kept[0]["role"], "user")   # starts on the user's turn
+        self.assertEqual(kept[-1]["content"], h[-1]["content"])
+        self.assertEqual(b.fit_history(h, 10**6), (h, 0))
+        huge = [{"role": "user", "content": "START " + "y" * 50000 + " END"}]
+        kept, dropped = b.fit_history(huge, 3000)
+        self.assertEqual(dropped, 0)
+        self.assertTrue(kept[0]["content"].startswith("START") and kept[0]["content"].endswith("END"))
+        self.assertLess(len(kept[0]["content"]), 3200)
+
+    def test_long_chat_is_trimmed_to_the_ai_memory(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_CHAT_PC_CTX="4096")
+        msgs = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"message {i} " + "word " * 600} for i in range(30)]
+        msgs.append({"role": "user", "content": "and the last question?"})
+        CHAT_LOG.clear()
+        events = list(b.chat_stream(msgs, "auto"))
+        trimmed = [e for e in events if e["type"] == "trimmed"]
+        self.assertTrue(trimmed and trimmed[0]["count"] > 20)
+        sent = CHAT_LOG[0]
+        size = len(json.dumps(sent["messages"])) + len(json.dumps(sent.get("tools", [])))
+        self.assertLess(size / 3, 4096 - 1024)                                     # fits, with room for the answer
+        self.assertEqual(sent["messages"][-1]["content"], "and the last question?")
+        self.assertIn("oldest messages were left out", sent["messages"][0]["content"])
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}, msgs[-1]], "auto"))  # short: untouched
+        self.assertFalse(any(e["type"] == "trimmed" for e in events))
+
+    def test_context_size_comes_from_ollama(self):
+        b = self.brain
+        real = b.http_json
+        b.http_json = lambda url, *a, **k: ({"models": [{"name": "qwen3:14b", "context_length": 16384}]}
+                                             if url.endswith("/api/ps") else real(url, *a, **k))
+        try:
+            pc = dict(b.chat_backends()[0], model="qwen3:14b")
+            self.assertEqual(b.backend_ctx(pc), 16384)
+            other = dict(pc, url="http://127.0.0.1:9/v1", model="x")           # can't ask: the safe default
+            self.assertEqual(b.backend_ctx(other), 8192)
+            os.environ["BRAIN_CHAT_PC_CTX"] = "32768"                            # set by hand: wins
+            self.assertEqual(b.backend_ctx(pc), 32768)
+        finally:
+            b.http_json = real
+            os.environ.pop("BRAIN_CHAT_PC_CTX", None)
