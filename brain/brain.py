@@ -185,9 +185,20 @@ def write_raw(p: Path, text: str) -> None:
         fh.write(text)
 
 
+WORK = "work"   # notes in work/ are always 🏠 local-AI-only at least: work info never goes to cloud AI
+
+
+def folder_floor(path: str) -> int:
+    """The lowest privacy level a note can have because of its folder."""
+    top = path.replace("\\", "/").split("/", 1)[0].lower()
+    return PRIVATE if top == "private" else LOCAL if top == WORK else PUBLIC
+
+
 def text_level(text: str, path: str = "") -> int:
-    if path.split("/", 1)[0].lower() == "private":
-        return PRIVATE
+    return max(_text_level(text), folder_floor(path))
+
+
+def _text_level(text: str) -> int:
     fm = re.match(r"\A---\n(.*?)\n---\n", text, re.S)
     m = re.search(r"^private:\s*([\w-]+)", fm.group(1), re.M | re.I) if fm else None
     v = m.group(1).lower() if m else ""
@@ -201,7 +212,7 @@ def file_level(p: Path) -> int:
     try:
         return text_level(p.read_text(encoding="utf-8", errors="replace"), rel(p))
     except OSError:
-        return PUBLIC if VAULT / "private" not in p.parents else PRIVATE
+        return folder_floor(str(p.relative_to(VAULT)) if VAULT in p.parents else "")
 
 
 def parse_privacy(v) -> str | None:
@@ -358,12 +369,12 @@ def reindex() -> sqlite3.Connection:
     """Incrementally sync the search index with files on disk."""
     con = db()
     known = dict(con.execute("SELECT path, mtime FROM files"))
-    rated = {p for (p,) in con.execute("SELECT path FROM privacy")}
+    rated = dict(con.execute("SELECT path, level FROM privacy"))
     seen = set()
     for p in all_notes():
         r, m = rel(p), p.stat().st_mtime
         seen.add(r)
-        if known.get(r) == m and r in rated:  # unchanged and already has a privacy level
+        if known.get(r) == m and rated.get(r, -1) >= folder_floor(r):  # unchanged and already has a privacy level
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         con.execute("DELETE FROM docs WHERE path=?", (r,))
@@ -911,7 +922,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             # "locked" = privacy comes from the private/ folder or a private tag, not the menu
             locked = lvl == PRIVATE and text_level(re.sub(r"^private:.*$", "", text, flags=re.M), rel(p)) == PRIVATE
             return {"path": rel(p), "title": title_of(text, p), "text": text, "mtime": p.stat().st_mtime,
-                    "level": lvl, "locked": locked, "hash": content_hash(text)}
+                    "level": lvl, "locked": locked, "floor": folder_floor(rel(p)), "hash": content_hash(text)}
         if method == "PUT":  # save; refuses if the file changed since it was opened
             with _lock:
                 base = body.get("mtime")
@@ -1040,7 +1051,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             return {"path": rel(move_note(body["path"], body.get("folder", "")))}
     if route == "folders" and method == "GET":
         found = {rel(p.parent) for p in all_notes() if p.parent != VAULT}
-        return {"folders": sorted(set(FOLDERS) | {f for f in found if f.split("/")[0] != "private"} | {"private"})}
+        return {"folders": sorted(set(FOLDERS) | {f for f in found if f.split("/")[0] != "private"} | {"private", WORK})}
     if route == "search" and method == "GET":
         query = arg("q", "")
         try:
@@ -5551,6 +5562,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
     ensure_ignores()
     try:
         ensure_layers()
+        (VAULT / WORK).mkdir(exist_ok=True)
     except OSError as e:
         print(f"[brain] no schema notes: {e}", file=sys.stderr)
     threading.Thread(target=housekeeping_worker, daemon=True).start()
