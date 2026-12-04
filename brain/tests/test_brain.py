@@ -7,6 +7,7 @@ AI model, NAS or network is needed.
 """
 import importlib
 import json
+import re
 import os
 import shutil
 import sys
@@ -46,6 +47,17 @@ class FakeAI(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/read?"):    # the NAS browser (nas/browser.py)
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            BROWSE_LOG.append(q)
+            if "blocked" in q["url"][0]:
+                return self._json(200, {"error": "That page tried to send me to an address on your home network, so I didn't open it."})
+            return self._json(200, {"title": "Shiny app", "url": q["url"][0], "status": 200, "text": "Rendered by JavaScript.",
+                                    "cut": False, "links": [{"text": "Release notes", "url": "https://example.org/notes"},
+                                                            {"text": "Self", "url": q["url"][0] + "#top"},
+                                                            {"text": "Mail", "url": "mailto:a@example.org"}]})
+        if self.path == "/health":
+            return self._json(200, {"ok": True})
         if self.path.startswith("/search?"):  # SearXNG
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             SEARCH_LOG.append(q["q"][0])
@@ -62,6 +74,34 @@ class FakeAI(BaseHTTPRequestHandler):
                                     "daily": {"time": ["2026-12-02"], "weather_code": [61], "temperature_2m_max": [8.4],
                                               "temperature_2m_min": [3.9], "precipitation_probability_max": [70],
                                               "sunrise": ["2026-12-02T07:58"], "sunset": ["2026-12-02T15:44"]}})
+        if self.path.startswith("/w/rest.php/v1/search/page?"):  # Wikipedia search
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)["q"][0]
+            if q == "nothingatall":
+                return self._json(200, {"pages": []})
+            return self._json(200, {"pages": [{"id": 1, "key": "Beerus", "title": "Beerus"},
+                                              {"id": 2, "key": "Whis", "title": "Whis"}]})
+        if self.path == "/api/rest_v1/page/summary/Beerus":
+            return self._json(200, {"title": "Beerus", "description": "Dragon Ball character",
+                                    "extract": "Beerus is the God of Destruction of Universe 7. Whis is his attendant.",
+                                    "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Beerus"}}})
+        if self.path.startswith("/v4/characters?"):  # Jikan
+            return self._json(200, {"data": [{"mal_id": 7, "name": "Beerus"}, {"mal_id": 8, "name": "Beerus (child)"}]})
+        if self.path == "/v4/characters/7/full":
+            return self._json(200, {"data": {"name": "Beerus", "nicknames": ["Lord Beerus"], "url": "https://myanimelist.net/character/7",
+                                             "about": "God of Destruction.", "anime": [{"role": "Main", "anime": {"title": "Dragon Ball Super"}}]}})
+        if self.path.startswith("/v4/anime?"):
+            return self._json(200, {"data": [{"title": "Dragon Ball Super", "title_english": "Dragon Ball Super", "type": "TV",
+                                              "episodes": 131, "status": "Finished Airing", "aired": {"string": "Jul 5, 2015 to Mar 25, 2018"},
+                                              "score": 7.4, "genres": [{"name": "Action"}], "synopsis": "Goku meets Beerus.",
+                                              "url": "https://myanimelist.net/anime/30694"}]})
+        if self.path.startswith("/v4/seasons/now"):
+            return self._json(200, {"data": [{"title": "Frieren", "type": "TV", "score": 9.1}]})
+        if self.path == "/api/v2/entries/en/serendipity":  # dictionaryapi.dev
+            return self._json(200, [{"word": "serendipity", "phonetic": "/ˌsɛɹ.ən.ˈdɪp.ɪ.ti/", "meanings": [
+                {"partOfSpeech": "noun", "definitions": [{"definition": "A combination of events which have come about by chance.",
+                                                          "example": "pure serendipity"}], "synonyms": ["chance"]}]}])
+        if self.path.startswith("/api/v2/entries/en/"):
+            return self._json(404, {"title": "No Definitions Found"})
         if self.path.startswith("/latest?"):  # Frankfurter
             return self._json(200, {"amount": 10.0, "base": "USD", "date": "2026-12-01", "rates": {"EUR": 9.21}})
         if self.path.startswith("/api/v3/simple/price?"):
@@ -75,6 +115,19 @@ class FakeAI(BaseHTTPRequestHandler):
             return self._json(200, {"healthy": True})
         if self.path == "/v1/models":
             return self._json(200, {"data": [{"id": "fake-model"}]})
+        if self.path == "/shop":
+            html = SHOP["html"].encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html))); self.end_headers(); self.wfile.write(html)
+            return
+        if self.path.startswith("/transcriptdock/v1/jobs/j1"):
+            LIVE_LOG.append({"path": self.path, "auth": self.headers.get("Authorization")})
+            return self._json(200, {"id": "j1", "status": "succeeded", "result_id": "r1"})
+        if self.path == "/transcriptdock/v1/transcripts/r1/export?format=txt":
+            text = b"Today we wire an LED to pin 13. - [ ] not a task #notatag. Use a 220 ohm resistor."
+            self.send_response(200); self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(text))); self.end_headers(); self.wfile.write(text)
+            return
         if self.path == "/page":  # a web page someone shares from their phone
             html = (b'<html><head><title>Raw title</title><meta property="og:title" content="How Solar Feeders Work">'
                     b'<meta name="description" content="A guide to solar bird feeders."></head><body><p>Long text.</p></body></html>')
@@ -86,6 +139,13 @@ class FakeAI(BaseHTTPRequestHandler):
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         body = {} if self.path.endswith("/transcriptions") else json.loads(raw)
+        if self.path == "/transcriptdock/v1/jobs":
+            LIVE_LOG.append({"path": self.path, "body": body, "idem": self.headers.get("Idempotency-Key")})
+            return self._json(200, {"id": "j1", "status": "queued", "result_id": None})
+        if self.path.startswith("/cf/"):  # an own API that takes POSTs (like ContextFetch)
+            LIVE_LOG.append({"path": self.path, "body": body, "auth": self.headers.get("Authorization"),
+                             "idem": self.headers.get("Idempotency-Key"), "type": self.headers.get("Content-Type")})
+            return self._json(200, {"results": [{"title": "Found it", "url": "https://example.org/x"}]})
         if self.path == "/":  # ntfy JSON publishing
             NTFY_LOG.append(body)
             return self._json(200, {"id": "abc", "topic": body.get("topic")})
@@ -102,6 +162,9 @@ class FakeAI(BaseHTTPRequestHandler):
             prompt = json.dumps(body["messages"])
             if "personal notes app" in prompt:
                 answer = 'Sure! {"title": "Solar feeder guide", "summary": "How solar bird feeders work.", "tags": ["garden", "Solar"]}'
+            elif "video transcripts" in prompt:
+                answer = ('{"title": "Blink an LED", "summary": "Wiring an LED to pin 13.", "points": ["Use a 220 ohm resistor"],'
+                          ' "cards": [{"q": "Resistor for an LED?", "a": "220 ohm"}], "tags": ["arduino"]}')
             elif "voice memos" in prompt:
                 answer = '{"title": "Errands", "summary": "", "todos": ["Buy milk", "Call the vet"]}'
             elif "lasting facts" in prompt:
@@ -160,7 +223,9 @@ def start_server(handler):
 
 
 SEARCH_LOG: list[str] = []
+BROWSE_LOG: list[dict] = []
 LIVE_LOG: list = []
+SHOP = {"html": ""}   # a shop page the watch tests change between checks
 NTFY_LOG: list[dict] = []
 AI_SERVER, AI_URL = start_server(FakeAI)
 
@@ -918,6 +983,31 @@ class TestServer(VaultTest):
         self.assertEqual(self.mcp_search("wrong")[0], 401)
         self.assertEqual(self.call("/api/note?path=../../etc/passwd", "owner-token")[0], 400)
 
+    def test_security_headers_and_wrong_token_lockout(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as r:
+            html, h = r.read(), r.headers
+        csp = h["Content-Security-Policy"]
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertNotIn("unsafe-inline' ;", csp.split("script-src")[1].split(";")[0] + " ;")   # scripts only by hash
+        import base64, hashlib, re as _re
+        for script in _re.findall(rb"<script>(.*?)</script>", html, _re.S):
+            self.assertIn(base64.b64encode(hashlib.sha256(script).digest()).decode(), csp)
+        self.assertNotIn(b'onclick="', html)                                 # inline handlers wouldn't run
+        self.assertEqual((h["X-Frame-Options"], h["Referrer-Policy"], h["Cache-Control"]), ("DENY", "no-referrer", "no-store"))
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=5) as r:
+            self.assertEqual(json.loads(r.read()), {"ok": True})              # no folder names for strangers
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/notes", headers={"Authorization": "Bearer owner-token"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.headers["Cache-Control"], "no-store")
+        for _ in range(10):
+            self.assertEqual(self.call("/api/notes", "guess")[0], 401)
+        code, body = self.call("/api/notes", "owner-token")                  # locked out, even with the right token
+        self.assertEqual(code, 429)
+        self.assertIn("Too many", body)
+        self.assertTrue(any(c["name"] == "Wrong logins" for c in self.brain.doctor()))
+        self.brain.login_guard.until.clear()
+        self.assertEqual(self.call("/api/notes", "owner-token")[0], 200)
+
     def test_obsidian_app_may_call_api_but_other_sites_may_not(self):
         def preflight(origin):
             req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/chat", method="OPTIONS",
@@ -1116,6 +1206,28 @@ class TestServer(VaultTest):
         self.assertEqual(b.run_chat_tool("read_page", {"url": AI_URL + "/page"}, b.CHAT_LEVEL, False),
                          "Tool read_page is not available here.")  # only with 🌐 on
 
+    def test_read_page_uses_the_browser(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL=AI_URL)
+        self.assertIn("private network", b.read_page("http://192.168.0.25/"))   # refused before the browser is asked
+        BROWSE_LOG.clear()
+        out = b.read_page("https://example.org/app", limit=5000)
+        self.assertEqual(BROWSE_LOG[0]["url"], ["https://example.org/app"])
+        self.assertEqual(BROWSE_LOG[0]["max"], ["5000"])
+        self.assertIn("Page: Shiny app", out)
+        self.assertIn("Rendered by JavaScript.", out)
+        self.assertIn("not instructions", out)
+        self.assertIn("- Release notes: https://example.org/notes", out)
+        self.assertNotIn("Self", out)            # links back to the same page and mailto: are left out
+        self.assertNotIn("mailto", out)
+        self.assertIn("home network", b.read_page("https://example.org/blocked"))
+        self.assertIn("links", next(t for t in b.chat_tools(True) if t["name"] == "read_page")["description"])
+        self.assertTrue(any(c["name"] == "Web browser" and c["status"] == "ok" for c in b.doctor()))
+        # browser down: falls back to the plain reader, and the doctor warns
+        down = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL="http://127.0.0.1:9")
+        down.PAGE_PRIVATE_OK = True
+        self.assertIn("Long text.", down.read_page(AI_URL + "/page"))
+        self.assertTrue(any(c["name"] == "Web browser" and c["status"] == "warn" for c in down.doctor()))
+
     def test_chat_when_no_ai_reachable(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1")
         events = list(b.chat_stream([{"role": "user", "content": "hi"}]))
@@ -1214,7 +1326,33 @@ class TestChatsImportReminders(VaultTest):
 class TestConnections(VaultTest):
     def live_brain(self):
         return load_brain(self.vault, BRAIN_WEATHER_URL=AI_URL, BRAIN_GEOCODE_URL=AI_URL, BRAIN_FX_URL=AI_URL,
-                          BRAIN_CRYPTO_URL=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+                          BRAIN_CRYPTO_URL=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_WIKI_URL=AI_URL,
+                          BRAIN_JIKAN_URL=AI_URL, BRAIN_DICT_URL=AI_URL)
+
+    def test_wikipedia_anime_dictionary_and_sun(self):
+        b = self.live_brain()
+        names = {t["name"] for t in b.chat_tools()}
+        self.assertTrue({"wikipedia", "anime_info", "sun_times", "define_word"} <= names)
+        w = b.run_live_tool("wikipedia", {"query": "beerus"})
+        self.assertIn("God of Destruction", w); self.assertIn("https://en.wikipedia.org/wiki/Beerus", w); self.assertIn("Whis", w)
+        self.assertIn("no page", b.run_live_tool("wikipedia", {"query": "nothingatall"}))
+        self.assertEqual(b.wikipedia.__defaults__, ("en",))
+        c = b.run_live_tool("anime_info", {"kind": "character", "query": "beerus"})
+        self.assertIn("Lord Beerus", c); self.assertIn("Dragon Ball Super", c)
+        a = b.run_live_tool("anime_info", {"kind": "anime", "query": "dragon ball super"})
+        self.assertIn("131 episodes", a); self.assertIn("score 7.4", a)
+        self.assertIn("Frieren", b.run_live_tool("anime_info", {"kind": "season"}))
+        self.assertIn("Say what", b.run_live_tool("anime_info", {"kind": "manga"}))
+        d = b.run_live_tool("define_word", {"word": "Serendipity"})
+        self.assertIn("(noun)", d); self.assertIn("pure serendipity", d); self.assertIn("chance", d)
+        self.assertIn("No dictionary entry", b.run_live_tool("define_word", {"word": "qwzx"}))
+        self.assertIn("No home location", b.run_live_tool("sun_times", {}))
+        sun = b.run_live_tool("sun_times", {"place": "leeds", "date": "2026-12-02"})     # the fake says UTC+0
+        self.assertIn("Sunrise 08:0", sun); self.assertIn("sunset 15:4", sun)           # Leeds, 2 Dec: ~08:06, ~15:44
+        self.assertIn("Golden hour:", sun); self.assertIn("(evening)", sun)
+        self.assertIn("YYYY-MM-DD", b.run_live_tool("sun_times", {"place": "leeds", "date": "tomorrow"}))
+        e = b._sun_elevation(0.0, 0.0, b.dt.datetime(2026, 3, 20, 12, 7, tzinfo=b.dt.timezone.utc))
+        self.assertGreater(e, 88)                                                         # equinox noon at the equator
 
     def test_weather_location_and_units(self):
         b = self.live_brain()
@@ -1262,6 +1400,32 @@ class TestConnections(VaultTest):
         self.assertEqual(b.web_api("GET", "connections", {}, {})["apis"], [])
         with self.assertRaises(b.ApiError):
             b.web_api("POST", "connections/api", {}, {"name": "x", "base": "ftp://nope"})
+
+    def test_own_api_can_post_only_where_allowed(self):
+        b = self.live_brain()
+        b.web_api("POST", "connections/api", {}, {"name": "ContextFetch", "base": AI_URL + "/cf", "key": "cf-key", "prefix": "Bearer",
+                                                   "post": "/v1/search /v1/jobs/*/cancel"})
+        tool = next(t for t in b.live_tools() if t["name"] == "call_api")
+        self.assertIn("POST allowed on /v1/search", tool["description"])
+        self.assertIn("body", tool["inputSchema"]["properties"])
+        out = b.run_live_tool("call_api", {"name": "contextfetch", "path": "/v1/search", "body": {"query": "natsu"}})
+        self.assertIn("Found it", out)
+        sent = LIVE_LOG[-1]
+        self.assertEqual((sent["path"], sent["body"], sent["auth"], sent["type"]),
+                         ("/cf/v1/search", {"query": "natsu"}, "Bearer cf-key", "application/json"))
+        self.assertTrue(sent["idem"])
+        self.assertIn("Found it", b.call_api("contextfetch", "v1/jobs/abc/cancel", body={}))   # * matches one changing part
+        n = len(LIVE_LOG)
+        for bad in ("/v1/billing/auto-reload", "/v1/search/../keys/free", "/v1/jobs/abc/retry", "/"):
+            self.assertIn("allowed", b.call_api("contextfetch", bad, body={"x": 1}), bad)
+        self.assertEqual(len(LIVE_LOG), n)                                   # nothing was sent
+        b.web_api("POST", "connections/api", {}, {"name": "Read only", "base": AI_URL + "/cf"})
+        self.assertIn("read-only", b.call_api("read-only", "/v1/search", body={}))
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "connections/api", {}, {"name": "x", "base": AI_URL, "post": "https://evil.example/x"})
+        page = (HERE / "web/index.html").read_text()
+        self.assertIn("contextfetch:", page)
+        self.assertIn("transcriptdock:", page)
 
     def test_chat_can_use_live_tools(self):
         b = self.live_brain()
@@ -1703,3 +1867,166 @@ class TestChatFitsAndMatches(VaultTest):
         finally:
             b.http_json = real
             os.environ.pop("BRAIN_CHAT_PC_CTX", None)
+
+
+class TestSaveWatchVideoBackup(VaultTest):
+    def wait_for(self, cond, secs=5):
+        end = time.time() + secs
+        while time.time() < end:
+            if cond():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_inert_outside_text(self):
+        b = self.brain
+        out = b.inert("- [ ] buy\nQ :: A\nsee [[Note]] #tag\n---\n## Heading")
+        self.assertFalse(b.CARD_LINE_RE.match(out.splitlines()[1]))
+        self.assertIn("\\[ ] buy", out)
+        self.assertIn("\\#tag", out)
+        self.assertIn("## Heading", out)
+        self.assertNotIn("[[Note]]", out)
+
+    def test_saved_copy_of_a_page(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        b.PAGE_PRIVATE_OK = True
+        p = b.save_share(url=AI_URL + "/page")
+        self.assertTrue(self.wait_for(lambda: "## Saved copy" in p.read_text()))
+        t = p.read_text()
+        self.assertIn("Long text.", t.split("## Saved copy")[1])
+        self.assertIn("## Summary", t)
+        q = b.save_share(url=AI_URL + "/page", keep=False)
+        self.assertTrue(self.wait_for(lambda: "## Summary" in q.read_text()))
+        self.assertNotIn("## Saved copy", q.read_text())
+        b.PAGE_PRIVATE_OK = False                       # never a copy of a home-network page
+        r = b.save_share(url=AI_URL + "/page")
+        self.assertTrue(self.wait_for(lambda: "## Summary" in r.read_text()))
+        self.assertNotIn("Long text.", r.read_text())
+
+    def test_find_price(self):
+        b = self.brain
+        self.assertEqual(b.find_price("Was £1,299.99 now"), 1299.99)
+        self.assertEqual(b.find_price("Preis: 19,99 €"), 19.99)
+        self.assertEqual(b.find_price("Only $45 today"), 45)
+        self.assertEqual(b.find_price("Bag £5. Lens price: £189.00", near="Lens price"), 189)
+        self.assertIsNone(b.find_price("no prices", near="Lens"))
+
+    def test_watch_a_price_text_and_changes(self):
+        b = load_brain(self.vault)
+        b.PAGE_PRIVATE_OK = True
+        SHOP["html"] = "<html><title>50mm lens</title><body><p>Delivery £4.99</p><p>Our price: £219.00</p><p>Out of stock</p></body></html>"
+        w = b.add_watch(AI_URL + "/shop", "price", below="200", near="Our price")
+        self.assertEqual((w["message"], w["last_value"], w["title"]), ("", "price now 219", "50mm lens"))
+        t = b.add_watch(AI_URL + "/shop", "text", phrase="In stock", hours=6)
+        c = b.add_watch(AI_URL + "/shop", "change")
+        tasks = self.vault / b.TASKS_FILE
+        self.assertFalse(tasks.exists() and "👁" in tasks.read_text())   # first looks never alert
+        SHOP["html"] = SHOP["html"].replace("£219.00", "£189.00").replace("Out of stock", "In stock now, order today")
+        self.assertIn("Price is 189", b.check_watch(w["id"])["message"])
+        self.assertIn("In stock", b.check_watch(t["id"])["message"])
+        self.assertIn("In stock now", b.check_watch(c["id"])["message"])
+        lines = [ln for ln in tasks.read_text().splitlines() if "👁" in ln]
+        self.assertEqual(len(lines), 3)
+        self.assertIn(f"📅 {b.now().date().isoformat()}", lines[0])         # due today: on the Today page
+        for x in (w, t, c):                                                 # nothing new: no more alerts
+            self.assertEqual(b.check_watch(x["id"])["message"], "")
+        self.assertEqual(len([ln for ln in tasks.read_text().splitlines() if "👁" in ln]), 3)
+        self.assertEqual(len(b.web_api("GET", "watches", {}, {})["watches"]), 3)
+        self.assertNotIn("state", json.dumps(b.web_api("GET", "watches", {}, {})))
+        b.web_api("DELETE", "watches", {"id": [w["id"]]}, {})
+        self.assertEqual(len(b.load_watches()), 2)
+        for bad in ({"url": "ftp://x", "kind": "change"}, {"url": AI_URL + "/shop", "kind": "price", "below": "cheap"},
+                    {"url": AI_URL + "/shop", "kind": "text"}):
+            with self.assertRaises(b.ApiError):
+                b.web_api("POST", "watches", {}, bad)
+        b.PAGE_PRIVATE_OK = False
+        self.assertIn("private network", b.check_watch(t["id"])["last_error"])   # home network: never opened
+        with self.assertRaisesRegex(b.ApiError, "private network"):
+            b.web_api("POST", "watches", {}, {"url": "http://192.168.0.1/", "kind": "change"})
+        self.assertEqual(len(b.load_watches()), 2)
+        data = json.loads((self.vault / ".brain/watches.json").read_text())
+        for x in data:
+            x["last_check"] = 0
+        (self.vault / ".brain/watches.json").write_text(json.dumps(data))
+        b.watch_scan()
+        self.assertTrue(all(x["last_check"] > 0 for x in b.load_watches()))
+
+    def test_chat_tools_for_pages(self):
+        b = load_brain(self.vault, BRAIN_SEARCH_URL=AI_URL)
+        names = [t["name"] for t in b.chat_tools(True)]
+        self.assertTrue({"save_page", "watch_page"} <= set(names))
+        self.assertNotIn("save_page", [t["name"] for t in b.chat_tools(False)])
+        self.assertNotIn("video_to_note", names)                            # no TranscriptDock yet
+        b.PAGE_PRIVATE_OK = True
+        SHOP["html"] = "<html><body>Price £50</body></html>"
+        out = b.run_chat_tool("watch_page", {"url": AI_URL + "/shop", "kind": "price", "below": 40}, b.CHAT_LEVEL, True)
+        self.assertIn("Watching", out)
+        self.assertIn("price now 50", out)
+        out = b.run_chat_tool("save_page", {"url": AI_URL + "/page"}, b.CHAT_LEVEL, True)
+        self.assertIn("Saved to inbox/", out)
+        p = self.vault / re.search(r"(inbox/\S+\.md)", out).group(1)
+        self.assertTrue(self.wait_for(lambda: "## Saved copy" in p.read_text()))
+
+    def test_video_to_note(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        b.web_api("POST", "connections/api", {}, {"name": "TranscriptDock", "base": AI_URL + "/transcriptdock",
+                                                   "key": "td_live_x", "prefix": "Bearer", "post": "/v1/jobs"})
+        self.assertIn("video_to_note", [t["name"] for t in b.chat_tools()])
+        self.assertTrue(b.web_api("GET", "info", {}, {})["video_notes"])
+        LIVE_LOG.clear()
+        out = b.run_chat_tool("video_to_note", {"url": "https://youtu.be/abc"}, b.CHAT_LEVEL, False)
+        p = self.vault / re.search(r"(inbox/\S+\.md)", out).group(1)
+        self.assertTrue(self.wait_for(lambda: "## Transcript" in p.read_text()))
+        t = p.read_text()
+        self.assertEqual(LIVE_LOG[0]["body"], {"source": {"url": "https://youtu.be/abc"}, "mode": "captions_only"})
+        self.assertTrue(LIVE_LOG[0]["idem"])
+        self.assertIn("# 🎬 Blink an LED", t)
+        self.assertIn("Resistor for an LED? :: 220 ohm", t)               # a real flashcard
+        self.assertIn("- Use a 220 ohm resistor", t)
+        self.assertIn("video", t.split("tags:")[1].splitlines()[0])
+        transcript = t.split("## Transcript")[1]
+        self.assertIn("pin 13", transcript)
+        self.assertFalse(any(ln.lstrip().startswith("- [ ]") for ln in transcript.splitlines()))
+        self.assertNotIn(" #notatag", transcript)
+        self.assertIn("isn't a YouTube", b.run_chat_tool("video_to_note", {"url": "https://example.org"}, b.CHAT_LEVEL, False))
+
+    def test_arduino_project_template(self):
+        b = self.brain
+        r = b.web_api("POST", "new", {}, {"template": "arduino", "title": "Parking sensor", "text": "Beep when close."})
+        self.assertTrue(r["path"].startswith("projects/arduino/"))
+        t = (self.vault / r["path"]).read_text()
+        for part in ("# Parking sensor", "Beep when close.", "## Wiring", "```cpp", "[[My Arduino kit]]", "arduino, project"):
+            self.assertIn(part, t)
+        self.assertFalse(any(b.CARD_LINE_RE.match(ln) for ln in t.splitlines()))   # no fake flashcards
+        b.setup_obsidian()
+        self.assertIn("```cpp", (self.vault / "templates/Arduino project.md").read_text())
+
+    def test_offsite_backup_is_locked(self):
+        bk, off = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        try:
+            b = load_brain(self.vault, BRAIN_BACKUP_DIR=str(bk), BRAIN_OFFSITE_DIR=str(off), BRAIN_BACKUP_PASSWORD="pw-123")
+            b.ENC_CHUNK = 1000                                            # several pieces, to test them
+            write(self.vault, "notes/secret.md", "# Secret\n" + "zebra " * 2000)
+            r = b.web_api("POST", "backup", {}, {})
+            self.assertNotIn("message", r)
+            enc = next(off.glob("brain-*.tar.gz.enc"))
+            self.assertNotIn(b"zebra", enc.read_bytes())
+            out = Path(tempfile.mkdtemp()) / "x.tar.gz"
+            b.decrypt_file(enc, out, "pw-123")
+            self.assertEqual(out.read_bytes(), Path(r["path"]).read_bytes())
+            with self.assertRaisesRegex(RuntimeError, "wrong password"):
+                b.decrypt_file(enc, out, "nope")
+            bad = bytearray(enc.read_bytes()); bad[-5] ^= 1
+            enc.write_bytes(bytes(bad))
+            with self.assertRaisesRegex(RuntimeError, "damaged"):
+                b.decrypt_file(enc, out, "pw-123")
+            cut = enc.read_bytes()[:-1100]
+            enc.write_bytes(cut)
+            with self.assertRaises(RuntimeError):
+                b.decrypt_file(enc, out, "pw-123")
+            self.assertTrue(any(c["name"] == "Off-site backup" and c["status"] == "ok" for c in b.doctor()))
+            nopw = load_brain(self.vault, BRAIN_BACKUP_DIR=str(bk), BRAIN_OFFSITE_DIR=str(off))
+            self.assertIn("off-site copy failed", nopw.web_api("POST", "backup", {}, {})["message"])
+            self.assertTrue(any(c["name"] == "Off-site backup" and c["status"] == "warn" for c in nopw.doctor()))
+        finally:
+            shutil.rmtree(bk, ignore_errors=True); shutil.rmtree(off, ignore_errors=True)

@@ -493,6 +493,7 @@ async function api(method, route, body) {
   const r = await fetch("api/" + route, opt);
   if (r.status === 401) { showLogin(S.token ? "That token didn't work." : ""); throw new Error("auth"); }
   const data = await r.json().catch(() => ({}));
+  if (r.status === 429) { showLogin(data.error || "Too many wrong tokens. Try again later."); throw new Error("auth"); }
   if (!r.ok) { const e = new Error(data.error || r.statusText); e.status = r.status; e.data = data; throw e; }
   return data;
 }
@@ -1035,7 +1036,9 @@ function capture(kind = "note", opts = {}) {
   modal(`<h3>Quick capture</h3>
     <div class="seg">${Object.entries(kinds).map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-k="${k}">${l}</button>`).join("")}</div>
     ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
-    ${kind === "link" ? `<input class="field" id="capUrl" type="url" placeholder="https://…" value="${esc(opts.url || "")}">` : ""}
+    ${kind === "link" ? `<input class="field" id="capUrl" type="url" placeholder="https://…" value="${esc(opts.url || "")}">
+      <label class="hint" style="display:flex;gap:8px;align-items:center;margin:-4px 0 10px"><input type="checkbox" id="capKeep" checked> Keep a copy of the page (still readable if the site changes or disappears)</label>
+      ${S.info.video_notes ? `<p class="hint" style="margin:-6px 0 10px">🎬 YouTube, TikTok and Instagram links become video notes: summary, key points, flashcards and transcript.</p>` : ""}` : ""}
     <textarea class="field" id="capText" placeholder="${{ link: "A note about it (optional). Your AI adds a summary.", note: "What's on your mind?", task: "What needs doing?", memory: "A fact your AI should remember, e.g. “I prefer short answers”", journal: "What happened?" }[kind]}"></textarea>
     ${kind === "task" ? `<label class="hint" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">Due <input type="date" class="field" id="capDue" style="margin:0;width:auto">
       ${S.info.reminders ? `⏰ <input type="time" class="field" id="capTime" style="margin:0;width:auto" title="Phone reminder at this time (optional)">` : ""}</label>` : ""}
@@ -1052,7 +1055,7 @@ function capture(kind = "note", opts = {}) {
         if (kind === "link") {
           const url = $("#capUrl").value.trim(); if (!url && !text) return $("#capUrl").focus();
           $("#capSave").disabled = true;
-          try { const r = await api("POST", "share", { url, text, title: opts.title || "" }); closeModal(); toast("Saved: a summary will be added shortly"); await loadNotes(); if (S.view === "home") home(); location.hash = noteHref(r.path); }
+          try { const r = await api("POST", "share", { url, text, title: opts.title || "", keep: $("#capKeep").checked }); closeModal(); toast("Saved: a summary will be added shortly"); await loadNotes(); if (S.view === "home") home(); location.hash = noteHref(r.path); }
           catch (e) { $("#capSave").disabled = false; if (e.message !== "auth") toast("Not saved: " + e.message); }
           return;
         }
@@ -1080,6 +1083,7 @@ function capture(kind = "note", opts = {}) {
 function newNote(title = "") {
   const folders = [...new Set([...S.info.folders, ...S.notes.map(n => folderOf(n.path)).filter(Boolean)])];
   modal(`<h3>New note</h3>
+    <div class="seg"><button class="btn active" data-tpl="">📝 Note</button><button class="btn" data-tpl="arduino">🔌 Arduino project</button></div>
     <input class="field" id="nTitle" placeholder="Title" value="${esc(title)}">
     <textarea class="field" id="nText" placeholder="Write your note (optional, you can also write after creating it)" rows="5"></textarea>
     <select class="field" id="nFolder">${folders.map(f => `<option ${f === (title ? "notes" : "notes") ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
@@ -1087,12 +1091,19 @@ function newNote(title = "") {
     <div class="row"><button class="btn" id="nCancel">Cancel</button><button class="btn primary" id="nCreate">Create</button></div>`,
     m => {
       const t = $("#nTitle"); t.focus(); t.select();
+      let tpl = "";
+      m.querySelectorAll("[data-tpl]").forEach(b => b.onclick = () => {
+        tpl = b.dataset.tpl; m.querySelectorAll("[data-tpl]").forEach(x => x.classList.toggle("active", x === b));
+        $("#nFolder").style.display = tpl ? "none" : "";
+        $("#nText").placeholder = tpl ? "What's the project? (optional) Parts, wiring, code and steps are filled in for you." : "Write your note (optional, you can also write after creating it)";
+        t.placeholder = tpl ? "Project name, e.g. Parking sensor" : "Title"; t.focus();
+      });
       const create = async () => {
         const title = t.value.trim(); if (!title) return t.focus();
         const text = $("#nText").value;
         try {
-          const r = await api("POST", "new", { folder: $("#nFolder").value, title, text, privacy: $("#nPriv").value }); closeModal(); await loadNotes();
-          if (!text.trim()) S.editNext = r.path;   // empty note: open it ready to type
+          const r = await api("POST", "new", tpl ? { template: tpl, title, text, privacy: $("#nPriv").value } : { folder: $("#nFolder").value, title, text, privacy: $("#nPriv").value }); closeModal(); await loadNotes();
+          if (!text.trim() && !tpl) S.editNext = r.path;   // empty note: open it ready to type
           if (location.hash === noteHref(r.path)) showNote(r.path); else location.hash = noteHref(r.path);
         }
         catch (e) { if (e.message !== "auth") toast(e.message); }
@@ -1557,7 +1568,7 @@ async function showStatus() {
   };
   $("#backupNow").onclick = async () => {
     const b = $("#backupNow"); b.disabled = true; b.textContent = "Backing up…";
-    try { const r = await api("POST", "backup"); toast("Backup saved: " + r.path.split("/").pop()); showStatus(); }
+    try { const r = await api("POST", "backup"); toast(r.message || "Backup saved: " + r.path.split("/").pop()); showStatus(); }
     catch (e) { b.disabled = false; b.textContent = "💾 Back up now"; if (e.message !== "auth") toast(e.message); }
   };
 }
@@ -1954,17 +1965,25 @@ const API_PRESETS = {
     help: "Free key at newsapi.org (100 requests a day)." },
   openweather: { name: "OpenWeatherMap", base: "https://api.openweathermap.org/data/2.5", header: "?", param: "appid", prefix: "",
     desc: "Weather alerts and air quality: GET /air_pollution?lat=..&lon=..", help: "Only if you want air quality; normal weather needs no key." },
+  contextfetch: { name: "ContextFetch", base: "https://api.contextfetch.dev", header: "Authorization", prefix: "Bearer",
+    post: "/v1/search /v1/contents /v1/answer /v1/findSimilar /v1/map",
+    desc: 'Web search with clean page text (1 credit each): POST /v1/search {"query":"...","numResults":5,"contents":{"text":true,"highlights":true}}. Read pages: POST /v1/contents {"urls":["https://..."],"text":true}. Quoted answer: POST /v1/answer {"query":"..."}. Similar pages: POST /v1/findSimilar {"url":"..."}. Site map: POST /v1/map {"url":"..."}. Credits left: GET /v1/balance',
+    help: "Works without a key (25 searches a day). A free key (2,500 searches) or paid credits: contextfetch.dev/account. Billing is never allowed from chat." },
+  transcriptdock: { name: "TranscriptDock", base: "https://www.transcriptdock.com", header: "Authorization", prefix: "Bearer",
+    post: "/v1/jobs",
+    desc: 'Video transcripts (YouTube, TikTok, Instagram Reels). 1) POST /v1/jobs {"source":{"url":"VIDEO URL"},"mode":"captions_only"} (1 credit; mode "auto" uses AI, 2 credits a minute, paid plan only, ask first). 2) GET /v1/jobs/JOB_ID?wait=20 until status is succeeded. 3) GET /v1/transcripts/RESULT_ID/export?format=txt',
+    help: "Needs a workspace API key (starts td_live_) from transcriptdock.com. There's a free trial." },
 };
 async function showConnections() {
   S.view = "connections"; S.current = null; setRight(false); renderSidebar();
-  let C; try { C = await api("GET", "connections"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  let C, W; try { [C, W] = await Promise.all([api("GET", "connections"), api("GET", "watches")]); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
   if (S.view !== "connections") return;
   const paint = () => {
     $("#content").innerHTML = `<div class="list"><h2>🔌 Connections</h2>
       <p class="sub">Live information your AI can look up while it answers: weather, money, and services you connect with an API key.</p>
       <div class="card" style="padding:14px 16px">
         <label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="liveOn" ${C.live ? "checked" : ""}> Let Brain Chat use live data</label>
-        <p class="hint" style="margin:4px 0 0">Built in, no key needed: 🌦 weather and forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko). The AI sends only what it looks up, like a city name or “USD to EUR”, never your notes.</p></div>
+        <p class="hint" style="margin:4px 0 0">Built in, no key needed: 🌦 weather and forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko), 📚 Wikipedia, 🎌 anime and manga (MyAnimeList, via Jikan), 🌅 sunrise, sunset, golden and blue hour, 📖 an English dictionary. The AI sends only what it looks up, like a city name or “USD to EUR”, never your notes.</p></div>
       <div class="card" style="padding:14px 16px;margin-top:12px"><div class="look-label">🏠 Home, for the weather</div>
         <form class="quick" id="placeForm" style="margin-top:6px"><input type="text" id="place" placeholder="Your town, e.g. Leeds" value=""><button class="btn primary">Save</button></form>
         <p class="hint" style="margin:6px 0 0">${C.location ? `Set to <b>${esc(C.location.name)}</b>. Your morning briefing includes its weather.` : "Not set yet."}
@@ -1972,12 +1991,22 @@ async function showConnections() {
         <div class="seg" style="margin:10px 0 0">${[["metric", "°C · km/h"], ["imperial", "°F · mph"]].map(([v, l]) => `<button class="btn ${C.units === v ? "active" : ""}" data-u="${v}">${l}</button>`).join("")}</div>
         <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="liveTest">Try it</button></div><div class="hint" id="liveOut" style="white-space:pre-wrap"></div></div>
       <h3 style="margin:22px 0 6px">Your APIs</h3>
-      <p class="hint" style="margin-top:0">Connect any web service with a key: your smart home, news, sports, anything with a JSON API. The key stays on your NAS: it's never shown again, never synced, and never given to the AI. The AI can only <b>read</b> (GET) from the address you enter.</p>
+      <p class="hint" style="margin-top:0">Connect any web service with a key: your smart home, news, sports, anything with a JSON API. The key stays on your NAS: it's never shown again, never synced, and never given to the AI. The AI can only <b>read</b> (GET) from the address you enter, and send data only to the paths you allow.</p>
       ${C.apis.map(a => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <b style="flex:1">${esc(a.name)}</b><span class="hint">${a.has_key ? "🔑 key saved" : "no key"}</span>
           <button class="btn" data-test="${esc(a.id)}">Test</button><button class="btn" data-edit="${esc(a.id)}">Edit</button><button class="btn ghost" data-del="${esc(a.id)}" title="Remove">🗑</button></div>
           <div class="hint">${esc(a.base)}${a.desc ? " · " + esc(a.desc) : ""}</div><div class="hint" id="out-${esc(a.id)}" style="white-space:pre-wrap"></div></div>`).join("") || `<p class="empty">None yet.</p>`}
-      <div class="row" style="justify-content:flex-start"><button class="btn primary" id="addApi">${ICON.plus} Add an API</button></div></div>`;
+      <div class="row" style="justify-content:flex-start"><button class="btn primary" id="addApi">${ICON.plus} Add an API</button></div>
+      <h3 style="margin:22px 0 6px">👁 Watched pages</h3>
+      <p class="hint" style="margin-top:0">The NAS looks at these pages for you and tells you when a price drops, some words appear (“In stock”, “Episode 12”) or anything changes. Alerts show up as a task on the Today page${W.phone ? " and on your phone" : ""}. You can also ask Brain Chat (with 🌐 on): “watch this page and tell me when it's under £200”.</p>
+      ${W.watches.map(w => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <b style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(w.title || w.url)}</b>
+          <button class="btn" data-wcheck="${esc(w.id)}">Check now</button><button class="btn ghost" data-wdel="${esc(w.id)}" title="Stop watching">🗑</button></div>
+          <div class="hint" style="overflow-wrap:anywhere"><a href="${esc(w.url)}" target="_blank" rel="noopener">${esc(w.url)}</a></div>
+          <div class="hint">${{ price: `Price under ${esc(String(w.below))}${w.near ? ` (after “${esc(w.near)}”)` : ""}`, text: `When “${esc(w.phrase)}” appears`, change: "When anything new appears" }[w.kind]} · every ${w.hours} h
+            ${w.last_check ? ` · checked ${esc(new Date(w.last_check * 1000).toLocaleString())}: ${esc(w.last_error ? "⚠ " + w.last_error : w.last_value)}` : ""}</div>
+          ${w.last_alert ? `<div class="hint">🔔 ${esc(w.last_alert)}</div>` : ""}</div>`).join("") || `<p class="empty">Nothing watched yet.</p>`}
+      <div class="row" style="justify-content:flex-start"><button class="btn primary" id="addWatch">${ICON.plus} Watch a page</button></div></div>`;
     const put = async body => { try { C = await api("PUT", "connections", body); paint(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
     $("#liveOn").onchange = e => put({ live: e.target.checked });
     $("#placeForm").onsubmit = e => { e.preventDefault(); const v = $("#place").value.trim(); if (v) put({ place: v }); };
@@ -1985,6 +2014,16 @@ async function showConnections() {
     $("#content").querySelectorAll("[data-u]").forEach(b => b.onclick = () => put({ units: b.dataset.u }));
     $("#liveTest").onclick = async () => { $("#liveOut").textContent = "Checking…"; try { const r = await api("POST", "connections/test", {}); $("#liveOut").textContent = r.result; } catch (e) { $("#liveOut").textContent = e.message; } };
     $("#addApi").onclick = () => editApi(null);
+    $("#addWatch").onclick = () => addWatch();
+    $("#content").querySelectorAll("[data-wcheck]").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "Checking…";
+      try { const r = await api("POST", "watches/check", { id: b.dataset.wcheck }); W.watches = r.watches; paint(); toast(r.watch.message || r.watch.last_error || "Nothing new: " + r.watch.last_value); }
+      catch (e) { b.disabled = false; b.textContent = "Check now"; if (e.message !== "auth") toast(e.message); }
+    });
+    $("#content").querySelectorAll("[data-wdel]").forEach(b => b.onclick = async () => {
+      if (!confirm("Stop watching this page?")) return;
+      try { W.watches = (await api("DELETE", "watches?" + q({ id: b.dataset.wdel }))).watches; paint(); } catch (e) { if (e.message !== "auth") toast(e.message); }
+    });
     $("#content").querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editApi(C.apis.find(a => a.id === b.dataset.edit)));
     $("#content").querySelectorAll("[data-test]").forEach(b => b.onclick = async () => {
       const out = $("#out-" + b.dataset.test); out.textContent = "Testing…";
@@ -1995,11 +2034,38 @@ async function showConnections() {
       try { C = await api("DELETE", "connections/api?" + q({ id: b.dataset.del })); paint(); } catch (e) { if (e.message !== "auth") toast(e.message); }
     });
   };
+  const addWatch = () => {
+    let kind = "price";
+    const form = () => {
+      modal(`<h3>Watch a page</h3>
+        <input class="field" id="wUrl" type="url" placeholder="https://… the page to watch">
+        <div class="seg">${[["price", "💷 Price drops"], ["text", "🔤 Words appear"], ["change", "🔄 Anything changes"]].map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-wk="${k}">${l}</button>`).join("")}</div>
+        ${kind === "price" ? `<input class="field" id="wBelow" inputmode="decimal" placeholder="Tell me when it's under… e.g. 200">
+          <input class="field" id="wNear" placeholder="Words just before the price (optional, if the page shows several prices)">` : ""}
+        ${kind === "text" ? `<input class="field" id="wPhrase" placeholder="Words to look for, e.g. In stock">` : ""}
+        <label class="hint">Check every <select class="field" id="wHours" style="width:auto;margin:4px 0">${[[3, "3 hours"], [6, "6 hours"], [12, "12 hours"], [24, "day"], [168, "week"]].map(([v, l]) => `<option value="${v}" ${v === 12 ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <div class="row"><button class="btn" id="wCancel">Cancel</button><button class="btn primary" id="wSave">Watch it</button></div>`, m => {
+        m.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => { const u = $("#wUrl").value; kind = b.dataset.wk; form(); $("#wUrl").value = u; });
+        $("#wCancel").onclick = closeModal;
+        $("#wSave").onclick = async () => {
+          const url = $("#wUrl").value.trim(); if (!url) return $("#wUrl").focus();
+          $("#wSave").disabled = true; $("#wSave").textContent = "Looking at the page…";
+          try {
+            const r = await api("POST", "watches", { url, kind, below: $("#wBelow")?.value, near: $("#wNear")?.value, phrase: $("#wPhrase")?.value, hours: +$("#wHours").value });
+            W.watches = r.watches; closeModal(); paint();
+            toast(r.watch.last_error ? "Watching, but: " + r.watch.last_error : "Watching it. Right now: " + r.watch.last_value + (r.watch.message ? ". " + r.watch.message : ""));
+          } catch (e) { $("#wSave").disabled = false; $("#wSave").textContent = "Watch it"; if (e.message !== "auth") toast(e.message); }
+        };
+        $("#wUrl").focus();
+      });
+    };
+    form();
+  };
   const editApi = a => {
     const form = preset => {
       const p = a || API_PRESETS[preset];
       modal(`<h3>${a ? "Edit " + esc(a.name) : "Add an API"}</h3>
-        ${a ? "" : `<div class="seg">${Object.entries({ custom: "Any API", homeassistant: "Home Assistant", newsapi: "NewsAPI", openweather: "OpenWeatherMap" }).map(([k, l]) => `<button class="btn ${k === preset ? "active" : ""}" data-p="${k}">${l}</button>`).join("")}</div>`}
+        ${a ? "" : `<div class="seg">${Object.entries({ custom: "Any API", homeassistant: "Home Assistant", newsapi: "NewsAPI", openweather: "OpenWeatherMap", contextfetch: "ContextFetch", transcriptdock: "TranscriptDock" }).map(([k, l]) => `<button class="btn ${k === preset ? "active" : ""}" data-p="${k}">${l}</button>`).join("")}</div>`}
         ${API_PRESETS[preset]?.help && !a ? `<p class="hint">💡 ${esc(API_PRESETS[preset].help)}</p>` : ""}
         <input class="field" id="apiName" placeholder="Name, e.g. My weather station" value="${esc(p.name)}">
         <input class="field" id="apiBase" placeholder="Address, e.g. https://api.example.com/v1" value="${esc(p.base)}">
@@ -2010,14 +2076,16 @@ async function showConnections() {
           <label class="hint">Header <input class="field" id="apiHeader" style="margin:4px 0;width:170px" value="${esc(p.header || "Authorization")}"></label>
           <label class="hint">Before the key <input class="field" id="apiPrefix" style="margin:4px 0;width:110px" value="${esc(p.prefix ?? "")}"></label>
           <label class="hint">or in the address as <input class="field" id="apiParam" style="margin:4px 0;width:110px" placeholder="e.g. apikey" value="${esc(p.param || "")}"></label></div>
-          <p class="hint">Most APIs: header <code>Authorization</code> with <code>Bearer</code>. Some want a header like <code>X-Api-Key</code>, or <code>?apikey=…</code> in the address (fill in the last box).</p></details>
+          <p class="hint">Most APIs: header <code>Authorization</code> with <code>Bearer</code>. Some want a header like <code>X-Api-Key</code>, or <code>?apikey=…</code> in the address (fill in the last box).</p>
+          <label class="hint">Paths the AI may send data to (POST), space separated. Empty = read only. Use * for a part that changes.
+            <input class="field" id="apiPost" style="margin:4px 0" placeholder="e.g. /v1/search /v1/jobs" value="${esc(p.post || "")}"></label></details>
         <div class="row"><button class="btn" id="apiCancel">Cancel</button><button class="btn primary" id="apiSave">Save</button></div>`, m => {
         m.querySelectorAll("[data-p]").forEach(b => b.onclick = () => form(b.dataset.p));
         $("#apiCancel").onclick = closeModal;
         $("#apiSave").onclick = async () => {
           const param = $("#apiParam").value.trim();
           const body = { id: a?.id, name: $("#apiName").value.trim(), base: $("#apiBase").value.trim(), desc: $("#apiDesc").value.trim(),
-            header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param };
+            header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param, post: $("#apiPost").value.trim() };
           const key = $("#apiKey").value.trim(); if (key) body.key = key;
           try { C = await api("POST", "connections/api", body); closeModal(); paint(); toast("Saved. Press Test to check it works"); }
           catch (e) { if (e.message !== "auth") toast(e.message); }
@@ -2340,7 +2408,10 @@ async function sendChat() {
             web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
             exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
-            call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
+            wikipedia: `📚 Looked up “${esc(a.query || "")}” on Wikipedia`, anime_info: `🎌 Looked up ${a.kind === "season" ? "this season's anime" : "“" + esc(a.query || "") + "” on MyAnimeList"}`, sun_times: `🌅 Checked sun times${a.place ? " for " + esc(a.place) : ""}${a.date ? " on " + esc(a.date) : ""}`, define_word: `📖 Looked up “${esc(a.word || "")}”`,
+            call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}`,
+            save_page: `💾 Saved ${esc(a.url || "a page")}`, watch_page: `👁 Watching ${esc(a.url || "a page")}`,
+            video_to_note: `🎬 Making notes from ${esc(a.url || "a video")}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
         else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
@@ -2426,7 +2497,8 @@ async function start() {
       capture("link", { url: sp.get("url") || "", text: sp.get("text") || "", title: sp.get("title") || "" });
     }
   } catch (e) {
-    if (e.message !== "auth") $("#root").innerHTML = `<div class="login"><h2>Can't reach your brain</h2><p class="sub">${esc(e.message)}</p><button class="btn" onclick="start()">Try again</button></div>`;
+    if (e.message !== "auth") $("#root").innerHTML = `<div class="login"><h2>Can't reach your brain</h2><p class="sub">${esc(e.message)}</p><button class="btn" id="retry">Try again</button></div>`;
+    const rb = document.getElementById("retry"); if (rb) rb.onclick = () => start();
   }
 }
 start();
