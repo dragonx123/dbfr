@@ -133,7 +133,7 @@ class BrainPlugin extends Plugin {
     try {
       const c = await this.api("GET", "connections?path=" + encodeURIComponent(file.path));
       new ListModal(this, `Connected to “${c.title}”`, [
-        ...c.similar.slice(0, 8).map(s => ({ path: s.path, title: s.title, note: Math.round(s.score * 100) + "% similar" })),
+        ...c.similar.slice(0, 8).map(s => ({ path: s.path, title: s.title, note: Math.round(s.score * 100) + "% similar" + (s.why?.length ? " · " + s.why.join(", ") : "") })),
         ...c.linked_from.map(p => ({ path: p, title: p.split("/").pop().replace(/\.md$/, ""), note: "links here" })),
       ]).open();
     } catch (e) { new Notice("🧠 " + e.message); }
@@ -420,7 +420,7 @@ class ChatView extends ItemView {
       search_brain: `🔎 Searched your brain for “${a.query || ""}”`, read_note: `📄 Read ${a.path || "a note"}`,
       remember: `💾 Remembered: ${a.fact || ""}`, journal: "📓 Added to journal", add_task: `☑ Added task: ${a.text || ""}`,
       list_tasks: "☑ Looked at your tasks", connections: `🕸️ Looked at connections of ${a.path || ""}`,
-      web_search: `🌐 Searched the web for “${a.query || ""}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${(String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1]}`, get_weather: `🌦 Checked the weather${a.place ? " in " + a.place : ""}`, save_page: `💾 Saved ${a.url || "a page"}`, watch_page: `👁 Watching ${a.url || "a page"}`, video_to_note: `🎬 Making notes from ${a.url || "a video"}`,
+      web_search: `🌐 Searched the web for “${a.query || ""}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${(String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1]}`, get_weather: `🌦 Checked the weather${a.place ? " in " + a.place : ""}`, save_page: `💾 Saved ${a.url || "a page"}`, build_wiki: `📚 Built wiki pages from ${a.path || "a source"}`, watch_page: `👁 Watching ${a.url || "a page"}`, video_to_note: `🎬 Making notes from ${a.url || "a video"}`,
       exchange_rate: `💱 Checked ${a.base || ""} → ${a.to || ""}`, crypto_price: `₿ Checked ${a.coins || ""} prices`,
       wikipedia: `📚 Looked up “${a.query || ""}” on Wikipedia`, anime_info: `🎌 Looked up ${a.kind === "season" ? "this season's anime" : "“" + (a.query || "") + "” on MyAnimeList"}`, sun_times: `🌅 Checked sun times${a.place ? " for " + a.place : ""}${a.date ? " on " + a.date : ""}`, define_word: `📖 Looked up “${a.word || ""}”`,
       call_api: `🔌 Asked ${a.name || "an API"}${a.path ? " " + a.path : ""}`,
