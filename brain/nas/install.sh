@@ -104,7 +104,7 @@ if [ -f "$ENV" ]; then
   if [ "$ACTION" = update ]; then KEEP=yes; else ask KEEP "Found your saved settings. Keep them? (yes = only ask about new options, no = go through every question)" "yes"; fi
   case "$KEEP" in y|Y|yes|YES|Yes) KEEP=yes ;; *) KEEP=no ;; esac
   if [ "$KEEP" = yes ] && [ "$ACTION" != update ]; then
-    ask CHANGE "Change anything? Type one or more of:  pc  pictures  voice  web  address  backups
+    ask CHANGE "Change anything? Type one or more of:  pc  pictures  voice  web  address  backups  token
   or press Enter to change nothing." ""
     CHANGE_KEYS=""
     for w in $(printf '%s' "$CHANGE" | tr ',A-Z' ' a-z'); do
@@ -115,6 +115,7 @@ if [ -f "$ENV" ]; then
         web|search) CHANGE_KEYS="$CHANGE_KEYS BRAIN_WEB_SEARCH" ;;
         address|url) CHANGE_KEYS="$CHANGE_KEYS BRAIN_PUBLIC_URL" ;;
         backups|backup) CHANGE_KEYS="$CHANGE_KEYS BRAIN_BACKUP_PATH" ;;
+        token|tokens) BRAIN_TOKEN="" BRAIN_LOCAL_AI_TOKEN="" NEW_TOKEN=yes ;;   # new ones are made below
         *) warn "\"$w\" isn't one of the choices; ignored." ;;
       esac
     done
@@ -319,6 +320,7 @@ say ""
 say " Open in any browser (PC, phone):   http://$NAS_IP:$PORT"
 say " Your token (to unlock it):         $BRAIN_TOKEN"
 say "   → Save the token in your password manager."
+[ "${NEW_TOKEN:-}" = yes ] && say "   ⚠ This is a NEW token: the old one stops working. Enter the new one in the web app, Obsidian and your phones."
 say ""
 say " Sync to your devices (Syncthing):  http://$NAS_IP:8384"
 say "   → Add the folder path /brain, then share it with your PC and phones."

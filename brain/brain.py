@@ -4153,6 +4153,11 @@ def doctor() -> list[dict]:
     add("Login token", "ok" if os.environ.get("BRAIN_TOKEN") else "warn",
         "set" if os.environ.get("BRAIN_TOKEN") else "not set: anyone on your network could open the brain",
         "" if os.environ.get("BRAIN_TOKEN") else "Set BRAIN_TOKEN (install.sh does this for you).")
+    n, where = login_guard.summary()
+    if n:
+        add("Wrong logins", "warn", f"{n} wrong token(s) in the last day, from {', '.join(where)}",
+            "If that wasn't you (an old token saved on a phone or in Obsidian), someone is guessing: "
+            "make a new one: run the NAS installer and type  token  at Change anything?")
     # meaning search
     if not OLLAMA:
         add("Meaning search", "warn", "off (keyword search only)", "Set BRAIN_OLLAMA to an Ollama server to search by meaning.")
@@ -4464,6 +4469,45 @@ def mcp_stdio() -> None:
             sys.stdout.flush()
 
 
+class LoginGuard:
+    """Wrong-token protection: 10 wrong tries from one place in 15 minutes locks that place out for 15 minutes.
+    Wrong tries are remembered (without the token typed) so ⚙ Status can show them."""
+    TRIES, WINDOW, LOCK = 10, 900, 900
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.fails: dict[str, list[float]] = {}
+        self.until: dict[str, float] = {}
+        self.log: list[tuple[float, str]] = []
+
+    def blocked(self, who: str) -> int:
+        with self.lock:
+            left = self.until.get(who, 0) - time.time()
+            return int(left) + 1 if left > 0 else 0
+
+    def failed(self, who: str) -> None:
+        now = time.time()
+        with self.lock:
+            recent = [t for t in self.fails.get(who, []) if now - t < self.WINDOW] + [now]
+            self.fails[who] = recent
+            self.log = [x for x in self.log if now - x[0] < 86400][-200:] + [(now, who)]
+            if len(recent) >= self.TRIES:
+                self.until[who], self.fails[who] = now + self.LOCK, []
+                print(f"[brain] {who} locked out for 15 minutes after {self.TRIES} wrong tokens", file=sys.stderr)
+            if len(self.fails) > 5000:   # someone making up addresses: forget the oldest
+                for k in list(self.fails)[:2500]:
+                    self.fails.pop(k, None)
+
+    def summary(self) -> tuple[int, list[str]]:
+        now = time.time()
+        with self.lock:
+            day = [w for t, w in self.log if now - t < 86400]
+        return len(day), sorted(set(day))[:5]
+
+
+login_guard = LoginGuard()
+
+
 def mcp_http(host: str, port: int, token: str | None) -> None:
     """MCP over HTTP (Streamable HTTP, JSON responses) at /mcp, e.g. on a NAS."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -4472,18 +4516,54 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
     MAX_BODY = 40 * 2**20  # room for a phone photo (sent as text, so ~1/3 bigger)
     OBSIDIAN_ORIGINS = {"app://obsidian.md", "capacitor://localhost", "http://localhost"}
     web_dir = Path(__file__).resolve().parent / "web"
+    page_cache: dict = {}
+
+    def page_csp(html: bytes) -> str:
+        """Only the page's own scripts may run (by hash), so text slipped into a note can never run as code."""
+        import base64 as b64
+        hashes = " ".join("'sha256-" + b64.b64encode(hashlib.sha256(m).digest()).decode() + "'"
+                          for m in re.findall(rb"<script>(.*?)</script>", html, re.S))
+        return ("default-src 'none'; script-src " + hashes + "; style-src 'unsafe-inline'; connect-src 'self'; "
+                "img-src 'self' blob: data: https:; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'; "
+                "frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+    def web_page() -> tuple[bytes, str] | None:
+        f = web_dir / "index.html"
+        try:
+            mt = f.stat().st_mtime_ns
+        except OSError:
+            return None
+        if page_cache.get("mtime") != mt:
+            html = f.read_bytes()
+            page_cache.update(mtime=mt, html=html, csp=page_csp(html))
+        return page_cache["html"], page_cache["csp"]
 
     class H(BaseHTTPRequestHandler):
-        def _send(self, code, body=None, ctype="application/json"):
+        timeout = 120   # a connection that sends nothing for 2 minutes is dropped
+
+        def _send(self, code, body=None, ctype="application/json", extra=None):
             data = b"" if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
             self.send_response(code)
             if data:
                 self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("X-Content-Type-Options", "nosniff")
+            self._security_headers()
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
             self._cors()
             self.end_headers()
             self.wfile.write(data)
+
+        def _security_headers(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")                 # no other site can show the brain inside theirs
+            self.send_header("Referrer-Policy", "no-referrer")          # links you open don't learn the brain's address
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Resource-Policy", "same-site")
+            self.send_header("Permissions-Policy", "geolocation=(), camera=(self), microphone=(self), payment=(), usb=()")
+            self.send_header("Strict-Transport-Security", "max-age=31536000")   # only takes effect over https
+            if not urlsplit(self.path).path.startswith(("/icon-", "/manifest")):
+                self.send_header("Cache-Control", "no-store")           # notes never sit in the browser's cache
 
         def _cors(self):
             # Let the Obsidian app (desktop and mobile) call the API. Browsers on other sites still can't.
@@ -4495,6 +4575,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
         def do_OPTIONS(self):
             origin = self.headers.get("Origin", "")
             self.send_response(204 if origin in OBSIDIAN_ORIGINS else 403)
+            self.send_header("X-Content-Type-Options", "nosniff")
             if origin in OBSIDIAN_ORIGINS:
                 self._cors()
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
@@ -4503,11 +4584,24 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        def _client(self) -> str:
+            ip = self.client_address[0]
+            fwd = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()[:64]   # Tailscale serve / a proxy
+            return f"{ip} via {fwd}" if fwd else ip
+
         def _authed(self) -> bool:
             if not token:
                 return True
+            who = self._client()
+            wait = login_guard.blocked(who)
+            if wait:
+                self._send(429, {"error": f"Too many wrong tokens. Try again in {wait // 60 + 1} minutes."},
+                           extra={"Retry-After": str(wait)})
+                return False
             if hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}"):
                 return True
+            if self.headers.get("Authorization"):
+                login_guard.failed(who)
             self._send(401, {"error": "missing or wrong token"})
             return False
 
@@ -4532,7 +4626,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
         def do_GET(self):
             path = urlsplit(self.path).path
             if path == "/health":
-                return self._send(200, {"ok": True, "vault": str(VAULT)})
+                return self._send(200, {"ok": True})
             if path == "/api/file":  # pictures and attachments for the web app
                 if not self._authed():
                     return
@@ -4554,9 +4648,9 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             if path in static and (web_dir / path[1:]).exists():
                 return self._send(200, (web_dir / path[1:]).read_bytes(), static[path])
             if path in ("/", "/index.html"):
-                page = web_dir / "index.html"
-                if page.exists():
-                    return self._send(200, page.read_bytes(), "text/html; charset=utf-8")
+                page = web_page()
+                if page:
+                    return self._send(200, page[0], "text/html; charset=utf-8", {"Content-Security-Policy": page[1]})
                 return self._send(404, b"web/index.html is missing next to brain.py", "text/plain")
             self._send(404 if path != "/mcp" else 405)  # /mcp: no server-initiated stream
 
@@ -4579,7 +4673,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 return self._send(400, {"error": "bad JSON"})
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache")
+            self._security_headers()
             self.send_header("X-Accel-Buffering", "no")
             self._cors()
             self.end_headers()

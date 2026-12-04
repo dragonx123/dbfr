@@ -962,6 +962,31 @@ class TestServer(VaultTest):
         self.assertEqual(self.mcp_search("wrong")[0], 401)
         self.assertEqual(self.call("/api/note?path=../../etc/passwd", "owner-token")[0], 400)
 
+    def test_security_headers_and_wrong_token_lockout(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as r:
+            html, h = r.read(), r.headers
+        csp = h["Content-Security-Policy"]
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertNotIn("unsafe-inline' ;", csp.split("script-src")[1].split(";")[0] + " ;")   # scripts only by hash
+        import base64, hashlib, re as _re
+        for script in _re.findall(rb"<script>(.*?)</script>", html, _re.S):
+            self.assertIn(base64.b64encode(hashlib.sha256(script).digest()).decode(), csp)
+        self.assertNotIn(b'onclick="', html)                                 # inline handlers wouldn't run
+        self.assertEqual((h["X-Frame-Options"], h["Referrer-Policy"], h["Cache-Control"]), ("DENY", "no-referrer", "no-store"))
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=5) as r:
+            self.assertEqual(json.loads(r.read()), {"ok": True})              # no folder names for strangers
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/notes", headers={"Authorization": "Bearer owner-token"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.headers["Cache-Control"], "no-store")
+        for _ in range(10):
+            self.assertEqual(self.call("/api/notes", "guess")[0], 401)
+        code, body = self.call("/api/notes", "owner-token")                  # locked out, even with the right token
+        self.assertEqual(code, 429)
+        self.assertIn("Too many", body)
+        self.assertTrue(any(c["name"] == "Wrong logins" for c in self.brain.doctor()))
+        self.brain.login_guard.until.clear()
+        self.assertEqual(self.call("/api/notes", "owner-token")[0], 200)
+
     def test_obsidian_app_may_call_api_but_other_sites_may_not(self):
         def preflight(origin):
             req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/chat", method="OPTIONS",

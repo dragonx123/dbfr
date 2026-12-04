@@ -493,6 +493,7 @@ async function api(method, route, body) {
   const r = await fetch("api/" + route, opt);
   if (r.status === 401) { showLogin(S.token ? "That token didn't work." : ""); throw new Error("auth"); }
   const data = await r.json().catch(() => ({}));
+  if (r.status === 429) { showLogin(data.error || "Too many wrong tokens. Try again later."); throw new Error("auth"); }
   if (!r.ok) { const e = new Error(data.error || r.statusText); e.status = r.status; e.data = data; throw e; }
   return data;
 }
@@ -2437,7 +2438,8 @@ async function start() {
       capture("link", { url: sp.get("url") || "", text: sp.get("text") || "", title: sp.get("title") || "" });
     }
   } catch (e) {
-    if (e.message !== "auth") $("#root").innerHTML = `<div class="login"><h2>Can't reach your brain</h2><p class="sub">${esc(e.message)}</p><button class="btn" onclick="start()">Try again</button></div>`;
+    if (e.message !== "auth") $("#root").innerHTML = `<div class="login"><h2>Can't reach your brain</h2><p class="sub">${esc(e.message)}</p><button class="btn" id="retry">Try again</button></div>`;
+    const rb = document.getElementById("retry"); if (rb) rb.onclick = () => start();
   }
 }
 start();
