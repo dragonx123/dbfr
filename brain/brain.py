@@ -3431,8 +3431,8 @@ def public_conn() -> dict:
             "apis": [{k: v for k, v in a.items() if k != "key"} | {"has_key": bool(a.get("key"))} for a in c["apis"]]}
 
 
-def get_json(url: str, headers: dict | None = None, timeout: float = 12):
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "brain/" + VERSION, **(headers or {})})
+def get_json(url: str, headers: dict | None = None, timeout: float = 12, data: bytes | None = None):
+    req = urllib.request.Request(url, data=data, headers={"Accept": "application/json", "User-Agent": "brain/" + VERSION, **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read(1_000_000)
         try:
@@ -3654,14 +3654,28 @@ def sun_times(place: str = "", date: str = "") -> str:
         + ("" if soon else ", in today's time zone: a daylight-saving change before that date shifts them an hour") + ".)"])
 
 
-def call_api(name: str, path: str = "", params: dict | None = None) -> str:
-    """GET from one of the user's own APIs, with its key added. Only under the base address they saved."""
+def post_paths(a: dict) -> list[str]:
+    """The paths the user lets the AI send data (POST) to on a connection, e.g. /v1/search or /v1/jobs/*/cancel."""
+    return [p if p.startswith("/") else "/" + p for p in re.split(r"[\s,]+", a.get("post") or "") if p.strip("/")]
+
+
+def call_api(name: str, path: str = "", params: dict | None = None, body: dict | None = None) -> str:
+    """Call one of the user's own APIs, with its key added. Only under the base address they saved.
+    A GET, or a POST with a JSON body when the user allowed POST on that path."""
+    import fnmatch
+    import uuid
     a = next((x for x in load_conn()["apis"] if x["id"] == name or x["name"].lower() == str(name).lower()), None)
     if not a:
         return f"No connection called {name!r}."
     path = str(path or "").strip()
     if "://" in path or ".." in path or path.startswith("//") or any(ch in path for ch in "\r\n"):
         return "That path isn't allowed: give a path under the connection's address, like /states."
+    if body is not None:
+        bare = "/" + path.split("?")[0].strip("/")
+        if not any(fnmatch.fnmatchcase(bare, p.rstrip("/") or "/") for p in post_paths(a)):
+            allowed = ", ".join(post_paths(a))
+            return (f"Sending data to {bare} on {a['name']} isn't allowed. " +
+                    (f"Allowed: {allowed}." if allowed else "This connection is read-only (GET)."))
     url = a["base"].rstrip("/") + ("/" + path.lstrip("/") if path else "")
     if params:
         url += ("&" if "?" in url else "?") + urllib.parse.urlencode({str(k): str(v) for k, v in params.items()})
@@ -3674,11 +3688,15 @@ def call_api(name: str, path: str = "", params: dict | None = None) -> str:
         else:
             headers[a.get("header") or "Authorization"] = ((a.get("prefix") or "").strip() + " " + a["key"]).strip()
     try:
-        d = get_json(url, headers, timeout=15)
+        if body is None:
+            d = get_json(url, headers, timeout=40)
+        else:
+            headers.update({"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())})
+            d = get_json(url, headers, timeout=40, data=json.dumps(body).encode())
     except urllib.error.HTTPError as e:
-        return f"{a['name']} answered with error {e.code}: {e.read(300).decode(errors='replace')}"
+        return f"{a['name']} answered with error {e.code}: {e.read(400).decode(errors='replace')}"
     text = d if isinstance(d, str) else json.dumps(d, ensure_ascii=False)
-    return text[:6000] + (" …(cut short)" if len(text) > 6000 else "")
+    return text[:8000] + (" …(cut short)" if len(text) > 8000 else "")
 
 
 def live_tools() -> list[dict]:
@@ -3715,13 +3733,16 @@ def live_tools() -> list[dict]:
                                                            "currency": {"type": "string", "description": "e.g. usd, eur"}}, "required": ["coins"]}},
     ]
     if c["apis"]:
-        listing = "; ".join(f"{a['id']}: {a.get('desc') or a['name']} (base {a['base']})" for a in c["apis"])
-        tools.append({"name": "call_api", "description": "Read data from one of the user's own connected services (a GET request). "
-                                                        "Available: " + listing,
+        listing = "; ".join(f"{a['id']}: {a.get('desc') or a['name']} (base {a['base']}"
+                            + (f"; POST allowed on {', '.join(post_paths(a))}" if post_paths(a) else "") + ")" for a in c["apis"])
+        tools.append({"name": "call_api", "description": "Use one of the user's own connected services: a GET request, or a POST "
+                                                        "with a JSON body where POST is allowed. Available: " + listing,
                       "inputSchema": {"type": "object", "properties": {
                           "name": {"type": "string", "description": "the connection id"},
                           "path": {"type": "string", "description": "path under its base address, e.g. /states/sensor.temp"},
-                          "params": {"type": "object", "description": "query parameters"}}, "required": ["name"]}})
+                          "params": {"type": "object", "description": "query parameters"},
+                          "body": {"type": "object", "description": "JSON to send: makes it a POST (only where allowed)"}},
+                          "required": ["name"]}})
     return tools
 
 
@@ -3742,7 +3763,8 @@ def run_live_tool(name: str, a: dict) -> str:
         if name == "define_word":
             return define_word(str(a["word"]))
         if name == "call_api":
-            return call_api(str(a["name"]), str(a.get("path") or ""), a.get("params") if isinstance(a.get("params"), dict) else None)
+            return call_api(str(a["name"]), str(a.get("path") or ""), a.get("params") if isinstance(a.get("params"), dict) else None,
+                            a["body"] if isinstance(a.get("body"), dict) else None)
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return f"Couldn't reach the service: {e}"
     except (ValueError, KeyError) as e:
@@ -3782,8 +3804,11 @@ def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
             header = pick("header", "Authorization") or "Authorization"
             if header != "?" and not HEADER_RE.fullmatch(header):
                 raise ApiError(400, "The header name can only have letters, digits and dashes.")
-            entry = {"id": aid, "name": name, "base": base.rstrip("/"), "desc": pick("desc")[:300],
-                     "header": header, "prefix": pick("prefix")[:20], "param": pick("param")[:30],
+            post = pick("post")[:400]
+            if any(bad in post for bad in ("://", "..", "?")):
+                raise ApiError(400, "POST paths are paths under the address, like /v1/search (use * for a part that changes).")
+            entry = {"id": aid, "name": name, "base": base.rstrip("/"), "desc": pick("desc")[:600],
+                     "header": header, "prefix": pick("prefix")[:20], "param": pick("param")[:30], "post": post,
                      "key": str(body["key"]).strip() if body.get("key") else old.get("key", "")}
             c["apis"] = [x for x in c["apis"] if x["id"] != aid] + [entry]
             save_conn(c)

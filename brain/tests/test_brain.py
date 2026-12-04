@@ -125,6 +125,10 @@ class FakeAI(BaseHTTPRequestHandler):
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         body = {} if self.path.endswith("/transcriptions") else json.loads(raw)
+        if self.path.startswith("/cf/"):  # an own API that takes POSTs (like ContextFetch)
+            LIVE_LOG.append({"path": self.path, "body": body, "auth": self.headers.get("Authorization"),
+                             "idem": self.headers.get("Idempotency-Key"), "type": self.headers.get("Content-Type")})
+            return self._json(200, {"results": [{"title": "Found it", "url": "https://example.org/x"}]})
         if self.path == "/":  # ntfy JSON publishing
             NTFY_LOG.append(body)
             return self._json(200, {"id": "abc", "topic": body.get("topic")})
@@ -1350,6 +1354,32 @@ class TestConnections(VaultTest):
         self.assertEqual(b.web_api("GET", "connections", {}, {})["apis"], [])
         with self.assertRaises(b.ApiError):
             b.web_api("POST", "connections/api", {}, {"name": "x", "base": "ftp://nope"})
+
+    def test_own_api_can_post_only_where_allowed(self):
+        b = self.live_brain()
+        b.web_api("POST", "connections/api", {}, {"name": "ContextFetch", "base": AI_URL + "/cf", "key": "cf-key", "prefix": "Bearer",
+                                                   "post": "/v1/search /v1/jobs/*/cancel"})
+        tool = next(t for t in b.live_tools() if t["name"] == "call_api")
+        self.assertIn("POST allowed on /v1/search", tool["description"])
+        self.assertIn("body", tool["inputSchema"]["properties"])
+        out = b.run_live_tool("call_api", {"name": "contextfetch", "path": "/v1/search", "body": {"query": "natsu"}})
+        self.assertIn("Found it", out)
+        sent = LIVE_LOG[-1]
+        self.assertEqual((sent["path"], sent["body"], sent["auth"], sent["type"]),
+                         ("/cf/v1/search", {"query": "natsu"}, "Bearer cf-key", "application/json"))
+        self.assertTrue(sent["idem"])
+        self.assertIn("Found it", b.call_api("contextfetch", "v1/jobs/abc/cancel", body={}))   # * matches one changing part
+        n = len(LIVE_LOG)
+        for bad in ("/v1/billing/auto-reload", "/v1/search/../keys/free", "/v1/jobs/abc/retry", "/"):
+            self.assertIn("allowed", b.call_api("contextfetch", bad, body={"x": 1}), bad)
+        self.assertEqual(len(LIVE_LOG), n)                                   # nothing was sent
+        b.web_api("POST", "connections/api", {}, {"name": "Read only", "base": AI_URL + "/cf"})
+        self.assertIn("read-only", b.call_api("read-only", "/v1/search", body={}))
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "connections/api", {}, {"name": "x", "base": AI_URL, "post": "https://evil.example/x"})
+        page = (HERE / "web/index.html").read_text()
+        self.assertIn("contextfetch:", page)
+        self.assertIn("transcriptdock:", page)
 
     def test_chat_can_use_live_tools(self):
         b = self.live_brain()

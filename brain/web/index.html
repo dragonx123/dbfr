@@ -1954,6 +1954,14 @@ const API_PRESETS = {
     help: "Free key at newsapi.org (100 requests a day)." },
   openweather: { name: "OpenWeatherMap", base: "https://api.openweathermap.org/data/2.5", header: "?", param: "appid", prefix: "",
     desc: "Weather alerts and air quality: GET /air_pollution?lat=..&lon=..", help: "Only if you want air quality; normal weather needs no key." },
+  contextfetch: { name: "ContextFetch", base: "https://api.contextfetch.dev", header: "Authorization", prefix: "Bearer",
+    post: "/v1/search /v1/contents /v1/answer /v1/findSimilar /v1/map",
+    desc: 'Web search with clean page text (1 credit each): POST /v1/search {"query":"...","numResults":5,"contents":{"text":true,"highlights":true}}. Read pages: POST /v1/contents {"urls":["https://..."],"text":true}. Quoted answer: POST /v1/answer {"query":"..."}. Similar pages: POST /v1/findSimilar {"url":"..."}. Site map: POST /v1/map {"url":"..."}. Credits left: GET /v1/balance',
+    help: "Works without a key (25 searches a day). A free key (2,500 searches) or paid credits: contextfetch.dev/account. Billing is never allowed from chat." },
+  transcriptdock: { name: "TranscriptDock", base: "https://www.transcriptdock.com", header: "Authorization", prefix: "Bearer",
+    post: "/v1/jobs",
+    desc: 'Video transcripts (YouTube, TikTok, Instagram Reels). 1) POST /v1/jobs {"source":{"url":"VIDEO URL"},"mode":"captions_only"} (1 credit; mode "auto" uses AI, 2 credits a minute, paid plan only, ask first). 2) GET /v1/jobs/JOB_ID?wait=20 until status is succeeded. 3) GET /v1/transcripts/RESULT_ID/export?format=txt',
+    help: "Needs a workspace API key (starts td_live_) from transcriptdock.com. There's a free trial." },
 };
 async function showConnections() {
   S.view = "connections"; S.current = null; setRight(false); renderSidebar();
@@ -1999,7 +2007,7 @@ async function showConnections() {
     const form = preset => {
       const p = a || API_PRESETS[preset];
       modal(`<h3>${a ? "Edit " + esc(a.name) : "Add an API"}</h3>
-        ${a ? "" : `<div class="seg">${Object.entries({ custom: "Any API", homeassistant: "Home Assistant", newsapi: "NewsAPI", openweather: "OpenWeatherMap" }).map(([k, l]) => `<button class="btn ${k === preset ? "active" : ""}" data-p="${k}">${l}</button>`).join("")}</div>`}
+        ${a ? "" : `<div class="seg">${Object.entries({ custom: "Any API", homeassistant: "Home Assistant", newsapi: "NewsAPI", openweather: "OpenWeatherMap", contextfetch: "ContextFetch", transcriptdock: "TranscriptDock" }).map(([k, l]) => `<button class="btn ${k === preset ? "active" : ""}" data-p="${k}">${l}</button>`).join("")}</div>`}
         ${API_PRESETS[preset]?.help && !a ? `<p class="hint">💡 ${esc(API_PRESETS[preset].help)}</p>` : ""}
         <input class="field" id="apiName" placeholder="Name, e.g. My weather station" value="${esc(p.name)}">
         <input class="field" id="apiBase" placeholder="Address, e.g. https://api.example.com/v1" value="${esc(p.base)}">
@@ -2010,14 +2018,16 @@ async function showConnections() {
           <label class="hint">Header <input class="field" id="apiHeader" style="margin:4px 0;width:170px" value="${esc(p.header || "Authorization")}"></label>
           <label class="hint">Before the key <input class="field" id="apiPrefix" style="margin:4px 0;width:110px" value="${esc(p.prefix ?? "")}"></label>
           <label class="hint">or in the address as <input class="field" id="apiParam" style="margin:4px 0;width:110px" placeholder="e.g. apikey" value="${esc(p.param || "")}"></label></div>
-          <p class="hint">Most APIs: header <code>Authorization</code> with <code>Bearer</code>. Some want a header like <code>X-Api-Key</code>, or <code>?apikey=…</code> in the address (fill in the last box).</p></details>
+          <p class="hint">Most APIs: header <code>Authorization</code> with <code>Bearer</code>. Some want a header like <code>X-Api-Key</code>, or <code>?apikey=…</code> in the address (fill in the last box).</p>
+          <label class="hint">Paths the AI may send data to (POST), space separated. Empty = read only. Use * for a part that changes.
+            <input class="field" id="apiPost" style="margin:4px 0" placeholder="e.g. /v1/search /v1/jobs" value="${esc(p.post || "")}"></label></details>
         <div class="row"><button class="btn" id="apiCancel">Cancel</button><button class="btn primary" id="apiSave">Save</button></div>`, m => {
         m.querySelectorAll("[data-p]").forEach(b => b.onclick = () => form(b.dataset.p));
         $("#apiCancel").onclick = closeModal;
         $("#apiSave").onclick = async () => {
           const param = $("#apiParam").value.trim();
           const body = { id: a?.id, name: $("#apiName").value.trim(), base: $("#apiBase").value.trim(), desc: $("#apiDesc").value.trim(),
-            header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param };
+            header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param, post: $("#apiPost").value.trim() };
           const key = $("#apiKey").value.trim(); if (key) body.key = key;
           try { C = await api("POST", "connections/api", body); closeModal(); paint(); toast("Saved. Press Test to check it works"); }
           catch (e) { if (e.message !== "auth") toast(e.message); }
