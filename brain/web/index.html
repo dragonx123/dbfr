@@ -2011,6 +2011,10 @@ const API_PRESETS = {
     post: "/v1/search /v1/contents /v1/answer /v1/findSimilar /v1/map",
     desc: 'Web search with clean page text (1 credit each): POST /v1/search {"query":"...","numResults":5,"contents":{"text":true,"highlights":true}}. Read pages: POST /v1/contents {"urls":["https://..."],"text":true}. Quoted answer: POST /v1/answer {"query":"..."}. Similar pages: POST /v1/findSimilar {"url":"..."}. Site map: POST /v1/map {"url":"..."}. Credits left: GET /v1/balance',
     help: "Works without a key (25 searches a day). A free key (2,500 searches) or paid credits: contextfetch.dev/account. Billing is never allowed from chat." },
+  crawlbrulee: { name: "CrawlBrulee", base: "https://api.crawlbrulee.com", header: "Authorization", prefix: "Bearer",
+    post: "/api/scrape /api/map",
+    desc: 'Read a web page as clean text, with ads and cookie banners removed (1 credit; 3 if it needs a browser): POST /api/scrape {"url":"https://...","extract":{"markdown":true,"links":true}}. Add "require_js":true for pages built by JavaScript. Pull values with CSS selectors: "extract":{"markdown":false,"elements":{"price":".price"}}. List a site\'s pages: POST /api/map {"url":"https://..."}. Credits left: GET /api/usage',
+    help: "Free key (750 credits, no card) at dashboard.crawlbrulee.com → Tokens → Create token. Runs in the EU." },
   transcriptdock: { name: "TranscriptDock", base: "https://www.transcriptdock.com", header: "Authorization", prefix: "Bearer",
     post: "/v1/jobs",
     desc: 'Video transcripts (YouTube, TikTok, Instagram Reels). 1) POST /v1/jobs {"source":{"url":"VIDEO URL"},"mode":"captions_only"} (1 credit; mode "auto" uses AI, 2 credits a minute, paid plan only, ask first). 2) GET /v1/jobs/JOB_ID?wait=20 until status is succeeded. 3) GET /v1/transcripts/RESULT_ID/export?format=txt',
@@ -2107,7 +2111,7 @@ async function showConnections() {
     const form = preset => {
       const p = a || API_PRESETS[preset];
       modal(`<h3>${a ? "Edit " + esc(a.name) : "Add an API"}</h3>
-        ${a ? "" : `<div class="seg">${Object.entries({ custom: "Any API", homeassistant: "Home Assistant", newsapi: "NewsAPI", openweather: "OpenWeatherMap", contextfetch: "ContextFetch", transcriptdock: "TranscriptDock" }).map(([k, l]) => `<button class="btn ${k === preset ? "active" : ""}" data-p="${k}">${l}</button>`).join("")}</div>`}
+        ${a ? "" : `<div class="seg">${Object.entries({ custom: "Any API", homeassistant: "Home Assistant", newsapi: "NewsAPI", openweather: "OpenWeatherMap", contextfetch: "ContextFetch", crawlbrulee: "CrawlBrûlée", transcriptdock: "TranscriptDock" }).map(([k, l]) => `<button class="btn ${k === preset ? "active" : ""}" data-p="${k}">${l}</button>`).join("")}</div>`}
         ${API_PRESETS[preset]?.help && !a ? `<p class="hint">💡 ${esc(API_PRESETS[preset].help)}</p>` : ""}
         <input class="field" id="apiName" placeholder="Name, e.g. My weather station" value="${esc(p.name)}">
         <input class="field" id="apiBase" placeholder="Address, e.g. https://api.example.com/v1" value="${esc(p.base)}">

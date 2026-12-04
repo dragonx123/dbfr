@@ -3942,6 +3942,8 @@ def call_api(name: str, path: str = "", params: dict | None = None, body: dict |
         d = api_request(a, url, body)
     except urllib.error.HTTPError as e:
         return f"{a['name']} answered with error {e.code}: {e.read(400).decode(errors='replace')}"
+    except (urllib.error.URLError, OSError) as e:
+        return f"Couldn't reach {a['name']}: {getattr(e, 'reason', e)}"
     text = d if isinstance(d, str) else json.dumps(d, ensure_ascii=False)
     return text[:8000] + (" …(cut short)" if len(text) > 8000 else "")
 

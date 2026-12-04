@@ -330,9 +330,9 @@ With 🌐 on it can also **read whole pages** (📄 in the chat): a search resul
 Brain Chat can look things up while it answers. Open **🔌 Connections** in the side menu:
 
 - **Built in, no key needed:** 🌦 weather and 7-day forecasts (Open-Meteo), 💱 exchange rates (European Central Bank), ₿ crypto prices (CoinGecko). Set your **home town** for "what's the weather?", and it's added to your morning briefing too.
-- **Your APIs:** add any service with a key (presets for Home Assistant, NewsAPI, OpenWeatherMap, ContextFetch web search and TranscriptDock video transcripts, or any JSON API). Describe what it's for, e.g. "Football scores: GET /matches?date=YYYY-MM-DD", and the AI uses it when it fits. **Test** checks it works.
+- **Your APIs:** add any service with a key (presets for Home Assistant, NewsAPI, OpenWeatherMap, ContextFetch web search, CrawlBrûlée page reading and TranscriptDock video transcripts, or any JSON API). Describe what it's for, e.g. "Football scores: GET /matches?date=YYYY-MM-DD", and the AI uses it when it fits. **Test** checks it works.
 
-Your keys stay on the NAS (`.brain/connections.json`, readable only by the brain): they're never shown again, never synced, and never given to the AI, which can only read (GET) from the address you entered. It can send data (POST) only to the paths you list under "How the key is sent" (the ContextFetch and TranscriptDock presets fill these in; their billing is never allowed). The AI only sends what it looks up (a city, "USD to EUR"), never your notes. Your home town is used on the NAS and isn't told to cloud AIs like Claude. Turn it all off with the switch at the top.
+Your keys stay on the NAS (`.brain/connections.json`, readable only by the brain): they're never shown again, never synced, and never given to the AI, which can only read (GET) from the address you entered. It can send data (POST) only to the paths you list under "How the key is sent" (the ContextFetch, CrawlBrûlée and TranscriptDock presets fill these in; their billing is never allowed). The AI only sends what it looks up (a city, "USD to EUR"), never your notes. Your home town is used on the NAS and isn't told to cloud AIs like Claude. Turn it all off with the switch at the top.
 
 ## Watched pages
 
