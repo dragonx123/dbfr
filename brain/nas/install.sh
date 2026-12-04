@@ -272,6 +272,9 @@ EOF
 fi
 
 cp "$SCRIPT_DIR/docker-compose.yml" "$DATA/docker-compose.yml"
+# The web browser's script lives next to the settings, not in the synced folder (a file Syncthing replaces
+# can't be read through a single-file mount on some NAS systems).
+mkdir -p "$DATA/browser" && cp "$SCRIPT_DIR/browser.py" "$DATA/browser/browser.py" && chmod 755 "$DATA/browser" && chmod 644 "$DATA/browser/browser.py"
 # Web search settings: JSON answers for the brain, a random secret, no rate limiter (only the brain uses it).
 if [ ! -f "$DATA/searxng/settings.yml" ]; then
   mkdir -p "$DATA/searxng"
