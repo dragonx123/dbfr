@@ -1613,3 +1613,93 @@ class TestAutoUpdate(VaultTest):
         b.AUTO_UPDATE = True
         self.assertFalse(b.update_ready())
         self.assertNotIn("Updates", [c["name"] for c in b.doctor()])
+
+    def test_update_now_from_the_status_page(self):
+        b = self.brain
+        self.assertTrue(b.web_api("GET", "info", {}, {})["updates"])
+        self.serve("1" * 40, {"brain/brain.py": "# old brain\n", "brain/web/index.html": "old web"})
+        r = b.web_api("POST", "update", {}, {})
+        self.assertEqual((r["status"], r["restart"]), ("current", False))
+        self.serve("2" * 40, {"brain/brain.py": "# old brain\n", "brain/web/index.html": "old web",
+                              "brain/nas/README.md": "docs only"})
+        r = b.web_api("POST", "update", {}, {})                              # docs only: no restart needed
+        self.assertEqual((r["status"], r["changed"], r["restart"]), ("updated", ["nas/README.md"], False))
+        timers = []
+        real_timer = b.threading.Timer
+        b.threading.Timer = lambda delay, fn: type("T", (), {"start": lambda self: timers.append(delay)})()
+        try:
+            self.serve("3" * 40, {"brain/brain.py": self.real_py, "brain/web/index.html": "old web"})
+            r = b.web_api("POST", "update", {}, {})
+            self.assertTrue(r["restart"])
+            self.assertEqual(timers, [1.5])                                   # restarts just after answering
+        finally:
+            b.threading.Timer = real_timer
+        b.APP_DIR = Path(__file__).resolve().parent.parent                    # not the NAS copy: refused
+        self.assertFalse(b.web_api("GET", "info", {}, {})["updates"])
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "update", {}, {})
+
+
+class TestChatFitsAndMatches(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_PC_URL": AI_URL + "/v1"}
+
+    def test_only_notes_that_really_match_are_attached(self):
+        b = self.brain
+        write(self.vault, "notes/gpu.md", "# GPU\nMy graphics card")
+        write(self.vault, "notes/nas.md", "# NAS\nMy nas")
+        b.semantic_search = lambda con, q, limit, folder: [
+            {"path": "notes/gpu.md", "title": "GPU", "score": 0.71, "snippet": ""},
+            {"path": "notes/nas.md", "title": "NAS", "score": 0.38, "snippet": ""}]
+        _, sources = b.build_context([{"role": "user", "content": "zzqx wibble"}], 6000)
+        self.assertEqual([s["path"] for s in sources], ["notes/gpu.md"])          # the weak match is left out
+        b.semantic_search = lambda con, q, limit, folder: [
+            {"path": "notes/nas.md", "title": "NAS", "score": 0.41, "snippet": ""}]
+        _, sources = b.build_context([{"role": "user", "content": "who is beerus"}], 6000)
+        self.assertEqual(sources, [])                                             # nothing related: no chips
+        self.assertEqual(len(b.search("zzqx wibble", 5)), 1)                      # normal search still shows it
+
+    def test_fit_history_keeps_the_newest(self):
+        b = self.brain
+        h = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i} " + "x" * 1000} for i in range(10)]
+        kept, dropped = b.fit_history(h, 3500)
+        self.assertEqual(dropped, 8); self.assertEqual(kept[0]["role"], "user")   # starts on the user's turn
+        self.assertEqual(kept[-1]["content"], h[-1]["content"])
+        self.assertEqual(b.fit_history(h, 10**6), (h, 0))
+        huge = [{"role": "user", "content": "START " + "y" * 50000 + " END"}]
+        kept, dropped = b.fit_history(huge, 3000)
+        self.assertEqual(dropped, 0)
+        self.assertTrue(kept[0]["content"].startswith("START") and kept[0]["content"].endswith("END"))
+        self.assertLess(len(kept[0]["content"]), 3200)
+
+    def test_long_chat_is_trimmed_to_the_ai_memory(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_CHAT_PC_CTX="4096")
+        msgs = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"message {i} " + "word " * 600} for i in range(30)]
+        msgs.append({"role": "user", "content": "and the last question?"})
+        CHAT_LOG.clear()
+        events = list(b.chat_stream(msgs, "auto"))
+        trimmed = [e for e in events if e["type"] == "trimmed"]
+        self.assertTrue(trimmed and trimmed[0]["count"] > 20)
+        sent = CHAT_LOG[0]
+        size = len(json.dumps(sent["messages"])) + len(json.dumps(sent.get("tools", [])))
+        self.assertLess(size / 3, 4096 - 1024)                                     # fits, with room for the answer
+        self.assertEqual(sent["messages"][-1]["content"], "and the last question?")
+        self.assertIn("oldest messages were left out", sent["messages"][0]["content"])
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}, msgs[-1]], "auto"))  # short: untouched
+        self.assertFalse(any(e["type"] == "trimmed" for e in events))
+
+    def test_context_size_comes_from_ollama(self):
+        b = self.brain
+        real = b.http_json
+        b.http_json = lambda url, *a, **k: ({"models": [{"name": "qwen3:14b", "context_length": 16384}]}
+                                             if url.endswith("/api/ps") else real(url, *a, **k))
+        try:
+            pc = dict(b.chat_backends()[0], model="qwen3:14b")
+            self.assertEqual(b.backend_ctx(pc), 16384)
+            other = dict(pc, url="http://127.0.0.1:9/v1", model="x")           # can't ask: the safe default
+            self.assertEqual(b.backend_ctx(other), 8192)
+            os.environ["BRAIN_CHAT_PC_CTX"] = "32768"                            # set by hand: wins
+            self.assertEqual(b.backend_ctx(pc), 32768)
+        finally:
+            b.http_json = real
+            os.environ.pop("BRAIN_CHAT_PC_CTX", None)

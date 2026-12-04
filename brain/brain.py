@@ -44,6 +44,7 @@ VERSION = "0.14.0"
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
 CHUNK_CHARS = 1500
+CHAT_MIN_SCORE = float(os.environ.get("BRAIN_CHAT_MIN_SCORE", 0.5))  # Brain Chat: meaning matches weaker than this aren't used
 SEM_SPREAD = float(os.environ.get("BRAIN_SEM_SPREAD", 0.15))  # "best match": keep meaning hits within this of the top
 # Brain Chat: OpenAI-compatible model servers, tried in order (PC, then laptop, then NAS).
 CHAT_PC_URL = os.environ.get("BRAIN_CHAT_PC_URL", "").rstrip("/")      # e.g. http://192.168.1.50:1234/v1
@@ -511,9 +512,10 @@ def semantic_search(con, query: str, limit: int, folder: str | None) -> list[dic
 
 
 def search(query: str, limit: int = 10, folder: str | None = None, mode: str = "auto",
-           max_level: int = OWNER) -> list[dict]:
+           max_level: int = OWNER, min_score: float | None = None) -> list[dict]:
     """mode: keyword, meaning, or auto (both, merged; falls back to keyword).
-    max_level: hide notes more private than this (for AI callers)."""
+    max_level: hide notes more private than this (for AI callers).
+    min_score: drop meaning matches below this similarity (so unrelated notes don't come along)."""
     con = reindex()
     hidden = hidden_from(con, max_level)
     ok = lambda hits: [dict(h, snippet=redact_links(h["snippet"], hidden, con)) for h in hits if h["path"] not in hidden]
@@ -526,6 +528,8 @@ def search(query: str, limit: int = 10, folder: str | None = None, mode: str = "
         if mode == "meaning":
             raise RuntimeError(f"meaning search unavailable ({e}); try mode=keyword")
         return ok(keyword_search(con, query, extra, folder))[:limit]
+    if min_score is not None:
+        sem = [h for h in sem if h["score"] >= min_score]
     if mode == "meaning":
         return sem[:limit]
     # Keep only meaning hits close to the best one, so weak matches don't pad the list.
@@ -738,7 +742,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return {"version": VERSION, "meaning": bool(OLLAMA), "autolink": AUTOLINK and bool(OLLAMA),
                 "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends()),
                 "vision": bool(CHAT_PC_URL or CHAT_LAPTOP_URL),
-                "web_search": bool(SEARCH_URL), "reminders": ntfy_ready(), "ntfy_topic": NTFY_TOPIC if ntfy_ready() else ""}
+                "web_search": bool(SEARCH_URL), "reminders": ntfy_ready(), "ntfy_topic": NTFY_TOPIC if ntfy_ready() else "",
+                "updates": update_ready()}
     if route == "notes" and method == "GET":
         con = reindex()
         mt = dict(con.execute("SELECT path, mtime FROM files"))
@@ -828,6 +833,16 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return {"notes": deleted_notes()}
     if route == "backup" and method == "POST":
         return {"path": str(do_backup())}
+    if route == "update" and method == "POST":
+        if not update_ready():
+            raise ApiError(400, "Updates from GitHub only run on the NAS, with automatic updates on.")
+        with _update_lock:
+            r = check_update(log=lambda m: print(f"[brain] {m}", file=sys.stderr, flush=True))
+        worker_status(update_error="")
+        restart = r["status"] == "updated" and needs_restart(r["changed"])
+        if restart:  # answer first, then restart; Docker starts the brain again on the new files
+            threading.Timer(1.5, lambda: os._exit(0)).start()
+        return {**r, "restart": restart}
     if route == "upload" and method == "POST":
         folder = (body.get("folder") or "attachments").strip("/")
         if folder.split("/")[0].startswith(".") or folder.split("/")[0] in SKIP_DIRS:
@@ -1103,6 +1118,65 @@ def chat_backends() -> list[dict]:
     return out
 
 
+_ctx_cache: dict[tuple[str, str], tuple[float, int]] = {}
+CHARS_PER_TOKEN = 3.0   # on the safe side: English is ~4 characters a token, code and other languages fewer
+
+
+def backend_ctx(b: dict) -> int:
+    """How many tokens the AI on this backend can hold: BRAIN_CHAT_<NAME>_CTX, else what Ollama says
+    for the loaded model (ollama ps), else 8192. Cached for 5 minutes."""
+    env = os.environ.get(f"BRAIN_CHAT_{b['name'].upper()}_CTX", "").strip()
+    if env.isdigit() and int(env) >= 1024:
+        return int(env)
+    key = (b["url"], b.get("model") or "")
+    hit = _ctx_cache.get(key)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    ctx = 0
+    try:
+        base = re.sub(r"/v1/?$", "", b["url"])
+        models = http_json(base + "/api/ps", key=b.get("key", ""), timeout=2).get("models", [])
+        want = (b.get("model") or "").split(":")[0]
+        for m in models:
+            name = m.get("name") or m.get("model") or ""
+            if not want or name == b.get("model") or name.split(":")[0] == want:
+                ctx = int(m.get("context_length") or 0)
+                break
+    except Exception:
+        pass
+    ctx = ctx if ctx >= 1024 else 8192
+    _ctx_cache[key] = (time.time(), ctx)
+    return ctx
+
+
+def _msg_chars(m: dict) -> int:
+    c = m.get("content")
+    if isinstance(c, str):
+        return len(c) + 20
+    return sum(len(p.get("text", "")) if p.get("type") == "text" else 3000 for p in c or [] if isinstance(p, dict)) + 20
+
+
+def fit_history(history: list[dict], room: int) -> tuple[list[dict], int]:
+    """Keep the newest messages that fit in `room` characters (the newest one always, cut if it must be).
+    Returns (messages, how many older ones were left out)."""
+    keep, used = [], 0
+    for m in reversed(history):
+        n = _msg_chars(m)
+        if used + n > room:
+            if not keep and isinstance(m.get("content"), str):
+                c, r = m["content"], max(800, room - 100)
+                keep.append(dict(m, content=c[: r * 2 // 3] + "\n\n[… middle left out: too long for the AI's memory …]\n\n" + c[-(r // 3):]))
+            elif not keep:
+                keep.append(m)
+            break
+        keep.append(m)
+        used += n
+    keep.reverse()
+    while len(keep) > 1 and keep[0].get("role") != "user":   # start on the user's turn
+        keep.pop(0)
+    return keep, len(history) - len(keep)
+
+
 def http_json(url: str, payload=None, key: str = "", timeout: float = 5.0, stream: bool = False):
     headers = {"Content-Type": "application/json"}
     if key:
@@ -1182,7 +1256,7 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
     query = " ".join(users[-2:])[-500:]
     sources, parts, used = [], [], 0
     try:
-        hits = [h for h in search(query, 10, max_level=level)
+        hits = [h for h in search(query, 10, max_level=level, min_score=CHAT_MIN_SCORE)
                 if not h["path"].startswith("notes/chats/")][:6] if meaningful_words(query) else []
     except Exception:
         hits = []
@@ -1388,9 +1462,11 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"]}
 
     history = [{"role": m["role"], "content": str(m.get("content", ""))[:8000]}
-               for m in messages[-12:] if m.get("role") in ("user", "assistant")
+               for m in messages[-40:] if m.get("role") in ("user", "assistant")
                and (str(m.get("content", "")).strip() or (m is messages[-1] and m.get("images")))]
-    system, sources = build_context(history, chosen["budget"])
+    ctx = backend_ctx(chosen)
+    room = int((ctx - min(4096, max(1024, ctx // 4))) * CHARS_PER_TOKEN)   # the rest is left for the answer
+    system, sources = build_context(history, min(chosen["budget"], int(room * 0.35)))
     if sources:
         yield {"type": "sources", "items": sources}
     if chosen["no_think"] and "qwen3" in chosen["model"].lower() and history and history[-1]["role"] == "user":
@@ -1408,9 +1484,15 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             found = web_search(query, 5)
         except Exception as e:
             found = f"Web search failed: {e}"
-    convo = [{"role": "system", "content": system + (WEB_NOTE if web and use_tools else "")
-              + (WEB_FOUND.format(results=found) if found else "")
-              + (teach_note(use_tools) if teach else "")}] + history
+    system += ((WEB_NOTE if web and use_tools else "") + (WEB_FOUND.format(results=found) if found else "")
+               + (teach_note(use_tools) if teach else ""))
+    tools_chars = len(json.dumps(openai_tools(web, teach))) if use_tools else 0
+    history, dropped = fit_history(history, room - len(system) - tools_chars)
+    if dropped:  # a long chat: the oldest messages no longer fit in the AI's memory
+        yield {"type": "trimmed", "count": dropped}
+        system += ("\n\n(This is a long chat: its oldest messages were left out to fit your memory. "
+                   "If the user refers to something you can't see, ask them to repeat it.)")
+    convo = [{"role": "system", "content": system}] + history
 
     for _round in range(5):  # model may call brain tools a few times before answering
         payload = {"model": chosen["model"], "messages": convo, "stream": True, "temperature": 0.6}
@@ -1473,7 +1555,9 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                 result = run_chat_tool(c["name"], args if isinstance(args, dict) else {}, CHAT_LEVEL, web, teach)
             except Exception as e:
                 result = f"Error: {e}"
-            convo.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:12000 if c["name"] == "read_page" else 6000]})
+            left = room - tools_chars - sum(_msg_chars(m) for m in convo)
+            cap = max(1000, min(12000 if c["name"] == "read_page" else 6000, left - 1500))
+            convo.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:cap]})
     yield {"type": "done"}
 
 
@@ -3160,6 +3244,7 @@ def check_update(force: bool = False, log=None) -> dict:
         raise RuntimeError(f"unexpected answer from GitHub: {sha[:40]!r}")
     if sha == state.get("version") and not force:
         hdb().execute("INSERT OR REPLACE INTO jobs VALUES('update', ?, ?)", (time.time(), json.dumps(state)))
+        hdb().commit()
         return {"status": "current", "version": sha, "changed": [], "installer": installer_needed()}
     req = urllib.request.Request(f"{UPDATE_DOWNLOAD}/{UPDATE_REPO}/tar.gz/{sha}", headers={"User-Agent": "brain"})
     with urllib.request.urlopen(req, timeout=120) as r:
@@ -3204,13 +3289,22 @@ def check_update(force: bool = False, log=None) -> dict:
     state = {"version": sha, "changed": changed if changed else state.get("changed", []),
              "updated": now().isoformat(timespec="seconds") if changed else state.get("updated")}
     hdb().execute("INSERT OR REPLACE INTO jobs VALUES('update', ?, ?)", (time.time(), json.dumps(state)))
+    hdb().commit()
     return {"status": "updated" if changed else "current", "version": sha, "changed": changed, "installer": installer}
 
 
+_update_lock = threading.Lock()
+
+
+def needs_restart(changed: list[str]) -> bool:
+    return any(f == "brain.py" or f.startswith(("web/", "obsidian/")) for f in changed)
+
+
 def _auto_update(log) -> None:
-    r = check_update(log=log)
+    with _update_lock:
+        r = check_update(log=log)
     worker_status(update_error="")
-    if r["status"] == "updated" and any(f == "brain.py" or f.startswith("web/") or f.startswith("obsidian/") for f in r["changed"]):
+    if r["status"] == "updated" and needs_restart(r["changed"]):
         log("restarting to use the new version")
         os._exit(0)   # Docker starts the brain again (restart: unless-stopped), now on the new files
 
@@ -3249,6 +3343,7 @@ def housekeeping_worker(interval: int = 20) -> None:
             last = last_job("update")
             if _due(UPDATE_TIME, last[0] if last else None, 20):
                 hdb().execute("INSERT OR REPLACE INTO jobs VALUES('update', ?, ?)", (time.time(), json.dumps(_update_state())))
+                hdb().commit()
                 run("update", lambda: _auto_update(log))
         time.sleep(interval)
 

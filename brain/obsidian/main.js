@@ -434,6 +434,7 @@ class ChatView extends ItemView {
         else if (ev.type === "text") ai.content += ev.text;
         else if (ev.type === "think") ai.think += ev.text;
         else if (ev.type === "tool") ai.tools.push(toolText(ev.name, ev.args || {}));
+        else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
         else if (ev.type === "error") ai.error = ev.message;
         paint();
       }, this.abort.signal);
