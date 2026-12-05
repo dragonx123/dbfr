@@ -105,8 +105,8 @@ fi
 dc() {
   _prof=""
   [ "${BRAIN_VOICE:-no}" = yes ] && _prof="$_prof --profile voice"
-  [ "${BRAIN_WEB_SEARCH:-no}" = yes ] && _prof="$_prof --profile search"
-  [ -n "${BRAIN_BROWSER_URL:-}" ] && _prof="$_prof --profile browser"
+  [ "${BRAIN_SEARCH_URL:-}" = "http://searxng:8080" ] && _prof="$_prof --profile search"   # only when they run on the NAS
+  [ "${BRAIN_BROWSER_URL:-}" = "http://browser:3000" ] && _prof="$_prof --profile browser"
   [ "${BRAIN_REMINDERS:-no}" = yes ] && _prof="$_prof --profile notify"
   [ "$1" = down ] && _prof="--profile voice --profile search --profile browser --profile notify"   # always remove everything on uninstall
   # shellcheck disable=SC2086
@@ -223,6 +223,16 @@ if true; then
   # The real web browser comes with web search (set BRAIN_BROWSER="no" in .env to keep it off).
   BRAIN_BROWSER_URL=""
   [ "$BRAIN_WEB_SEARCH" = yes ] && [ "${BRAIN_BROWSER:-yes}" != no ] && BRAIN_BROWSER_URL="http://browser:3000"
+  # Web search and the browser can run on another computer instead (e.g. a mini PC), to save the NAS's memory:
+  #   install.sh --set 'BRAIN_WEB_HOST=192.168.1.30'   (see "Web search in Brain Chat" in README.md; empty = on the NAS)
+  case "${BRAIN_WEB_HOST:-}" in
+    "") ;;
+    *[!A-Za-z0-9.:-]*) warn "BRAIN_WEB_HOST must be a plain address like 192.168.1.30; running web search on the NAS."; BRAIN_WEB_HOST="" ;;
+  esac
+  if [ -n "${BRAIN_WEB_HOST:-}" ] && [ "$BRAIN_WEB_SEARCH" = yes ]; then
+    BRAIN_SEARCH_URL="http://$BRAIN_WEB_HOST:8888"
+    [ -n "$BRAIN_BROWSER_URL" ] && BRAIN_BROWSER_URL="http://$BRAIN_WEB_HOST:3000"
+  fi
 
   REMQ=${BRAIN_REMINDERS:-no}   # phone reminders: not asked; set BRAIN_REMINDERS="yes" in the settings file to turn them on
   case "$REMQ" in y|Y|yes|YES|Yes) BRAIN_REMINDERS=yes ;; *) BRAIN_REMINDERS=no ;; esac
@@ -293,6 +303,7 @@ BRAIN_WEB_SEARCH="$BRAIN_WEB_SEARCH"
 BRAIN_SEARCH_URL="$BRAIN_SEARCH_URL"
 BRAIN_BROWSER="${BRAIN_BROWSER:-yes}"
 BRAIN_BROWSER_URL="$BRAIN_BROWSER_URL"
+BRAIN_WEB_HOST="${BRAIN_WEB_HOST:-}"
 BRAIN_REMINDERS="$BRAIN_REMINDERS"
 BRAIN_NTFY_URL="$BRAIN_NTFY_URL"
 BRAIN_NTFY_TOPIC="$BRAIN_NTFY_TOPIC"
@@ -362,6 +373,9 @@ if [ "$ACTION" = update ]; then dc pull; fi
 BRAIN_COMPOSE_HASH=$( (sha256sum "$DATA/docker-compose.yml" 2>/dev/null || openssl dgst -sha256 -r "$DATA/docker-compose.yml" 2>/dev/null) | cut -c1-64)
 export BRAIN_COMPOSE_HASH
 dc up -d --remove-orphans
+# Containers that are switched off, or moved to another computer, are stopped so they free their memory.
+[ "${BRAIN_SEARCH_URL:-}" = "http://searxng:8080" ] || docker rm -f brain-searxng >/dev/null 2>&1 || true
+[ "${BRAIN_BROWSER_URL:-}" = "http://browser:3000" ] || docker rm -f brain-browser >/dev/null 2>&1 || true
 
 PORT=${BRAIN_PORT:-8765}
 printf '  Waiting for the brain to answer'
@@ -403,7 +417,8 @@ if [ -n "${BRAIN_OFFSITE_PATH:-}" ]; then
 fi
 [ "${BRAIN_VOICE:-no}" = yes ] && say " Voice notes are on: record in Obsidian (Audio recorder) or in the web app."
 [ "${BRAIN_WEB_SEARCH:-no}" = yes ] && say " Web search is on: press 🌐 in Brain Chat to let the AI look things up."
-[ -n "${BRAIN_BROWSER_URL:-}" ] && say " Brain Chat reads web pages in a real browser on the NAS (JavaScript works, it can follow links)."
+[ -n "${BRAIN_WEB_HOST:-}" ] && [ "${BRAIN_WEB_SEARCH:-no}" = yes ] && say " Web search and the browser run on $BRAIN_WEB_HOST, not the NAS."
+[ -n "${BRAIN_BROWSER_URL:-}" ] && say " Brain Chat reads web pages in a real browser (JavaScript works, it can follow links)."
 if [ "${BRAIN_REMINDERS:-no}" = yes ]; then
   say ""
   say " Phone reminders: install the ntfy app (Play Store / App Store), then"

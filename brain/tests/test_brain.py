@@ -844,6 +844,24 @@ class TestInstallerSettings(unittest.TestCase):
         self.assertEqual(text.count("BRAIN_CHAT_LAPTOP_URL="), 1)                       # replaced, not doubled
         self.assertIn('BRAIN_TOKEN="abc"', text)                                         # the rest is untouched
 
+    def web_urls(self, host, search="yes", browser="yes"):
+        import subprocess
+        src = (HERE / "nas" / "install.sh").read_text()
+        block = re.search(r"^  case \"\$WEBQ\".*?^  fi\n", src, re.M | re.S).group(0)
+        script = "warn() { :; }\n" + block + 'printf "%s|%s|%s" "$BRAIN_SEARCH_URL" "$BRAIN_BROWSER_URL" "$BRAIN_WEB_HOST"\n'
+        env = {"PATH": os.environ["PATH"], "WEBQ": search, "BRAIN_BROWSER": browser, "BRAIN_WEB_HOST": host}
+        return subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, check=True).stdout
+
+    def test_web_search_on_another_computer(self):
+        self.assertEqual(self.web_urls(""), "http://searxng:8080|http://browser:3000|")          # default: on the NAS
+        self.assertEqual(self.web_urls("10.0.0.4"), "http://10.0.0.4:8888|http://10.0.0.4:3000|10.0.0.4")
+        self.assertEqual(self.web_urls("10.0.0.4", browser="no"), "http://10.0.0.4:8888||10.0.0.4")
+        self.assertEqual(self.web_urls("10.0.0.4", search="no"), "||10.0.0.4")                  # web search off: nothing
+        self.assertEqual(self.web_urls("x;rm -rf /"), "http://searxng:8080|http://browser:3000|")  # odd text is ignored
+        src = (HERE / "nas" / "install.sh").read_text()
+        self.assertIn('[ "${BRAIN_SEARCH_URL:-}" = "http://searxng:8080" ] && _prof="$_prof --profile search"', src)
+        self.assertIn("docker rm -f brain-searxng", src)                                          # NAS copy stopped
+
     def test_installer_keeps_unasked_settings(self):
         src = (HERE / "nas" / "install.sh").read_text()
         self.assertIn("_OLD_ENV=$(cat", src)

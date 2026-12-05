@@ -333,6 +333,33 @@ With 🌐 on it can also **read whole pages** (📄 in the chat): a search resul
 - It only opens **public** websites. Anything on your home network or Tailscale (the NAS, your router, Vaultwarden, the PC) is blocked, even through redirects and from scripts or frames inside a page.
 - Web pages can contain hidden text that tries to give the AI orders. The AI is told to treat page text as information only, but small models don't always listen, so turn 🌐 off for chats about private things.
 
+### Web search on another computer (saves the NAS's memory)
+
+SearXNG and the browser can run on another computer that's always on, like a mini PC, instead of the NAS. That frees
+up to about 1.1 GB of the NAS's memory while you use 🌐. Steps for Ubuntu with Docker (`sudo apt install -y docker.io docker-compose-v2`):
+
+1. On that computer, set them up (they use the same pinned versions as the NAS):
+   ```bash
+   mkdir -p ~/apps/brain-web/searxng ~/apps/brain-web/browser && cd ~/apps/brain-web
+   curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/dragonx123/dbfr/main/brain/nas/web-host/docker-compose.yml
+   curl -fsSLo browser/browser.py https://raw.githubusercontent.com/dragonx123/dbfr/main/brain/nas/browser.py
+   printf 'use_default_settings: true\nserver:\n  secret_key: "%s"\n  limiter: false\n  image_proxy: false\nsearch:\n  safe_search: 0\n  formats:\n    - html\n    - json\n' "$(openssl rand -hex 32)" > searxng/settings.yml
+   sudo docker compose up -d
+   ```
+2. Let only the NAS reach them (they have no password of their own):
+   ```bash
+   sudo ufw allow from <nas-ip> to any port 8888 proto tcp
+   sudo ufw allow from <nas-ip> to any port 3000 proto tcp
+   ```
+3. On the NAS, check they answer, then point the brain at them. The installer stops the NAS's own copies:
+   ```bash
+   curl -s 'http://<mini-pc-ip>:8888/search?q=test&format=json' | head -c 100; echo
+   sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_WEB_HOST=<mini-pc-ip>'
+   ```
+
+To move them back to the NAS: `install.sh --set 'BRAIN_WEB_HOST='`. If that computer is off, 🌐 searches fail until it's back;
+your notes and chat keep working.
+
 ## Live data and your own APIs (🔌 Connections)
 
 Brain Chat can look things up while it answers. Open **🔌 Connections** in the side menu:
