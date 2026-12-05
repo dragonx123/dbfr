@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "humanizer": { "source": { "source": "github", "repo": "blader/humanizer" } },
+    "geo-sleuth": { "source": { "source": "github", "repo": "Oldcircle/geo-sleuth" } },
+    "arena-skill": { "source": { "source": "github", "repo": "Jakeschincariol/arena-skill" } },
+    "graphify": { "source": { "source": "github", "repo": "Graphify-Labs/graphify" } }
+  },
+  "enabledPlugins": {
+    "humanizer@humanizer": true,
+    "geo-sleuth@geo-sleuth": true,
+    "arena-skill@arena-skill": true,
+    "graphify@graphify": false
+  }
+}
