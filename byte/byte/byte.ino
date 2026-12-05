@@ -16,10 +16,8 @@
 //   stroke / hold Byte .... purrs with content eyes
 //   tap anywhere else ..... Byte looks that way, ears perk up
 //   long-press background . start / stop dancing
-//   fish button (bottom-left)  feed Byte a treat
-//   scene button (top-right)   next background: room, park, beach, space
-//   bow button (bottom-right)  next accessory: bow, party hat, crown, sunglasses, headphones, scarf, none
-//   paint button (top-left)    next fur colour: violet, orange, gray, midnight, snow, pink, mint, gold
+//   menu button (top-left) opens a drop-down menu: Feed, Talk, Dance, Sleep, Scene,
+//   Wear (accessory), Fur colour and Voice. Tap outside it (or the button again) to close.
 //
 // BOOT button: short press = happy (next move while dancing), long press = dance on/off
 // Serial 115200: v talk, g switch voice, x next trick (extra animation), h happy, s sleep, i idle, c curious, d dance, n next move, +/- tempo,
@@ -96,11 +94,12 @@ const int AW = 204, AH = 195;                 // redraw area size
 const int PET_X0 = 30, PET_Y0 = 45;           // pet position inside the area
 static uint16_t buf[AW * AH];                 // ~80 KB
 
-// on-screen buttons (art-pixel positions, outside the redraw area)
-const int ICON_SCENE_X = 97, ICON_SCENE_Y = 1;
-const int ICON_FISH_X = 2,   ICON_FISH_Y = 70;
-const int ICON_ACC_X = 96,   ICON_ACC_Y = 70;
-const int ICON_COLOR_X = 2,  ICON_COLOR_Y = 1;
+// menu button (top-left, screen pixels) and the drop-down under it
+const int MBTN_X = 6, MBTN_Y = 3, MBTN_S = 27;
+const int MENU_ITEMS = 8, ITEM_H = 22;
+const int MX = 6, MY = 33, MW = 132, MH = MENU_ITEMS * ITEM_H + 6;
+bool menuOpen = false;
+unsigned long menuUsed = 0;         // closes itself after 20 s untouched
 
 const int BOOT_BTN = 0;
 const uint16_t SHADOWS[SCENE_COUNT] = { 0x28C6, 0x3BC8, 0xBC6C, 0x422B };
@@ -420,16 +419,64 @@ void drawStatus(const char* text) {
   tft.print(text);
 }
 
+// ---------- menu ----------
+const uint16_t MENU_BG = 0x18E3, MENU_LINE = 0x39E7, MENU_TEXT = 0xFFFF, MENU_DIM = 0xBDF7;
+const char* const SCENE_NAMES[SCENE_COUNT] = { "room", "park", "beach", "space" };
+const char* const ACC_NAMES[ACC_COUNT] = { "none", "bow", "party hat", "crown", "sunglasses", "headphones", "scarf" };
+
+void drawMenuButton() {
+  tft.fillRoundRect(MBTN_X, MBTN_Y, MBTN_S, MBTN_S, 5, menuOpen ? MENU_LINE : MENU_BG);
+  for (int i = 0; i < 3; i++) tft.fillRect(MBTN_X + 6, MBTN_Y + 7 + i * 6, MBTN_S - 12, 3, MENU_TEXT);
+}
+void menuLabel(int i, char* out, size_t n) {
+  switch (i) {
+    case 0: snprintf(out, n, "Feed"); break;
+    case 1: snprintf(out, n, "Talk"); break;
+    case 2: snprintf(out, n, mood == DANCE ? "Stop dancing" : "Dance"); break;
+    case 3: snprintf(out, n, (mood == SLEEP || mood == YAWN) ? "Wake up" : "Sleep"); break;
+    case 4: snprintf(out, n, "Scene: %s", SCENE_NAMES[scene]); break;
+    case 5: snprintf(out, n, "Wear: %s", ACC_NAMES[accessory]); break;
+    case 6: snprintf(out, n, "Fur: %s", THEME_NAMES[furColor]); break;
+    default: snprintf(out, n, "Voice: %d", voice2 ? 2 : 1); break;
+  }
+}
+void drawMenu() {
+  drawMenuButton();
+  tft.fillRoundRect(MX, MY, MW, MH, 6, MENU_BG);
+  tft.setTextFont(2);
+  tft.setTextSize(1);
+  char label[32];
+  for (int i = 0; i < MENU_ITEMS; i++) {
+    int y = MY + 3 + i * ITEM_H;
+    if (i == 4) tft.drawFastHLine(MX + 6, y - 1, MW - 12, MENU_LINE);   // actions above, settings below
+    menuLabel(i, label, sizeof(label));
+    tft.setTextColor(i < 4 ? MENU_TEXT : MENU_DIM, MENU_BG);
+    tft.drawString(label, MX + 10, y + 3);
+  }
+  tft.setTextFont(1);
+}
+void restoreBg(int px, int py, int pw, int ph) {   // put the scene back over a screen rectangle
+  const uint8_t* bg = PET_BGS[scene];
+  for (int y = py / SCALE; y <= (py + ph - 1) / SCALE && y < BG_H; y++)
+    for (int x = px / SCALE; x <= (px + pw - 1) / SCALE && x < BG_W; x++)
+      tft.fillRect(x * SCALE, y * SCALE, SCALE, SCALE, pal[bg[y * BG_W + x]]);
+}
 int lightPhase = -99;
+void openMenu()  { menuOpen = true; menuUsed = millis(); drawMenu(); }
+void closeMenu() {
+  if (!menuOpen) return;
+  menuOpen = false;
+  restoreBg(MX, MY, MW, MH);
+  drawMenuButton();
+  lightPhase = -99;                           // fairy lights may have been under it
+}
+
 void drawSceneFull() {                        // whole screen, drawn column by column (a wipe)
   const uint8_t* bg = PET_BGS[scene];
   for (int x = 0; x < BG_W; x++)
     for (int y = 0; y < BG_H; y++)
       tft.fillRect(x * SCALE, y * SCALE, SCALE, SCALE, pal[bg[y * BG_W + x]]);
-  drawIconTFT(fx_icon_scene, FX_ICON_SCENE_W, FX_ICON_SCENE_H, ICON_SCENE_X, ICON_SCENE_Y);
-  drawIconTFT(fx_icon_fish, FX_ICON_FISH_W, FX_ICON_FISH_H, ICON_FISH_X, ICON_FISH_Y);
-  drawIconTFT(fx_icon_acc, FX_ICON_ACC_W, FX_ICON_ACC_H, ICON_ACC_X, ICON_ACC_Y);
-  drawIconTFT(fx_icon_color, FX_ICON_COLOR_W, FX_ICON_COLOR_H, ICON_COLOR_X, ICON_COLOR_Y);
+  if (menuOpen) drawMenu(); else drawMenuButton();
   lightPhase = -99;                           // force the fairy lights to redraw
 }
 
@@ -447,11 +494,10 @@ void drawShadow(float lift, int ox) {
 // ---------- twinkles + fairy lights (outside the redraw area) ----------
 unsigned long nextTwinkle = 0;
 
-bool underIcon(int ax, int ay) {             // art-pixel coords
-  return (ax >= ICON_SCENE_X && ax < ICON_SCENE_X + 9 && ay >= ICON_SCENE_Y && ay < ICON_SCENE_Y + 9) ||
-         (ax >= ICON_FISH_X  && ax < ICON_FISH_X  + 9 && ay >= ICON_FISH_Y  && ay < ICON_FISH_Y  + 9) ||
-         (ax >= ICON_ACC_X   && ax < ICON_ACC_X   + 9 && ay >= ICON_ACC_Y   && ay < ICON_ACC_Y   + 9) ||
-         (ax >= ICON_COLOR_X && ax < ICON_COLOR_X + 9 && ay >= ICON_COLOR_Y && ay < ICON_COLOR_Y + 9);
+bool underIcon(int ax, int ay) {             // art-pixel coords: under the menu button or open menu?
+  int x = ax * SCALE, y = ay * SCALE;
+  return (x + SCALE > MBTN_X && x < MBTN_X + MBTN_S && y + SCALE > MBTN_Y && y < MBTN_Y + MBTN_S) ||
+         (menuOpen && x + SCALE > MX && x < MX + MW && y + SCALE > MY && y < MY + MH);
 }
 
 void updateDecor(unsigned long t, long beat) {
@@ -471,6 +517,7 @@ void updateDecor(unsigned long t, long beat) {
   lightPhase = phase;
   for (int i = 0; i < TW_LIGHTS; i++) {
     uint8_t c = (phase < 0) ? TW_LIGHT_OFF : TW_LIGHT_COLS[(i + phase) % 4];
+    if (underIcon(TW_LIGHT_XY[i][0], TW_LIGHT_XY[i][1])) continue;
     tft.fillRect(TW_LIGHT_XY[i][0] * SCALE, TW_LIGHT_XY[i][1] * SCALE, SCALE, SCALE, pal[c]);
   }
 }
@@ -566,9 +613,30 @@ inline bool inBox(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 inline bool onPet(int x, int y)   { return inBox(x, y, AX + PET_X0 + 6, AY + PET_Y0 + 12, 132, 126); }
-inline bool onIcon(int x, int y, int ax, int ay) { return inBox(x, y, ax * SCALE - 6, ay * SCALE - 6, 39, 39); }
+inline bool onMenuBtn(int x, int y) { return inBox(x, y, 0, 0, MBTN_X + MBTN_S + 6, MBTN_Y + MBTN_S + 6); }
 
-struct TouchState { bool down; int x0, y0, x, y; unsigned long t0; float travel; bool stroked, longFired; } ts = {};
+void menuTap(int x, int y) {
+  if (onMenuBtn(x, y)) { if (menuOpen) closeMenu(); else openMenu(); return; }
+  if (!inBox(x, y, MX, MY, MW, MH)) { closeMenu(); return; }   // tap outside closes it
+  menuUsed = millis();
+  int i = constrain((y - MY - 3) / ITEM_H, 0, MENU_ITEMS - 1);
+  switch (i) {
+    case 0: closeMenu(); if (mood != FEED) feed(); break;
+    case 1: closeMenu(); lastInteract = millis(); setMood(IDLE); talk(); break;
+    case 2: closeMenu(); if (mood == DANCE) stopDance(); else startDance(bpm); break;
+    case 3: closeMenu(); if (mood == SLEEP || mood == YAWN) startle(); else { lastInteract = millis(); setMood(YAWN); } break;
+    case 4: nextScene(); break;                         // redraws the screen and the menu
+    case 5: nextAccessory(); drawMenu(); break;
+    case 6: nextFurColor(); drawMenu(); break;
+    default:
+      voice2 = !voice2;
+      prefs.putBool("voice2", voice2);
+      drawMenu();
+      lastInteract = millis(); setMood(IDLE); talk();   // so you hear the new voice
+  }
+}
+
+struct TouchState { bool down; int x0, y0, x, y; unsigned long t0; float travel; bool stroked, longFired, menu; } ts = {};
 
 void handleTouch(unsigned long now) {
   int x, y;
@@ -576,20 +644,19 @@ void handleTouch(unsigned long now) {
   if (down && touchDebug) { Serial.print("touch "); Serial.print(x); Serial.print(", "); Serial.println(y); }
 
   if (down && !ts.down) {                                   // finger down
-    ts = { true, x, y, x, y, now, 0, false, false };
+    ts = { true, x, y, x, y, now, 0, false, false, menuOpen || onMenuBtn(x, y) };
     return;
   }
   if (down && ts.down) {                                    // finger held / moving
     ts.travel += fabsf((float)(x - ts.x)) + fabsf((float)(y - ts.y));
     ts.x = x; ts.y = y;
+    if (ts.menu) return;                                    // the menu only takes taps
     if (onPet(ts.x0, ts.y0) && mood != SLEEP && mood != DANCE && mood != FEED &&
         (ts.travel > 24 || now - ts.t0 > 450)) {
       ts.stroked = true;
       purr(1500);                                           // keeps purring while you pet
     }
-    if (!onPet(ts.x0, ts.y0) && !ts.longFired && ts.travel < 20 && now - ts.t0 > 800 &&
-        !onIcon(ts.x0, ts.y0, ICON_SCENE_X, ICON_SCENE_Y) && !onIcon(ts.x0, ts.y0, ICON_FISH_X, ICON_FISH_Y) &&
-        !onIcon(ts.x0, ts.y0, ICON_ACC_X, ICON_ACC_Y) && !onIcon(ts.x0, ts.y0, ICON_COLOR_X, ICON_COLOR_Y)) {
+    if (!onPet(ts.x0, ts.y0) && !ts.longFired && ts.travel < 20 && now - ts.t0 > 800) {
       ts.longFired = true;                                  // long-press background
       if (mood == DANCE) stopDance(); else startDance(bpm);
     }
@@ -597,12 +664,9 @@ void handleTouch(unsigned long now) {
   }
   if (!down && ts.down) {                                   // finger up
     ts.down = false;
+    if (ts.menu) { if (ts.travel <= 20 && now - ts.t0 < 800) menuTap(ts.x0, ts.y0); return; }
     if (ts.stroked || ts.longFired || ts.travel > 20 || now - ts.t0 > 600) return;
     int tx = ts.x0, ty = ts.y0;
-    if (onIcon(tx, ty, ICON_SCENE_X, ICON_SCENE_Y)) { nextScene(); return; }
-    if (onIcon(tx, ty, ICON_FISH_X, ICON_FISH_Y))   { if (mood != FEED) feed(); return; }
-    if (onIcon(tx, ty, ICON_ACC_X, ICON_ACC_Y))     { nextAccessory(); return; }
-    if (onIcon(tx, ty, ICON_COLOR_X, ICON_COLOR_Y)) { nextFurColor(); return; }
     if (onPet(tx, ty)) {
       bool dbl = now - lastPetTap < 550;
       lastPetTap = now;
@@ -860,7 +924,15 @@ void renderFrame(unsigned long t) {
     }
   }
 
-  tft.pushImage(AX, AY, AW, AH, buf);
+  if (!menuOpen) {
+    tft.pushImage(AX, AY, AW, AH, buf);
+  } else {                                     // leave the part under the menu alone
+    const int cut = MX + MW - AX, top = MY - AY, bottom = MY + MH - AY;
+    for (int r = 0; r < AH; r++) {
+      if (r < top || r >= bottom) tft.pushImage(AX, AY + r, AW, 1, &buf[r * AW]);
+      else tft.pushImage(AX + cut, AY + r, AW - cut, 1, &buf[r * AW + cut]);
+    }
+  }
   updateDecor(t, beat);
 }
 
@@ -958,7 +1030,12 @@ void loop() {
   }
 
   if (mood == HAPPY && now - moodStart > HAPPY_MS) setMood(IDLE);
-  if (mood == IDLE && now - lastInteract > SLEEP_AFTER) setMood(YAWN);
+  if (mood == IDLE && now - lastInteract > SLEEP_AFTER && !menuOpen) setMood(YAWN);
+  if (menuOpen && now - menuUsed > 20000) closeMenu();
+  static Mood menuMood = IDLE;                    // keep "Dance" / "Sleep" labels up to date
+  if (menuOpen && (mood == DANCE) != (menuMood == DANCE)) drawMenu();
+  if (menuOpen && (mood == SLEEP || mood == YAWN) != (menuMood == SLEEP || menuMood == YAWN)) drawMenu();
+  menuMood = mood;
 
   static int wifiShown = 0;                       // show Wi-Fi status once after start-up
   if (!wifiShown && WiFi.status() == WL_CONNECTED) {
