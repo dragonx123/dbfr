@@ -2490,7 +2490,7 @@ async function sendChat() {
         else if (ev.type === "tool") {
           const a = ev.args || {};
           ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
-            remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`,
+            remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`, linked: `🔗 Looked at what ${esc(a.path || "a note")} is linked to`, briefing: `📋 Gathered a briefing on ${esc(a.topic || "")}`, use_skill: `🧰 Used the ${esc(a.name || "")} skill`,
             web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
             exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,

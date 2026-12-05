@@ -868,6 +868,105 @@ class TestInstallerSettings(unittest.TestCase):
         self.assertIn("grep -q \"^${_l%%=*}=\" \"$ENV\" || printf", src)
 
 
+class TestTypedLinks(VaultTest):
+    def setUp(self):
+        super().setUp()
+        v = self.vault
+        write(v, "notes/acme.md", "# Acme\nA company that makes anvils.")
+        write(v, "notes/alice.md", "---\ntitle: Alice\ncompany: \"[[acme]]\"\n---\n# Alice\nWorks on anvils.")
+        write(v, "notes/bob.md", "---\ntitle: Bob\npeople:\n  - \"[[alice]]\"\n  - \"[[notes/carol|Carol]]\"\n"
+                                 "company: [[acme]]\n---\n# Bob\nMentions [[acme]] in passing.")
+        write(v, "private/secret.md", "---\ncompany: \"[[acme]]\"\n---\n# Secret\nhidden")
+        old = time.time() - 200 * 86400
+        for f in ("notes/acme.md", "notes/alice.md", "notes/bob.md"):
+            os.utime(v / f, (old, old))
+
+    def test_header_links_become_named_links(self):
+        b = self.brain
+        self.assertEqual(b.typed_links((self.vault / "notes/bob.md").read_text()),
+                         [("company", "acme"), ("people", "alice"), ("people", "notes/carol")])
+        t = b.linked("acme")
+        self.assertEqual(t["links_in"], {"company": ["notes/alice.md", "notes/bob.md", "private/secret.md"]})
+        t = b.linked("notes/bob.md", max_level=b.PUBLIC)
+        self.assertEqual(t["links_out"], {"company": ["notes/acme.md"], "people": ["(missing) notes/carol", "notes/alice.md"]})
+        self.assertEqual(b.linked("acme", "people")["links_in"], {})
+        out = json.loads(b.call_tool("linked", {"path": "acme", "kind": "company"}))
+        self.assertNotIn("private/secret.md", out["links_in"]["company"])          # private notes stay hidden
+        self.assertEqual(b.connections("notes/alice.md")["named_links"], {"company": ["notes/acme.md"]})
+
+    def test_existing_notes_get_named_links_once(self):
+        b = self.brain
+        b.reindex()
+        con = b.db()
+        con.execute("DELETE FROM typed"); con.execute("DELETE FROM meta WHERE k='typed_links'"); con.commit()
+        b.reindex()                                                                # old index: every note read again
+        self.assertEqual(b.linked("acme")["links_in"]["company"][:2], ["notes/alice.md", "notes/bob.md"])
+        (self.vault / "notes/alice.md").unlink()
+        b.reindex()
+        self.assertEqual(b.linked("acme")["links_in"]["company"], ["notes/bob.md", "private/secret.md"])
+
+    def test_briefing_gathers_links_and_warns_when_old(self):
+        b = self.brain
+        r = json.loads(b.call_tool("briefing", {"topic": "Acme"}))
+        self.assertEqual(r["note"], "notes/acme.md")
+        why = {i["path"]: i["why"] for i in r["items"]}
+        self.assertEqual(why["notes/acme.md"], "the note itself")
+        self.assertEqual(why["notes/alice.md"], "names it as company")
+        self.assertNotIn("private/secret.md", why)
+        self.assertTrue(all(re.match(r"\d{4}-\d{2}-\d{2}$", i["updated"]) for i in r["items"]))
+        self.assertTrue(any("Nothing new since" in g for g in r["gaps"]))
+        r = b.briefing("Zorblax")
+        self.assertIn("no note called", r["gaps"][0])
+        self.assertIn("Nothing in the notes", r["gaps"][1])
+
+    def test_answers_show_note_dates_and_ask_for_gaps(self):
+        b = self.brain
+        b.reindex()
+        system, sources = b.build_context([{"role": "user", "content": "tell me about anvils"}], 10000)
+        self.assertIn("(updated ", system)
+        self.assertIn("days old", system)
+        self.assertIn("don't cover", system)
+
+
+class TestSkills(VaultTest):
+    def test_humanizer_installed_once_and_usable(self):
+        b = self.brain
+        starters = sorted(x.name for x in (b.APP_DIR / "starter-skills").iterdir() if x.is_dir())
+        self.assertIn("humanizer", starters)
+        self.assertEqual(b.ensure_skills(), len(starters))
+        for name in starters:                                                      # each comes with its license
+            self.assertTrue(list((self.vault / "skills" / name).glob("LICENSE*")), name)
+            self.assertIn(name, [k["name"] for k in b.skill_list()])
+        (self.vault / "skills/humanizer/SKILL.md").write_text("---\nname: humanizer\ndescription: mine\n---\nMy version")
+        shutil.rmtree(self.vault / "skills/discernment-nudge")
+        self.assertEqual(b.ensure_skills(), 0)                       # never overwrites or brings back the user's skills
+        self.assertIn("My version", b.use_skill("Humanizer"))
+        self.assertFalse((self.vault / "skills/discernment-nudge").exists())
+        (self.vault / ".brain/starter-skills.txt").write_text("humanizer\n")      # as if the others came in an update
+        self.assertEqual(b.ensure_skills(), 1)                       # only the missing one is added
+        self.assertTrue((self.vault / "skills/discernment-nudge/SKILL.md").exists())
+
+    def test_skills_listed_used_and_read_only(self):
+        b = self.brain
+        write(self.vault, "skills/cooking/SKILL.md", "---\nname: cooking\ndescription: |\n  Plan meals\n  from the fridge.\n---\n"
+                                                     "# Cooking\nSee references/pantry.md")
+        write(self.vault, "skills/cooking/references/pantry.md", "# Pantry\nrice")
+        write(self.vault, "skills/haiku.md", "---\ndescription: Write haiku\n---\nFive seven five.")
+        write(self.vault, "skills/secret.md", "---\nprivate: true\ndescription: hush\n---\nhidden")
+        sk = {k["name"]: k["description"] for k in b.skill_list(b.PUBLIC)}
+        self.assertEqual(sk, {"cooking": "Plan meals from the fridge.", "haiku": "Write haiku"})
+        out = b.call_tool("use_skill", {"name": "cooking"})
+        self.assertIn("See references/pantry.md", out)
+        self.assertIn("- skills/cooking/references/pantry.md", out)
+        self.assertIn("Five seven five", b.call_tool("use_skill", {"name": "haiku"}))
+        self.assertIn("no skill called secret", b.call_tool("use_skill", {"name": "secret"}, b.PUBLIC))
+        self.assertIn("- haiku: Write haiku", b.skills_note(b.PUBLIC))
+        for tool in ("write_note", "append_note"):
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                b.call_tool(tool, {"path": "skills/haiku.md", "content": "changed"})
+        self.assertIn("use_skill", [t["name"] for t in b.chat_tools()])
+
+
 class TestLayers(VaultTest):
     env = {"BRAIN_CHAT_PC_URL": AI_URL + "/v1"}
 

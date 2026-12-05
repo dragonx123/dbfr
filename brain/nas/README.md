@@ -121,6 +121,13 @@ Claude Desktop, LM Studio, and other apps that only start local servers can reac
 }
 ```
 
+**Hermes Agent** (an AI agent you run yourself, e.g. in Docker on another computer):
+```sh
+docker exec -it hermes hermes mcp add brain --url http://<nas-ip>:8765/mcp
+docker restart hermes
+```
+Answer **yes** when it asks if the server needs authentication and paste your `BRAIN_TOKEN`. Hermes keeps it in its own `.env`. At the tool list, `select` lets you leave out `write_note` and `append_note` if Hermes should only read. With this token Hermes sees 🌐 normal notes only, which is right if it ever uses a cloud model. Every change it makes can be undone from History.
+
 **Or on the device itself (works offline):** because Syncthing puts a copy on each device, you can also run the brain locally:
 ```json
 { "mcpServers": { "brain": { "command": "python3", "args": ["/path/to/synced/brain/brain.py", "mcp"] } } }

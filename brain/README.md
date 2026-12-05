@@ -82,9 +82,56 @@ python3 brain.py import ~/Notes --into notes/work    # choose where it goes
 
 Mark a note `private: true` (no AI can see it) or `private: local` (only AI on your own hardware), or keep it in the `private/` folder. `brain add --private` / `--local` does it from the command line, and the web app has a menu on every note. See `nas/README.md` for exactly what's enforced.
 
+## Named links and briefings
+
+Put links in a note's header to say *how* notes are connected:
+
+```yaml
+---
+company: "[[acme]]"
+people:
+  - "[[alice]]"
+  - "[[bob]]"
+---
+```
+
+Each one becomes a named link. Ask Brain Chat "who works at Acme?" and it can look up exactly the notes whose `company` is Acme (the `linked` tool). "Brief me on Acme" gathers the Acme note, everything that names it or links to it, and search hits, newest first, into one cited summary (the `briefing` tool).
+
+Answers cite the exact notes they use and say what the notes don't cover. When the newest note on a subject is more than 60 days old, the answer says so with its date.
+
+## Skills
+
+A skill is a set of written instructions for one kind of task, like Claude's skills. Keep them in `skills/` in your vault, either as `skills/<name>/SKILL.md` (with any extra `.md` files it points to) or as a single `skills/<name>.md`. Give each one a header:
+
+```yaml
+---
+name: humanizer
+description: Rewrite AI-sounding text so it reads like a person wrote it.
+---
+```
+
+Brain Chat sees the list of skills and loads one when you ask for it by name ("humanize this") or when the task matches. The AI can read skills but never change them. Private skills (`private: true`) stay hidden like private notes.
+
+The brain comes with these starter skills (in `starter-skills/`, each with its license):
+
+| Skill | What it does | From | License |
+|---|---|---|---|
+| `humanizer` | Rewrites AI-sounding text so it reads like you wrote it | [blader/humanizer](https://github.com/blader/humanizer) | MIT |
+| `discernment-nudge` | After advice, a plan or a draft, adds 2–3 questions that help you check it before acting | [anthropics/skills](https://github.com/anthropics/skills) | Apache 2.0 |
+| `systematic-debugging` | Finds the real cause of a problem (a container that won't start, a broken update) before trying fixes | [obra/superpowers](https://github.com/obra/superpowers) | MIT |
+| `content-research-writer` | Helps write an article or post: outline, research with citations, feedback section by section | [ComposioHQ/awesome-claude-skills](https://github.com/ComposioHQ/awesome-claude-skills) | Apache 2.0 |
+| `bro` | Says the last answer (or any text you paste) again in plain words | [luchasarie/bro-skill](https://github.com/luchasarie/bro-skill) | MIT |
+| `summarize` | TL;DR, key points, quotes and "is it worth it?" for a video, article or thread | [SerhiiKorniienko/bullshit-detector](https://github.com/SerhiiKorniienko/bullshit-detector) | MIT |
+| `unblock-action` | Turns a stuck to-do into the one concrete thing to do today | [michalparkola/tapestry-skills](https://github.com/michalparkola/tapestry-skills) | MIT |
+| `ship-learn-next` | Turns a video, article or tutorial into a plan of small things to actually do | [michalparkola/tapestry-skills](https://github.com/michalparkola/tapestry-skills) | MIT |
+
+Each one is copied into `skills/` once (new ones arrive with updates). A skill you change is never overwritten, and one you delete doesn't come back.
+
+Skills made by [Book-to-skill](https://github.com/virgiliojr94/book-to-skill) work too: copy the folder it makes (the one with `SKILL.md`) into `skills/`. Skills that run scripts only work in Claude Code; the brain uses just their written instructions.
+
 ## Connect your AI (MCP)
 
-`brain.py mcp` is an MCP server. The AI gets these tools: `search_brain`, `read_note`, `write_note`, `append_note`, `remember`, `list_recent`, `journal`.
+`brain.py mcp` is an MCP server. The AI gets these tools: `search_brain`, `read_note`, `write_note`, `append_note`, `remember`, `connections`, `linked`, `briefing`, `use_skill`, `list_recent`, `add_task`, `list_tasks`, `build_wiki`, `journal`.
 
 **Claude Code**
 ```bash
