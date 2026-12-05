@@ -1,0 +1,28 @@
+# Notes for Claude
+
+Byte: a Tamagotchi-style assistant cat on an ES3C28P board. The user builds with the **Arduino IDE** on a
+CachyOS PC that uses the **fish** shell (`set -x`, `; and`, `(cmd)`, no heredocs). The mini PC (Ubuntu, bash)
+runs Kokoro TTS in Docker on port 8880. This repo is public: never commit Wi-Fi passwords or IPs: they live in `byte/secrets.h` (gitignored).
+
+## Board: ES3C28P
+ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB OPI PSRAM), 2.8" ILI9341V 240x320 IPS, FT6336G touch, ES8311 codec,
+FM8002E amp, built-in speaker and mic.
+
+| Function | Pins |
+|---|---|
+| Display SPI | SCLK 12, MOSI 11, MISO 13, CS 10, DC 46, RST tied to EN (-1), backlight 45 (HIGH = on) |
+| I2C (shared) | SDA 16, SCL 15. Touch FT6336 at 0x38 (INT 17, RST 18), codec ES8311 at 0x18 |
+| I2S | MCLK 4, BCLK 5, LRCK 7, DOUT 8 (to speaker), DIN 6 (from mic) |
+| Amp enable | GPIO 1, **LOW = on** |
+| Free header | GPIO 2, 3, 14, 21 |
+
+- Start I2S before setting up the ES8311, so MCLK (256 x sample rate) is running.
+- DAC volume is ES8311 register 0x32 (0x00 mute to 0xFF, 0.5 dB steps).
+- Arduino board settings: ESP32S3 Dev Module, USB CDC On Boot Enabled, 16MB flash, OPI PSRAM,
+  partition "16M Flash (3MB APP/9.9MB FATFS)".
+- Libraries: Adafruit ILI9341 (+ GFX, BusIO). ESP_I2S, HTTPClient, Preferences come with the ESP32 core 3.x.
+
+## Kokoro
+`POST http://<mini-pc>:8880/v1/audio/speech` with JSON `{"model":"kokoro","voice":"af_heart","input":"...",
+"response_format":"pcm","stream":false}` returns raw 24 kHz, 16-bit, mono, little-endian PCM.
+Image pinned in `kokoro/docker-compose.yml`; check the newest tag before bumping it.
