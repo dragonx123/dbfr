@@ -22,7 +22,7 @@
 //   paint button (top-left)    next fur colour: violet, orange, gray, midnight, snow, pink, mint, gold
 //
 // BOOT button: short press = happy (next move while dancing), long press = dance on/off
-// Serial 115200: v talk, g boy/girl voice, x next trick (extra animation), h happy, s sleep, i idle, c curious, d dance, n next move, +/- tempo,
+// Serial 115200: v talk, g switch voice, x next trick (extra animation), h happy, s sleep, i idle, c curious, d dance, n next move, +/- tempo,
 //                b next scene, a next accessory, k next fur colour, f feed, p purr, w startle,
 //                t touch debug on/off
 // From your own code: startDance(bpm), stopDance(), poke(), feed(), nextScene(), setAccessory(n),
@@ -40,26 +40,29 @@
 #if __has_include("secrets.h")
   #include "secrets.h"            // Wi-Fi + mini PC address (not in git)
 #endif
-#ifndef KOKORO_VOICE
-  #define KOKORO_VOICE "am_puck"  // boy voice
+// Byte has two voices; Serial 'g' switches between them (saved). Pitch: Byte plays the voice
+// higher by this much (1.0 = normal, 1.122 = +2 semitones, 1.155 = +2.5, 1.189 = +3). That also
+// speeds it up by the same amount, so the Kokoro speed is set lower to make up for it.
+#ifndef VOICE1
+  #define VOICE1 "af_bella+jf_alpha+af_sky+am_puck+am_eric"   // your mix
 #endif
-#ifndef KOKORO_VOICE_GIRL
-  #define KOKORO_VOICE_GIRL "af_heart"  // girl voice (the default)
+#ifndef VOICE1_PITCH
+  #define VOICE1_PITCH 1.155      // +2.5 semitones
 #endif
-#ifndef PET_PITCH
-  #define PET_PITCH 1.3           // how much higher Byte plays the boy voice (1.0 = normal)
+#ifndef VOICE1_SPEED
+  #define VOICE1_SPEED 1.3        // 1.3 x 1.155 = the 1.5 you picked on the web page
 #endif
-#ifndef PET_PITCH_GIRL
-  #define PET_PITCH_GIRL 1.0      // 1.0 = af_heart exactly as Kokoro says it
+#ifndef VOICE2
+  #define VOICE2 "af_heart"
 #endif
-#ifndef KOKORO_SPEED_GIRL
-  #define KOKORO_SPEED_GIRL 1.0
+#ifndef VOICE2_PITCH
+  #define VOICE2_PITCH 1.0
 #endif
-#ifndef BYTE_GIRL
-  #define BYTE_GIRL 1             // 1 = start with the girl voice (Serial 'g' switches, and it's saved)
+#ifndef VOICE2_SPEED
+  #define VOICE2_SPEED 1.0
 #endif
-#ifndef KOKORO_SPEED
-  #define KOKORO_SPEED 0.8        // boy: Kokoro talks slower so the raised pitch ends at normal pace
+#ifndef BYTE_VOICE
+  #define BYTE_VOICE 1            // which voice he starts with
 #endif
 
 // Extra animations made with tools/png2anim.py (optional)
@@ -221,7 +224,7 @@ void synthChomp() {                               // short crunchy click
 // between chunks so there are no clicks.
 float pitchPos = 0;
 int16_t pitchPrev = 0;
-volatile bool girlVoice = BYTE_GIRL;
+volatile bool voice2 = (BYTE_VOICE == 2);
 void playPitched(const int16_t* s, size_t n) {
   int16_t out[128];
   int k = 0;
@@ -231,7 +234,7 @@ void playPitched(const int16_t* s, size_t n) {
     int16_t a = i == 0 ? pitchPrev : s[i - 1];
     out[k++] = (int16_t)(a + (s[i] - a) * f);
     if (k == 128) { playMono(out, k); k = 0; }
-    pitchPos += girlVoice ? PET_PITCH_GIRL : PET_PITCH;
+    pitchPos += voice2 ? VOICE2_PITCH : VOICE1_PITCH;
   }
   if (k) playMono(out, k);
   pitchPos -= n;
@@ -246,8 +249,8 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
   http.setTimeout(15000);
   if (!http.begin(String("http://") + KOKORO_HOST + ":8880/v1/audio/speech")) return false;
   http.addHeader("Content-Type", "application/json");
-  String body = String("{\"model\":\"kokoro\",\"voice\":\"") + (girlVoice ? KOKORO_VOICE_GIRL : KOKORO_VOICE) +
-                "\",\"response_format\":\"pcm\",\"stream\":false,\"speed\":" + String(girlVoice ? KOKORO_SPEED_GIRL : KOKORO_SPEED) + ",\"input\":\"" + text + "\"}";
+  String body = String("{\"model\":\"kokoro\",\"voice\":\"") + (voice2 ? VOICE2 : VOICE1) +
+                "\",\"response_format\":\"pcm\",\"stream\":false,\"speed\":" + String(voice2 ? VOICE2_SPEED : VOICE1_SPEED) + ",\"input\":\"" + text + "\"}";
   int code = http.POST(body);
   if (code != 200) { Serial.printf("Kokoro error %d\n", code); http.end(); return false; }
   WiFiClient* s = http.getStreamPtr();
@@ -846,7 +849,7 @@ void setup() {
   scene = prefs.getUChar("scene", SCENE_ROOM) % SCENE_COUNT;
   setAccessory(prefs.getUChar("acc", 0));
   setFurColor(prefs.getUChar("fur", 0));
-  girlVoice = prefs.getBool("girl", BYTE_GIRL);
+  voice2 = prefs.getBool("voice2", BYTE_VOICE == 2);
   tft.init();
   tft.setRotation(1);       // landscape 320x240; try 3 if upside down (then flip the touch settings too)
   tft.setSwapBytes(true);   // buffer holds plain RGB565
@@ -884,10 +887,10 @@ void loop() {
     char c = Serial.read();
     if (c == 'h') poke();
     if (c == 'v') talk();
-    if (c == 'g') {                                 // switch boy / girl voice (saved)
-      girlVoice = !girlVoice;
-      prefs.putBool("girl", girlVoice);
-      Serial.println(girlVoice ? "voice: girl" : "voice: boy");
+    if (c == 'g') {                                 // switch voice 1 / 2 (saved)
+      voice2 = !voice2;
+      prefs.putBool("voice2", voice2);
+      Serial.println(voice2 ? "voice 2: " VOICE2 : "voice 1: " VOICE1);
       talk();
     }
     if (c == 'x') playTrick(trick + 1);
