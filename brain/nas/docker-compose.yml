@@ -8,12 +8,16 @@
 #
 # Run it from a folder OUTSIDE your synced brain folder (e.g. /volume1/docker/brain):
 # that's where the AI models and Syncthing's settings are kept, and they must not sync.
+#
+# Every image is pinned to a version and its fingerprint (sha256), so an update can never pull a
+# changed or tampered image by surprise. New versions arrive only when this file is changed on
+# purpose; after that, run the installer once (sudo sh .../install.sh --update).
 
 services:
 
   # Keeps a copy of the brain on every device (PC, laptop, phone). Web UI: http://<nas-ip>:8384
   syncthing:
-    image: linuxserver/syncthing:latest   # same image as lscr.io/linuxserver/syncthing
+    image: linuxserver/syncthing:v2.1.7-ls238@sha256:91e5a75d719b4f9919fc5332c7350d1477cf07bd62143506cec88694e94fbbc9
     container_name: brain-syncthing
     restart: unless-stopped
     environment:
@@ -31,13 +35,14 @@ services:
 
   # The brain: web app at http://<nas-ip>:8765 and AI connection (MCP) at /mcp
   brain:
-    image: python:3.12-slim
+    image: python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
     container_name: brain-server
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-10}"   # same ids as Syncthing, so files stay yours
     working_dir: /brain
     # numpy makes automatic linking fast for big vaults; if the install fails it still works, just slower.
-    command: ["sh", "-c", "pip install --quiet --user --retries 1 --timeout 15 numpy anthropic cryptography || true; exec python3 /brain/brain.py serve --port 8765"]
+    # The Python packages are pinned to fixed versions too (changed on purpose, like the images).
+    command: ["sh", "-c", "pip install --quiet --user --retries 1 --timeout 15 numpy==2.5.5 anthropic==2.14.0 cryptography==50.0.2 || true; exec python3 /brain/brain.py serve --port 8765"]
     environment:
       - BRAIN_DIR=/brain
       - TZ=${TZ:-Etc/UTC}
@@ -96,7 +101,7 @@ services:
   # Runs the small AI models for meaning search and the NAS chat fallback (CPU is enough).
   # Only the brain server talks to it, so no port is opened on your network.
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
     container_name: brain-ollama
     restart: unless-stopped
     environment:
@@ -110,7 +115,7 @@ services:
   # Web search for Brain Chat (the 🌐 button). Searches go out from the NAS with no account or
   # tracking. Only started when the installer's "web search" option is on (--profile search).
   searxng:
-    image: searxng/searxng:latest
+    image: searxng/searxng:2026.11.28-d96f0ec9b@sha256:cf1291dbfb8f21585ebbaeb2665d5ecd10431c62cbbcf6503301f362a9c3f6db
     container_name: brain-searxng
     restart: unless-stopped
     profiles: ["search"]
@@ -123,7 +128,7 @@ services:
   # their links. It only ever opens public internet addresses (never your home network), keeps no
   # cookies, and closes itself after two idle minutes. Started with web search (--profile browser).
   browser:
-    image: mcr.microsoft.com/playwright/python:v1.49.1-noble
+    image: mcr.microsoft.com/playwright/python:v1.49.1-noble@sha256:42e251ec3238672c931be6c3565ff279690ae072c3e22058128d0412494f6866
     container_name: brain-browser
     restart: unless-stopped
     profiles: ["browser"]
@@ -141,7 +146,7 @@ services:
   # Phone reminders: the ntfy app on your phones subscribes to your topic here (over Tailscale when
   # away). Only started when the installer's "reminders" option is on (--profile notify).
   ntfy:
-    image: binwiederhier/ntfy:latest
+    image: binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
     container_name: brain-ntfy
     restart: unless-stopped
     profiles: ["notify"]
@@ -159,7 +164,7 @@ services:
   # Voice notes: turns recordings into text with Whisper, on the NAS's CPU. Only started when
   # the installer's "voice" option is on (docker compose --profile voice). Nothing leaves the NAS.
   whisper:
-    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
     container_name: brain-whisper
     restart: unless-stopped
     profiles: ["voice"]
