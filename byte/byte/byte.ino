@@ -243,7 +243,7 @@ void playPitched(const int16_t* s, size_t n) {
 
 bool kokoroSay(const char* text) {                // stream Kokoro speech to the speaker
 #ifdef KOKORO_HOST
-  if (WiFi.status() != WL_CONNECTED) return false;
+  if (WiFi.status() != WL_CONNECTED) { Serial.println("Voice: no Wi-Fi, meowing instead"); return false; }
   HTTPClient http;
   http.useHTTP10(true);                           // plain byte stream, no chunking
   http.setTimeout(15000);
@@ -251,8 +251,17 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
   http.addHeader("Content-Type", "application/json");
   String body = String("{\"model\":\"kokoro\",\"voice\":\"") + (voice2 ? VOICE2 : VOICE1) +
                 "\",\"response_format\":\"pcm\",\"stream\":false,\"speed\":" + String(voice2 ? VOICE2_SPEED : VOICE1_SPEED) + ",\"input\":\"" + text + "\"}";
+  Serial.printf("Voice: asking Kokoro at %s for \"%s\"...\n", KOKORO_HOST, text);
+  unsigned long asked = millis();
   int code = http.POST(body);
-  if (code != 200) { Serial.printf("Kokoro error %d\n", code); http.end(); return false; }
+  if (code != 200) {
+    Serial.printf("Voice: Kokoro error %d after %lu ms (%s)\n", code, millis() - asked,
+                  code < 0 ? http.errorToString(code).c_str() : http.getString().c_str());
+    http.end();
+    return false;
+  }
+  Serial.printf("Voice: Kokoro answered in %lu ms, %d bytes of audio\n", millis() - asked, http.getSize());
+  int played = 0;
   WiFiClient* s = http.getStreamPtr();
   int left = http.getSize();                      // -1 = unknown, read until closed
   static uint8_t raw[1024 + 1];
@@ -269,6 +278,7 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
     if (got <= 0) continue;
     lastData = millis();
     if (left > 0) left -= got;
+    played += got;
     size_t have = carry + got;
     playPitched((int16_t*)raw, have / 2);
     carry = have & 1;
@@ -276,8 +286,10 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
   }
   speaking = false;
   http.end();
+  Serial.printf("Voice: played %d bytes (%.1f s)\n", played, played / 2.0f / SAMPLE_RATE);
   return true;
 #else
+  Serial.println("Voice: no KOKORO_HOST in secrets.h, meowing instead");
   return false;
 #endif
 }
@@ -557,7 +569,7 @@ void handleTouch(unsigned long now) {
     if (onIcon(tx, ty, ICON_ACC_X, ICON_ACC_Y))     { nextAccessory(); return; }
     if (onIcon(tx, ty, ICON_COLOR_X, ICON_COLOR_Y)) { nextFurColor(); return; }
     if (onPet(tx, ty)) {
-      bool dbl = now - lastPetTap < 400;
+      bool dbl = now - lastPetTap < 550;
       lastPetTap = now;
       if (dbl && mood != SLEEP && mood != YAWN && mood != DANCE) { lastInteract = now; setMood(IDLE); talk(); return; }
       if (mood == SLEEP || mood == YAWN) startle();
@@ -835,7 +847,7 @@ void setup() {
   i2s.setPins(I2S_BCLK, I2S_LRCK, I2S_DOUT, -1, I2S_MCLK);
   if (i2s.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO) && es8311Init()) {
     soundQ = xQueueCreate(3, sizeof(SoundCmd));
-    xTaskCreatePinnedToCore(soundTask, "sound", 8192, nullptr, 1, nullptr, 0);
+    xTaskCreatePinnedToCore(soundTask, "sound", 12288, nullptr, 1, nullptr, 0);
     audioOk = true;
   } else {
     Serial.println("Sound not working: I2S or ES8311 failed");
@@ -912,6 +924,12 @@ void loop() {
 
   if (mood == HAPPY && now - moodStart > HAPPY_MS) setMood(IDLE);
   if (mood == IDLE && now - lastInteract > SLEEP_AFTER) setMood(YAWN);
+
+  static bool wifiShown = false;                  // say once when Wi-Fi connects
+  if (!wifiShown && WiFi.status() == WL_CONNECTED) {
+    wifiShown = true;
+    Serial.print("Wi-Fi connected, IP "); Serial.println(WiFi.localIP());
+  }
 
   if (now - lastFrame < FRAME_MS) return;
   lastFrame = now;
