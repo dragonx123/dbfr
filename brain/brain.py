@@ -3598,15 +3598,27 @@ def use_skill(name: str, level: int = OWNER) -> str:
 
 
 def ensure_skills() -> int:
-    """Put the starter skills into skills/ (once: only when there's no skills/ folder yet). Returns skills added."""
+    """Copy each starter skill into skills/ once. A skill the user deletes or changes is never put back.
+    Returns skills added."""
     d, src = VAULT / SKILLS, APP_DIR / "starter-skills"
-    if d.exists() or not src.is_dir():
+    if not src.is_dir():
         return 0
+    log = VAULT / ".brain" / "starter-skills.txt"     # the starter skills already offered
+    try:
+        done = set(log.read_text(encoding="utf-8").split())
+    except OSError:
+        done = set()
+    if not done and d.exists():
+        done = {x.name for x in d.iterdir()}            # skills/ from before this list existed
     n = 0
     for sk in sorted(x for x in src.iterdir() if x.is_dir()):
-        shutil.copytree(sk, d / sk.name)
-        n += 1
+        if sk.name not in done and not (d / sk.name).exists():
+            shutil.copytree(sk, d / sk.name)
+            n += 1
+        done.add(sk.name)
     d.mkdir(exist_ok=True)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("\n".join(sorted(done)) + "\n", encoding="utf-8")
     return n
 
 

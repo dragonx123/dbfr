@@ -931,11 +931,20 @@ class TestTypedLinks(VaultTest):
 class TestSkills(VaultTest):
     def test_humanizer_installed_once_and_usable(self):
         b = self.brain
-        self.assertEqual(b.ensure_skills(), 1)
-        self.assertTrue((self.vault / "skills/humanizer/LICENSE").exists())
+        starters = sorted(x.name for x in (b.APP_DIR / "starter-skills").iterdir() if x.is_dir())
+        self.assertIn("humanizer", starters)
+        self.assertEqual(b.ensure_skills(), len(starters))
+        for name in starters:                                                      # each comes with its license
+            self.assertTrue(list((self.vault / "skills" / name).glob("LICENSE*")), name)
+            self.assertIn(name, [k["name"] for k in b.skill_list()])
         (self.vault / "skills/humanizer/SKILL.md").write_text("---\nname: humanizer\ndescription: mine\n---\nMy version")
-        self.assertEqual(b.ensure_skills(), 0)                                     # never overwrites the user's skills
+        shutil.rmtree(self.vault / "skills/discernment-nudge")
+        self.assertEqual(b.ensure_skills(), 0)                       # never overwrites or brings back the user's skills
         self.assertIn("My version", b.use_skill("Humanizer"))
+        self.assertFalse((self.vault / "skills/discernment-nudge").exists())
+        (self.vault / ".brain/starter-skills.txt").write_text("humanizer\n")      # as if the others came in an update
+        self.assertEqual(b.ensure_skills(), 1)                       # only the missing one is added
+        self.assertTrue((self.vault / "skills/discernment-nudge/SKILL.md").exists())
 
     def test_skills_listed_used_and_read_only(self):
         b = self.brain
