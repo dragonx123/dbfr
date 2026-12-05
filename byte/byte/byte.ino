@@ -241,26 +241,39 @@ void playPitched(const int16_t* s, size_t n) {
   if (n) pitchPrev = s[n - 1];
 }
 
+// On-screen status line (bottom middle), so problems show without a PC. The sound task
+// sets it; the main loop draws it (the screen is only touched from one task).
+char statusText[48] = "";
+volatile uint8_t statusSeq = 0;
+void setStatus(const char* fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(statusText, sizeof(statusText), fmt, ap);
+  va_end(ap);
+  statusSeq++;
+}
+
 bool kokoroSay(const char* text) {                // stream Kokoro speech to the speaker
 #ifdef KOKORO_HOST
-  if (WiFi.status() != WL_CONNECTED) { Serial.println("Voice: no Wi-Fi, meowing instead"); return false; }
+  if (WiFi.status() != WL_CONNECTED) { setStatus("No Wi-Fi (2.4 GHz only)"); return false; }
   HTTPClient http;
   http.useHTTP10(true);                           // plain byte stream, no chunking
   http.setTimeout(15000);
-  if (!http.begin(String("http://") + KOKORO_HOST + ":8880/v1/audio/speech")) return false;
+  http.setConnectTimeout(4000);
+  if (!http.begin(String("http://") + KOKORO_HOST + ":8880/v1/audio/speech")) { setStatus("Bad KOKORO_HOST"); return false; }
   http.addHeader("Content-Type", "application/json");
   String body = String("{\"model\":\"kokoro\",\"voice\":\"") + (voice2 ? VOICE2 : VOICE1) +
                 "\",\"response_format\":\"pcm\",\"stream\":false,\"speed\":" + String(voice2 ? VOICE2_SPEED : VOICE1_SPEED) + ",\"input\":\"" + text + "\"}";
-  Serial.printf("Voice: asking Kokoro at %s for \"%s\"...\n", KOKORO_HOST, text);
+  setStatus("Asking Kokoro...");
   unsigned long asked = millis();
   int code = http.POST(body);
   if (code != 200) {
-    Serial.printf("Voice: Kokoro error %d after %lu ms (%s)\n", code, millis() - asked,
-                  code < 0 ? http.errorToString(code).c_str() : http.getString().c_str());
+    if (code < 0) setStatus("Can't reach %s (%d)", KOKORO_HOST, code);
+    else          setStatus("Kokoro error %d", code);
     http.end();
     return false;
   }
-  Serial.printf("Voice: Kokoro answered in %lu ms, %d bytes of audio\n", millis() - asked, http.getSize());
+  setStatus("Talking (%lu ms, %d KB)", millis() - asked, http.getSize() / 1024);
   int played = 0;
   WiFiClient* s = http.getStreamPtr();
   int left = http.getSize();                      // -1 = unknown, read until closed
@@ -286,10 +299,11 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
   }
   speaking = false;
   http.end();
-  Serial.printf("Voice: played %d bytes (%.1f s)\n", played, played / 2.0f / SAMPLE_RATE);
+  if (played == 0) setStatus("Kokoro sent no audio");
+  else setStatus("");
   return true;
 #else
-  Serial.println("Voice: no KOKORO_HOST in secrets.h, meowing instead");
+  setStatus("No KOKORO_HOST in secrets.h");
   return false;
 #endif
 }
@@ -305,6 +319,7 @@ void soundTask(void*) {
       case SND_CHOMP: synthChomp(); break;
       case SND_SAY:
         synthMeow(1.45f, 0.16f);                  // "mrrp!" before he talks
+        setStatus("Thinking...");
         if (!kokoroSay(c.text)) { speaking = true; synthMeow(1.0f, 0.55f); speaking = false; }
         break;
     }
@@ -383,6 +398,26 @@ void drawIconTFT(const uint8_t* src, int w, int h, int ax, int ay) {
       uint8_t p = src[j * w + i];
       if (p) tft.fillRect((ax + i) * SCALE, (ay + j) * SCALE, SCALE, SCALE, pal[p]);
     }
+}
+
+// status line: art rows 73-79, between the fish and bow buttons
+const int STATUS_Y0 = 73, STATUS_X0 = 12, STATUS_X1 = 95;
+void clearStatus() {                          // put the scene back under the status line
+  const uint8_t* bg = PET_BGS[scene];
+  for (int y = STATUS_Y0; y < BG_H; y++)
+    for (int x = STATUS_X0; x < STATUS_X1; x++)
+      tft.fillRect(x * SCALE, y * SCALE, SCALE, SCALE, pal[bg[y * BG_W + x]]);
+}
+void drawStatus(const char* text) {
+  clearStatus();
+  if (!text[0]) return;
+  int w = strlen(text) * 6 + 8;
+  int x = 160 - w / 2;
+  tft.fillRoundRect(x, 222, w, 14, 4, 0x18E3);
+  tft.setTextColor(0xFFFF);
+  tft.setTextSize(1);
+  tft.setCursor(x + 4, 225);
+  tft.print(text);
 }
 
 int lightPhase = -99;
@@ -925,11 +960,26 @@ void loop() {
   if (mood == HAPPY && now - moodStart > HAPPY_MS) setMood(IDLE);
   if (mood == IDLE && now - lastInteract > SLEEP_AFTER) setMood(YAWN);
 
-  static bool wifiShown = false;                  // say once when Wi-Fi connects
+  static int wifiShown = 0;                       // show Wi-Fi status once after start-up
   if (!wifiShown && WiFi.status() == WL_CONNECTED) {
-    wifiShown = true;
-    Serial.print("Wi-Fi connected, IP "); Serial.println(WiFi.localIP());
+    wifiShown = 1;
+    setStatus("Wi-Fi OK: %s", WiFi.localIP().toString().c_str());
+  } else if (!wifiShown && now > 20000) {
+    wifiShown = 2;
+#ifdef WIFI_SSID
+    setStatus("No Wi-Fi: check secrets.h (2.4 GHz)");
+#else
+    setStatus("No secrets.h: meows only");
+#endif
   }
+  static uint8_t shownSeq = 0;                    // draw the status line when it changes
+  static unsigned long statusUntil = 0;
+  if (statusSeq != shownSeq) {
+    shownSeq = statusSeq;
+    drawStatus(statusText);
+    statusUntil = statusText[0] ? now + 6000 : 0;
+  }
+  if (statusUntil && now > statusUntil) { statusUntil = 0; clearStatus(); }
 
   if (now - lastFrame < FRAME_MS) return;
   lastFrame = now;
