@@ -52,7 +52,7 @@ Use single quotes around `NAME=value`, and repeat `--set` to change several at o
 - `BRAIN_AUTO_UPDATE="0"`: turn automatic updates off (see below)
 
 ```bash
-sudo sh /volume1/brain/nas/install.sh --update      # newer versions of the containers (Ollama, Syncthing, …)
+sudo sh /volume1/brain/nas/install.sh --update      # download the container versions named in docker-compose.yml
 sudo sh /volume1/brain/nas/install.sh --uninstall   # remove the containers (notes are kept)
 ```
 
@@ -63,6 +63,11 @@ brings it to every device; restart Obsidian to load it). If an update changes th
 asks you to run the installer once. Update right now: `sudo docker exec brain-server python3 /brain/brain.py update`,
 then `sudo docker restart brain-server`. Anyone who can change that GitHub repository can change what runs on your
 NAS, so keep it yours (or set `BRAIN_AUTO_UPDATE="0"`).
+
+**Pinned versions.** Every container (Ollama, Syncthing, SearXNG, …) and the Python packages are fixed to one
+version and its fingerprint in `docker-compose.yml`, never "latest". So a broken or tampered release can't reach the
+NAS by itself: new versions only arrive when that file is changed on purpose. When it is, ⚙ Status asks you to run
+`sudo sh /volume1/brain/nas/install.sh --update` once.
 
 ## 3. Check it works
 
