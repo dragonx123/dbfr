@@ -120,6 +120,10 @@ The brain comes with these starter skills (in `starter-skills/`, each with its l
 | `discernment-nudge` | After advice, a plan or a draft, adds 2–3 questions that help you check it before acting | [anthropics/skills](https://github.com/anthropics/skills) | Apache 2.0 |
 | `systematic-debugging` | Finds the real cause of a problem (a container that won't start, a broken update) before trying fixes | [obra/superpowers](https://github.com/obra/superpowers) | MIT |
 | `content-research-writer` | Helps write an article or post: outline, research with citations, feedback section by section | [ComposioHQ/awesome-claude-skills](https://github.com/ComposioHQ/awesome-claude-skills) | Apache 2.0 |
+| `bro` | Says the last answer (or any text you paste) again in plain words | [luchasarie/bro-skill](https://github.com/luchasarie/bro-skill) | MIT |
+| `summarize` | TL;DR, key points, quotes and "is it worth it?" for a video, article or thread | [SerhiiKorniienko/bullshit-detector](https://github.com/SerhiiKorniienko/bullshit-detector) | MIT |
+| `unblock-action` | Turns a stuck to-do into the one concrete thing to do today | [michalparkola/tapestry-skills](https://github.com/michalparkola/tapestry-skills) | MIT |
+| `ship-learn-next` | Turns a video, article or tutorial into a plan of small things to actually do | [michalparkola/tapestry-skills](https://github.com/michalparkola/tapestry-skills) | MIT |
 
 Each one is copied into `skills/` once (new ones arrive with updates). A skill you change is never overwritten, and one you delete doesn't come back.
 
