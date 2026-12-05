@@ -1319,6 +1319,14 @@ class TestServer(VaultTest):
         events = list(b.chat_stream(msg, "auto"))                       # PC off: the laptop answers, with tools
         self.assertEqual(events[0]["name"], "laptop")
         self.assertIn("tools", CHAT_LOG[-1])
+        self.assertIs(CHAT_LOG[-1]["think"], False)                       # no thinking first on the mini PC
+        events = list(b.chat_stream(msg, "laptop:qwen3:4b"))
+        self.assertTrue(CHAT_LOG[-1]["messages"][-1]["content"].endswith(" /no_think"))
+        thinks = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1", BRAIN_CHAT_LAPTOP_URL=AI_URL + "/v1",
+                            BRAIN_CHAT_LAPTOP_THINK="1")
+        list(thinks.chat_stream(msg, "laptop:qwen3:4b"))
+        self.assertNotIn("think", CHAT_LOG[-1])                           # unless it's turned back on
+        self.assertNotIn("/no_think", CHAT_LOG[-1]["messages"][-1]["content"])
         events = list(b.chat_stream(msg, "laptop:fake-model"))           # a model picked on the laptop
         self.assertEqual((events[0]["name"], events[0]["model"]), ("laptop", "fake-model"))
         events = list(b.chat_stream(msg, "pc:qwen3:14b"))                # a PC model while the PC is off
@@ -1978,6 +1986,28 @@ class TestChatFitsAndMatches(VaultTest):
         _, sources = b.build_context([{"role": "user", "content": "who is beerus"}], 6000)
         self.assertEqual(sources, [])                                             # nothing related: no chips
         self.assertEqual(len(b.search("zzqx wibble", 5)), 1)                      # normal search still shows it
+
+    def test_unrelated_notes_and_old_memories_stay_out(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_CHAT_MEMORIES="2")
+        write(self.vault, "notes/fish.md", "# Guide - Fish shell cheat sheet\nset -x VAR value")
+        write(self.vault, "notes/pc.md", "# My PC\nnvidia graphics card, 12 GB")
+        write(self.vault, "notes/dbz.md", "# Dragon Ball\nGoku is a Saiyan.")
+        for i, fact in enumerate(["Likes tea", "Lives near the sea", "Has a Canon 50D camera", "Uses fish shell"]):
+            write(self.vault, f"memory/m{i}.md", f"# {fact}\n{fact}")
+            t = time.time() - 100 + i
+            os.utime(self.vault / f"memory/m{i}.md", (t, t))
+        meaning = {"notes/fish.md": 0.58, "notes/pc.md": 0.6, "notes/dbz.md": 0.55}   # loose matches, as from a real model
+        b.semantic_search = lambda con, q, limit, folder: [
+            {"path": p, "title": p, "score": sc, "snippet": ""} for p, sc in sorted(meaning.items(), key=lambda x: -x[1])]
+        system, sources = b.build_context([{"role": "user", "content": "who is son goku?"}], 10000)
+        self.assertEqual([x["path"] for x in sources], ["notes/dbz.md"])           # only the note that's about it
+        self.assertIn("Uses fish shell", system); self.assertIn("Has a Canon", system)   # the 2 newest memories
+        self.assertNotIn("Likes tea", system)                                      # older, unrelated: left out
+        system, _ = b.build_context([{"role": "user", "content": "do I like tea?"}], 10000)
+        self.assertIn("Likes tea", system)                                         # older but about the question
+        meaning["notes/pc.md"] = 0.7                                               # very close in meaning, no shared word
+        _, sources = b.build_context([{"role": "user", "content": "what gpu do I have"}], 10000)
+        self.assertIn("notes/pc.md", [x["path"] for x in sources])
 
     def test_fit_history_keeps_the_newest(self):
         b = self.brain
