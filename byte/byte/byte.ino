@@ -44,19 +44,22 @@
   #define KOKORO_VOICE "am_puck"  // boy voice
 #endif
 #ifndef KOKORO_VOICE_GIRL
-  #define KOKORO_VOICE_GIRL "af_sky"
+  #define KOKORO_VOICE_GIRL "af_heart"  // girl voice (the default)
 #endif
 #ifndef PET_PITCH
   #define PET_PITCH 1.3           // how much higher Byte plays the boy voice (1.0 = normal)
 #endif
 #ifndef PET_PITCH_GIRL
-  #define PET_PITCH_GIRL 1.2      // girl voices start higher, so less is needed
+  #define PET_PITCH_GIRL 1.0      // 1.0 = af_heart exactly as Kokoro says it
+#endif
+#ifndef KOKORO_SPEED_GIRL
+  #define KOKORO_SPEED_GIRL 1.0
 #endif
 #ifndef BYTE_GIRL
-  #define BYTE_GIRL 0             // 1 = start with the girl voice (Serial 'g' switches, and it's saved)
+  #define BYTE_GIRL 1             // 1 = start with the girl voice (Serial 'g' switches, and it's saved)
 #endif
 #ifndef KOKORO_SPEED
-  #define KOKORO_SPEED 0.8        // Kokoro talks slower so the raised pitch ends at normal pace
+  #define KOKORO_SPEED 0.8        // boy: Kokoro talks slower so the raised pitch ends at normal pace
 #endif
 
 // Extra animations made with tools/png2anim.py (optional)
@@ -244,7 +247,7 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
   if (!http.begin(String("http://") + KOKORO_HOST + ":8880/v1/audio/speech")) return false;
   http.addHeader("Content-Type", "application/json");
   String body = String("{\"model\":\"kokoro\",\"voice\":\"") + (girlVoice ? KOKORO_VOICE_GIRL : KOKORO_VOICE) +
-                "\",\"response_format\":\"pcm\",\"stream\":false,\"speed\":" + String(KOKORO_SPEED) + ",\"input\":\"" + text + "\"}";
+                "\",\"response_format\":\"pcm\",\"stream\":false,\"speed\":" + String(girlVoice ? KOKORO_SPEED_GIRL : KOKORO_SPEED) + ",\"input\":\"" + text + "\"}";
   int code = http.POST(body);
   if (code != 200) { Serial.printf("Kokoro error %d\n", code); http.end(); return false; }
   WiFiClient* s = http.getStreamPtr();

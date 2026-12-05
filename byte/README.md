@@ -70,11 +70,9 @@ cd ~/apps/kokoro && docker compose up -d
 
 The first start downloads about 2 GB.
 
-**His voice:** Byte plays Kokoro's voice higher than normal (`PET_PITCH`) and asks Kokoro to talk a bit
-slower (`KOKORO_SPEED`), so he sounds like a small cartoon mascot but stays easy to understand. There's a
-boy voice (`am_puck`) and a girl voice (`af_sky`): type `g` in the Serial Monitor to switch (it's saved), or set
-`BYTE_GIRL 1` in `secrets.h`. To try other voices, open `http://<mini-pc-ip>:8880/web` from the PC.
-Port 8880 must stay home-only: no port forward on the router.
+**His voice:** the default is `af_heart` at its normal pitch. There's also a cartoon-mascot boy voice
+(`am_puck`, played higher with `PET_PITCH`). Type `g` in the Serial Monitor to switch (it's saved), or set
+`BYTE_GIRL 0` in `secrets.h`. To try other voices, open `http://<mini-pc-ip>:8880/web` from the PC.
 
 ## 3. Adding your own animations
 
