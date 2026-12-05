@@ -1,5 +1,5 @@
-# Web search (SearXNG) and the real web browser for Brain Chat, on ANOTHER computer than the NAS
-# (e.g. a mini PC), so they don't use the NAS's memory. Setup: "Web search on another computer" in
+# Web search (SearXNG), the real web browser and the reranker for Brain Chat, on ANOTHER computer than
+# the NAS (e.g. a mini PC), so they don't use the NAS's memory. Setup: "Web search on another computer" in
 # nas/README.md. Both use the host's network, so its firewall (ufw) decides who can reach them:
 # allow only the NAS. Same pinned versions as nas/docker-compose.yml.
 services:
@@ -31,3 +31,15 @@ services:
       - ./browser:/app:ro                  # browser.py from the brain's nas/ folder
     shm_size: 256m
     mem_limit: 1g
+
+  reranker:                # optional, port 8881: re-reads the notes Brain Chat found and keeps the ones that answer
+    # the question. Start it with:  docker compose --profile rerank up -d   (first start downloads ~1 GB)
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4@sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d
+    container_name: brain-reranker
+    restart: unless-stopped
+    profiles: ["rerank"]
+    network_mode: host
+    command: ["--model-id", "BAAI/bge-reranker-base", "--port", "8881"]
+    volumes:
+      - ./reranker:/data                  # the downloaded model
+    mem_limit: 1536m

@@ -17,6 +17,7 @@ import base64
 import hashlib
 import hmac
 import itertools
+import random
 import datetime as dt
 import json
 import math
@@ -41,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -49,6 +50,17 @@ CHUNK_CHARS = 1500
 CHAT_MIN_SCORE = float(os.environ.get("BRAIN_CHAT_MIN_SCORE", 0.5))  # Brain Chat: meaning matches weaker than this aren't used
 CHAT_SURE_SCORE = float(os.environ.get("BRAIN_CHAT_SURE_SCORE", 0.65))  # this close in meaning counts even without a shared word
 CHAT_MEMORIES = int(os.environ.get("BRAIN_CHAT_MEMORIES", 8))          # newest memories always given; older ones only if relevant
+# Those cut-offs (and BRAIN_LINK_MIN / _SURE) were tuned for nomic-embed-text. With another embedding model
+# they're moved by how alike two unrelated notes look to each model (see cutoff()), unless you changed them.
+REF_EMBED_MODEL = "nomic-embed-text"
+# Optional second check of which notes Brain Chat reads: a reranker with a /rerank endpoint (Hugging Face
+# text-embeddings-inference), e.g. http://192.168.1.30:8881. Empty = off.
+RERANK_URL = os.environ.get("BRAIN_RERANK_URL", "").rstrip("/")
+RERANK_MIN = float(os.environ.get("BRAIN_RERANK_MIN", 0.05))   # notes the reranker scores below this (0-1) aren't used
+# Read answers aloud: an OpenAI-compatible text-to-speech server (Kokoro), e.g. http://192.168.1.30:8880/v1
+TTS_URL = os.environ.get("BRAIN_TTS_URL", "").rstrip("/")
+TTS_VOICE = os.environ.get("BRAIN_TTS_VOICE", "af_heart")
+TTS_SPEED = float(os.environ.get("BRAIN_TTS_SPEED", 1.0))
 SEM_SPREAD = float(os.environ.get("BRAIN_SEM_SPREAD", 0.15))  # "best match": keep meaning hits within this of the top
 # Brain Chat: OpenAI-compatible model servers, tried in order (PC, then laptop, then NAS).
 CHAT_PC_URL = os.environ.get("BRAIN_CHAT_PC_URL", "").rstrip("/")      # e.g. http://192.168.1.50:1234/v1
@@ -493,10 +505,22 @@ def ollama(path: str, payload: dict, timeout: float = 120):
         return json.loads(r.read())
 
 
+def embed_prefix(kind: str) -> str:
+    """Some embedding models want the text marked as a question or a document."""
+    m = EMBED_MODEL.lower()
+    if "nomic" in m:
+        return "search_query: " if kind == "query" else "search_document: "
+    if "qwen3-embedding" in m and kind == "query":   # Qwen3: an instruction on questions only
+        return "Instruct: Given a question, retrieve personal notes that answer it\nQuery: "
+    if "mxbai-embed" in m and kind == "query":
+        return "Represent this sentence for searching relevant passages: "
+    return ""   # e.g. bge-m3: none
+
+
 def embed(texts: list[str], kind: str) -> list[array]:
     """Embed texts with Ollama; returns unit-length float32 vectors."""
-    if "nomic" in EMBED_MODEL:  # nomic models expect a task prefix
-        texts = [("search_query: " if kind == "query" else "search_document: ") + t for t in texts]
+    pre = embed_prefix(kind)
+    texts = [pre + t for t in texts]
     vecs = ollama("/api/embed", {"model": EMBED_MODEL, "input": texts})["embeddings"]
     out = []
     for v in vecs:
@@ -525,11 +549,60 @@ def content_hash(text: str) -> str:
     return hashlib.sha1(RELATED_RE.sub("\n", text).strip().encode()).hexdigest()
 
 
+def noise_of(con, model: str) -> float | None:
+    r = con.execute("SELECT v FROM meta WHERE k=?", ("noise:" + model,)).fetchone()
+    return float(r[0]) if r else None
+
+
+def measure_noise(con) -> None:
+    """Remember how alike two random notes look to the embedding model in use (the median of random
+    pairs), once every note has been embedded with it. cutoff() uses it after a model change."""
+    models = [m for (m,) in con.execute("SELECT DISTINCT model FROM emb_files")]
+    if len(models) != 1 or noise_of(con, models[0]) is not None:
+        return
+    vecs = list(load_vectors(con).values())
+    if len(vecs) < 20:
+        return
+    rnd, sims = random.Random(7), []
+    for _ in range(400):
+        a, b = rnd.sample(vecs, 2)
+        if len(a) == len(b):
+            sims.append(sum(map(float.__mul__, a, b)))
+    if sims:
+        sims.sort()
+        con.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", ("noise:" + models[0], f"{sims[len(sims) // 2]:.4f}"))
+        con.commit()
+
+
+def cutoff(value: float, default: float) -> float:
+    """A similarity cut-off for the current embedding model. Defaults were tuned for nomic-embed-text;
+    for another model they're moved so they sit as far above "unrelated" as they did there.
+    Cut-offs you set yourself are used as they are."""
+    if value != default or EMBED_MODEL == REF_EMBED_MODEL:
+        return value
+    try:
+        con = db()
+        ref, new = noise_of(con, REF_EMBED_MODEL), noise_of(con, EMBED_MODEL)
+    except sqlite3.Error:
+        return value
+    if ref is None or new is None or ref >= 0.95 or new >= 0.95:
+        return value
+    return round(new + (value - ref) * (1 - new) / (1 - ref), 3)
+
+
+def embedding_complete(con) -> bool:
+    """True when no note is still embedded with an older model."""
+    return not con.execute("SELECT 1 FROM emb_files WHERE model != ? LIMIT 1", (EMBED_MODEL,)).fetchone()
+
+
 def embed_pending(batch: int = 16, log=None) -> list[str]:
     """Embed new/changed notes and drop deleted ones. Returns paths (re)embedded."""
     if not OLLAMA:
         return []
     con = reindex()
+    measure_noise(con)   # before a model change re-embeds everything: remember the old model's scores
+    if not embedding_complete(con):   # a new embedding model: relink every note once it's all re-embedded
+        con.execute("INSERT OR REPLACE INTO meta VALUES('relink_all', '1')")
     files = dict(con.execute("SELECT path, mtime FROM files"))
     done = {p: (m, mod, h) for p, m, mod, h in con.execute("SELECT path, mtime, model, hash FROM emb_files")}
     for gone in set(done) - set(files):
@@ -587,6 +660,7 @@ def embed_pending(batch: int = 16, log=None) -> list[str]:
         con.commit()
         if log:
             log(f"embedded {min(i + batch, len(todo))}/{len(todo)} notes")
+    measure_noise(con)
     return changed
 
 
@@ -767,8 +841,9 @@ def related_hits(con, vecs: dict, paths: list[str], k: int) -> dict[str, list]:
     in meaning, or similar enough and sharing a topic word (a tag, title word, heading...)."""
     words = topic_words(con)
     out = {}
-    for p, hits in neighbours(vecs, paths, k * 3, LINK_MIN).items():
-        out[p] = [(n, sc) for n, sc in hits if sc >= LINK_SURE or shared_topic(words, p, n)][:k]
+    lo, sure = cutoff(LINK_MIN, 0.62), cutoff(LINK_SURE, 0.82)
+    for p, hits in neighbours(vecs, paths, k * 3, lo).items():
+        out[p] = [(n, sc) for n, sc in hits if sc >= sure or shared_topic(words, p, n)][:k]
     return out
 
 
@@ -809,6 +884,10 @@ def autolink(changed: list[str] | None = None, log=None, dry_run=False, force=Fa
     """Keep every note's Related section up to date. Only notes affected by
     `changed` (plus any not yet linked) are recomputed. Returns notes rewritten."""
     con = reindex()
+    con.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)")
+    relink_all = con.execute("SELECT 1 FROM meta WHERE k='relink_all'").fetchone()
+    if relink_all and not embedding_complete(con):
+        return 0   # still re-embedding for a new model: mixed old and new vectors can't be compared
     vecs = load_vectors(con)
     stored = {p: json.loads(t) for p, t in con.execute("SELECT path, targets FROM related")}
     for gone in set(stored) - set(vecs):
@@ -817,7 +896,7 @@ def autolink(changed: list[str] | None = None, log=None, dry_run=False, force=Fa
     affected = {p for p in vecs if p not in stored} | (changed & set(vecs))
     con.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)")
     rules = con.execute("SELECT v FROM meta WHERE k='link_rules'").fetchone()
-    if not rules or rules[0] != LINK_RULES:
+    if not rules or rules[0] != LINK_RULES or relink_all:
         affected |= set(vecs)  # the rules changed: re-check every note once (drops weak old links)
     affected |= {p for p, ts in stored.items() if p in vecs and (set(ts) & changed or set(ts) - set(vecs))}
     if changed:  # notes that should now point at a changed note
@@ -847,6 +926,7 @@ def autolink(changed: list[str] | None = None, log=None, dry_run=False, force=Fa
         written += status == "written"
     if not dry_run and not busy:
         con.execute("INSERT OR REPLACE INTO meta VALUES('link_rules', ?)", (LINK_RULES,))
+        con.execute("DELETE FROM meta WHERE k='relink_all'")
     con.commit()
     if log and written and not dry_run:
         log(f"updated Related links in {written} notes")
@@ -1021,7 +1101,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     arg = lambda k, d=None: (q.get(k) or [d])[0] if k in q else body.get(k, d)
     if route == "info" and method == "GET":
         return {"version": VERSION, "meaning": bool(OLLAMA), "autolink": AUTOLINK and bool(OLLAMA),
-                "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends()),
+                "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends()), "speak": bool(TTS_URL),
                 "vision": bool(CHAT_PC_URL or CHAT_LAPTOP_URL),
                 "web_search": bool(SEARCH_URL), "video_notes": bool(video_connection()), "reminders": ntfy_ready(), "ntfy_topic": NTFY_TOPIC if ntfy_ready() else "",
                 "updates": update_ready()}
@@ -1663,6 +1743,50 @@ def read_snippet(path: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + " …"
 
 
+def rerank(query: str, texts: list[str]) -> list[float] | None:
+    """Score how well each text answers the query (0-1) with the reranker, or None if there's none/it fails."""
+    if not RERANK_URL or not texts:
+        return None
+    try:
+        res = http_json(RERANK_URL + "/rerank", {"query": query, "texts": texts, "truncate": True, "raw_scores": False}, timeout=8)
+        scores = [None] * len(texts)
+        for r in res:
+            scores[int(r["index"])] = float(r["score"])
+        return scores if None not in scores else None
+    except Exception:
+        return None   # Brain Chat carries on without it
+
+
+def speech_text(text: str) -> str:
+    """Markdown -> plain words for reading aloud."""
+    text = re.sub(r"```.*?(```|$)", " ", text, flags=re.S)              # code isn't read out
+    text = re.sub(r"\[\[([^\]|]+)\|([^\]]+)\]\]", r"\2", text)
+    text = re.sub(r"\[\[([^\]]+)\]\]", lambda m: m.group(1).split("/")[-1], text)
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"^\s*(#+|[-*+]|\d+\.|>)\s*", "", text, flags=re.M)
+    text = re.sub(r"[*_`~|#]+", "", text)
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def speak(text: str) -> bytes:
+    """MP3 of the text in the brain's voice (Kokoro or any OpenAI-compatible speech server)."""
+    if not TTS_URL:
+        raise ApiError(400, "Reading aloud needs a voice server (BRAIN_TTS_URL). See \"Read answers aloud\" in README.md.")
+    text = speech_text(text)[:1500]
+    if not text:
+        raise ApiError(400, "Nothing to read out.")
+    body = {"model": "kokoro", "voice": TTS_VOICE, "input": text, "response_format": "mp3", "speed": TTS_SPEED}
+    req = urllib.request.Request(TTS_URL + "/audio/speech", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise ApiError(502, f"The voice server answered with an error ({e.code}). Is the voice name right? ({TTS_VOICE})")
+    except OSError:
+        raise ApiError(503, "Couldn't reach the voice server. Is Kokoro running? (docker ps on the computer that runs it)")
+
+
 def build_context(messages: list[dict], budget: int, level: int | None = None) -> tuple[str, list[dict]]:
     """System prompt: who/when + the user's memories + notes relevant to the conversation.
     `level`: the AI's clearance (cloud AIs only get normal notes)."""
@@ -1673,7 +1797,7 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
     # A note is only sent when it's really about the question: it mentions one of its words, or is very close
     # in meaning. Every note sent has to be read first, which is slow on a computer without a graphics card.
     words = [w.lower() for w in meaningful_words(query) if len(w) >= 3 or any(c.isdigit() for c in w)]
-    close = {}
+    close, sure = {}, cutoff(CHAT_SURE_SCORE, 0.65)
     if words and OLLAMA:
         try:
             close = {h["path"]: h["score"] for h in search(query, 10, mode="meaning", max_level=level)}
@@ -1681,7 +1805,7 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
             close = {}
 
     def relevant(path: str, title: str = "") -> bool:
-        if close.get(path, 0) >= CHAT_SURE_SCORE:
+        if close.get(path, 0) >= sure:
             return True
         try:
             text = (title + "\n" + RELATED_RE.sub("", read_raw(VAULT / path))).lower()
@@ -1690,10 +1814,15 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
         return any(re.search(r"(?<![\w])" + re.escape(w), text) for w in words)
 
     try:
-        hits = [h for h in search(query, 10, max_level=level, min_score=CHAT_MIN_SCORE)
-                if not h["path"].startswith("notes/chats/") and relevant(h["path"], h.get("title", ""))][:6] if words else []
+        found = [h for h in search(query, 10, max_level=level, min_score=cutoff(CHAT_MIN_SCORE, 0.5))
+                 if not h["path"].startswith("notes/chats/")] if words else []
     except Exception:
-        hits = []
+        found = []
+    scores = rerank(query, [h["title"] + "\n" + read_snippet(h["path"], 1200) for h in found]) if found else None
+    if scores:   # the reranker read each note with the question: keep the ones it thinks answer it, best first
+        hits = [h for sc, _, h in sorted(zip(scores, range(len(found)), found), key=lambda t: (-t[0], t[1])) if sc >= RERANK_MIN][:6]
+    else:
+        hits = [h for h in found if relevant(h["path"], h.get("title", ""))][:6]
     try:
         mtimes = dict(db().execute("SELECT path, mtime FROM files"))
     except sqlite3.Error:
@@ -5347,6 +5476,30 @@ def doctor() -> list[dict]:
             "" if ok_any else "Is the brain-whisper container running? sudo docker ps")
     else:
         add("Voice notes", "warn", "off", "Re-run install.sh and turn on voice notes to transcribe recordings.")
+    if TTS_URL:
+        try:
+            http_get_json(TTS_URL + "/audio/voices", timeout=3); ok_tts = True
+        except urllib.error.HTTPError:
+            ok_tts = True   # it answers
+        except Exception:
+            ok_tts = False
+        add("Read aloud", "ok" if ok_tts else "warn", f"voice {TTS_VOICE}" if ok_tts else "voice server not reachable",
+            "" if ok_tts else "Is Kokoro running? (docker ps on the computer that runs it)")
+    if RERANK_URL:
+        ok_rr = rerank("test", ["test"]) is not None
+        add("Reranker", "ok" if ok_rr else "warn", "checks which notes Brain Chat reads" if ok_rr else
+            "not reachable: Brain Chat works without it", "" if ok_rr else "Is the reranker container running? (docker ps on the computer that runs it)")
+    try:
+        cur = noise_of(db(), EMBED_MODEL)
+    except sqlite3.Error:
+        cur = None
+    if OLLAMA and EMBED_MODEL != REF_EMBED_MODEL:
+        try:
+            done = embedding_complete(db())
+        except sqlite3.Error:
+            done = True
+        add("Search model", "ok" if done else "warn", EMBED_MODEL + ("" if done else ": re-reading your notes with the new model") +
+            (f" · cut-offs adjusted (links from {cutoff(LINK_MIN, 0.62)})" if cur is not None and cutoff(LINK_MIN, 0.62) != LINK_MIN else ""))
     err = worker_status().get("digest_error")
     d = last_job("digest")
     add("Weekly digest", "warn" if err else "ok",
@@ -5792,10 +5945,23 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                     pass
             self.close_connection = True
 
+        def _speak(self):
+            if not self._authed():
+                return
+            try:
+                audio = speak(str(self._body().get("text", "")))
+            except ApiError as e:
+                return self._send(e.code, {"error": str(e)})
+            except (ValueError, json.JSONDecodeError):
+                return self._send(400, {"error": "bad JSON"})
+            self._send(200, audio, "audio/mpeg")
+
         def do_POST(self):
             path = urlsplit(self.path).path
             if path == "/api/chat":
                 return self._chat()
+            if path == "/api/speak":
+                return self._speak()
             if path.startswith("/api/"):
                 return self._api("POST")
             if path != "/mcp":

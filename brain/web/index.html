@@ -370,6 +370,8 @@ select.move { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--bord
 .think div { white-space: pre-wrap; border-left: 2px solid var(--border); padding-left: 10px; margin-top: 4px; max-height: 240px; overflow-y: auto; }
 .toolline { font-size: 13px; color: var(--muted); margin: 3px 0; }
 .srcs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.msg.ai button.speak { margin-top: 6px; border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 99px; padding: 2px 10px; font-size: 13px; cursor: pointer; opacity: .75; }
+.msg.ai button.speak:hover, .msg.ai button.speak.on { opacity: 1; }
 .srcs a { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); text-decoration: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .err { color: var(--danger); font-size: 14px; }
 .cursor::after { content: "▍"; animation: blink 1s steps(2) infinite; color: var(--accent); }
@@ -2330,7 +2332,64 @@ function splitThink(text) {  // some models put their reasoning inside <think>�
   return { think: think.trim(), answer: answer.replace(/^\s+/, "") };
 }
 
-function renderMsg(m, live) {
+// 🔊 Read an answer aloud (Kokoro on your own computer, through the brain). It's fetched a few sentences
+// at a time, so it starts quickly; one audio element is reused so phones allow every part to play.
+const SPEAK = { i: -1, stop: null, audio: null };
+function speechParts(text) {
+  const out = []; let cur = "";
+  for (const s of text.split(/(?<=[.!?…:;])\s+|\n+/).map(x => x.trim()).filter(Boolean)) {
+    if (cur && (cur + " " + s).length > 280) { out.push(cur); cur = ""; }
+    cur = cur ? cur + " " + s : s;
+    while (cur.length > 600) { out.push(cur.slice(0, 600)); cur = cur.slice(600); }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+function silentWav() {   // 0.05 s of silence: playing it inside the tap unlocks audio on iPhones
+  const n = 400, b = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, t) => [...t].forEach((c, k) => b.setUint8(o + k, c.charCodeAt(0)));
+  str(0, "RIFF"); b.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true);
+  b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true);
+  str(36, "data"); b.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+async function speakMsg(i) {
+  const was = SPEAK.i;
+  if (SPEAK.stop) SPEAK.stop();
+  if (was === i) return;                       // the same button again = stop
+  const audio = SPEAK.audio || (SPEAK.audio = new Audio());
+  audio.src = silentWav(); audio.play().catch(() => {});
+  const div = document.createElement("div");
+  div.innerHTML = md(splitThink(CHAT.messages[i]?.content || "").answer);
+  div.querySelectorAll("pre").forEach(e => e.remove());
+  div.querySelectorAll("p,li,h1,h2,h3,h4,h5,br,tr,blockquote").forEach(e => e.append("\n"));
+  const parts = speechParts(div.textContent || "");
+  if (!parts.length) return;
+  let stopped = false, wake = null;
+  const urls = [];
+  SPEAK.i = i;
+  SPEAK.stop = () => { stopped = true; audio.pause(); wake && wake(); urls.forEach(u => URL.revokeObjectURL(u)); SPEAK.i = -1; SPEAK.stop = null; renderMsgs(false); };
+  renderMsgs(false);
+  const headers = { "Content-Type": "application/json" };
+  if (S.token) headers.Authorization = "Bearer " + S.token;
+  const get = t => fetch("api/speak", { method: "POST", headers, body: JSON.stringify({ text: t }) }).then(async r => {
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Voice error " + r.status);
+    const u = URL.createObjectURL(await r.blob()); urls.push(u); return u;
+  });
+  try {
+    let next = get(parts[0]);
+    for (let k = 0; k < parts.length && !stopped; k++) {
+      const url = await next;
+      if (k + 1 < parts.length) { next = get(parts[k + 1]); next.catch(() => {}); }
+      if (stopped) break;
+      audio.src = url;
+      await new Promise((res, rej) => { wake = res; audio.onended = res; audio.onerror = () => rej(new Error("Couldn't play the audio.")); audio.play().catch(rej); });
+    }
+  } catch (e) { if (!stopped) toast(e.message); }
+  finally { if (!stopped && SPEAK.i === i) SPEAK.stop(); }
+}
+
+function renderMsg(m, live, i) {
   if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div></div>`;
   const { think, answer } = splitThink(m.content || "");
   const th = (m.think || "") + think;
@@ -2341,13 +2400,14 @@ function renderMsg(m, live) {
     <div class="md ${live ? "cursor" : ""}">${answer ? md(answer) : (live ? "" : "")}</div>
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ""}
     ${m.sources?.length ? `<div class="srcs">${m.sources.map(s => `<a href="${noteHref(s.path)}" title="${esc(s.path)}">📄 ${esc(s.title)}</a>`).join("")}</div>` : ""}
+    ${S.info?.speak && !live && answer ? `<button class="speak${SPEAK.i === i ? " on" : ""}" data-i="${i}" title="${SPEAK.i === i ? "Stop reading" : "Read aloud"}">${SPEAK.i === i ? "⏹ Stop" : "🔊"}</button>` : ""}
   </div></div>`;
 }
 
 function renderMsgs(scroll = true) {
   const box = $("#msgs"); if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1)).join("") :
+  $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1, i)).join("") :
     (CHAT.teach ? `<div class="chat-empty"><h2>🎓 Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
      <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
     : `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
@@ -2355,6 +2415,7 @@ function renderMsgs(scroll = true) {
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
+  $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
   $("#msgsInner").querySelectorAll(".suggest button").forEach(b => b.onclick = () => { $("#chatInput").value = b.textContent; sendChat(); });
   if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
 }

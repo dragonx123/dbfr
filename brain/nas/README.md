@@ -193,6 +193,16 @@ Then:
 
 The status pills at the top of the chat show 🟢 for whichever is reachable.
 
+**Give the model room to read (Ollama).** Ollama sometimes runs a model with a small memory window (4,096 tokens). Brain
+Chat's notes alone can fill that, and the rest is cut off without a warning, which looks like the AI forgetting. While
+Brain Chat is answering, run `ollama ps` on the PC: if **CONTEXT** shows 4096, raise it (Linux):
+```bash
+sudo mkdir -p /etc/systemd/system/ollama.service.d
+printf '[Service]\nEnvironment="OLLAMA_CONTEXT_LENGTH=16384"\n' | sudo tee /etc/systemd/system/ollama.service.d/context.conf
+sudo systemctl daemon-reload && sudo systemctl restart ollama
+```
+Then check `ollama ps` again: it should show 16384 and still **100% GPU**. If part of it moved to the CPU (slow), use 12288.
+
 ### A mini PC as a backup computer (optional)
 
 When the PC is off, Brain Chat uses the mini PC instead (any always-on small computer works, a laptop too). It answers with tools and web search like the PC, and pictures if its model can see, and the NAS model stays as the last resort. Its models show up in the menu with 💻 **Mini PC**.
@@ -367,6 +377,36 @@ up to about 1.1 GB of the NAS's memory while you use 🌐. Steps for Ubuntu with
 To move them back to the NAS: `install.sh --set 'BRAIN_WEB_HOST='`. If that computer is off, 🌐 searches fail until it's back;
 your notes and chat keep working.
 
+### The reranker (optional, on the same computer)
+
+Brain Chat finds notes by meaning and keywords. A **reranker** then reads each one together with your question and keeps
+only the ones that answer it, best first: fewer off-topic notes in answers, and the right note even when it shares no
+word with the question. It's a small model (BAAI/bge-reranker-base, about 1.1 GB of memory) and adds a fraction of a
+second per answer. On that computer, in `~/apps/brain-web` (get the newest `docker-compose.yml` with the `curl` line above):
+```bash
+sudo docker compose --profile rerank up -d
+sudo ufw allow from <nas-ip> to any port 8881 proto tcp
+```
+The first start downloads the model (about 1 GB). Then on the NAS:
+```bash
+curl -s http://<mini-pc-ip>:8881/rerank -H 'Content-Type: application/json' -d '{"query":"test","texts":["a test"]}'; echo
+sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_RERANK_URL=http://<mini-pc-ip>:8881'
+```
+The first line should print a score. If the reranker is off or unreachable, Brain Chat works as before. Notes it scores
+below `BRAIN_RERANK_MIN` (default 0.05, 0 to 1) aren't used.
+
+## Read answers aloud (🔊)
+
+With a Kokoro voice server on another computer (the same one Byte uses works), each Brain Chat answer gets a 🔊 button.
+It reads the answer a few sentences at a time, so it starts quickly; tap ⏹ Stop to stop it. Code blocks and links are skipped.
+On the NAS:
+```bash
+curl -s http://<kokoro-ip>:8880/v1/audio/voices | head -c 100; echo
+sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_TTS_URL=http://<kokoro-ip>:8880/v1'
+```
+Pick the voice with `--set 'BRAIN_TTS_VOICE=af_heart'` (any Kokoro voice or mix, like `af_bella+af_sky`) and the speed with
+`--set 'BRAIN_TTS_SPEED=1.1'`. Kokoro runs on your own computer, so nothing you read out leaves home.
+
 ## Live data and your own APIs (🔌 Connections)
 
 Brain Chat can look things up while it answers. Open **🔌 Connections** in the side menu:
@@ -439,7 +479,11 @@ The `ollama` service runs **nomic-embed-text**, a small embedding model (~300 MB
 - First-time indexing on an N100 takes very roughly a few minutes per thousand notes. After that, only changed notes are re-done.
 - If Ollama is stopped, search quietly falls back to keywords.
 - RAM: about 0.5 GB while in use; the model unloads after 30 idle minutes.
-- Other languages: set `BRAIN_EMBED_MODEL=bge-m3` (bigger and slower, but multilingual). Everything is re-indexed automatically.
+- **A better model:** `sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_EMBED_MODEL=qwen3-embedding:0.6b'` finds the
+  right notes more often (about 640 MB, and indexing is a few times slower). `bge-m3` is the other good choice, and it's
+  multilingual. The brain downloads it and re-reads every note in the background (search is weaker until it's done;
+  Status shows the progress). Then it adjusts its "is this related?" cut-offs for the new model, by measuring how alike
+  unrelated notes look to each model, and redoes every note's **Related** links once. Back: `--set 'BRAIN_EMBED_MODEL=nomic-embed-text'`.
 
 ## Sources, wiki and schema (three layers)
 

@@ -49,7 +49,7 @@ services:
       - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN (run install.sh, or see .env.example)}
       - BRAIN_LOCAL_AI_TOKEN=${BRAIN_LOCAL_AI_TOKEN:-}   # optional: AI on your own PC also sees 🏠 local notes
       - BRAIN_OLLAMA=http://ollama:11434                  # meaning search + NAS chat model
-      - BRAIN_EMBED_MODEL=${BRAIN_EMBED_MODEL:-nomic-embed-text}
+      - BRAIN_EMBED_MODEL=${BRAIN_EMBED_MODEL:-nomic-embed-text}   # or qwen3-embedding:0.6b (finds notes better, slower)
       - BRAIN_AUTOLINK=${BRAIN_AUTOLINK:-1}               # add "Related" links to notes (0 = off)
       - BRAIN_LINK_MAX=${BRAIN_LINK_MAX:-5}
       - BRAIN_LINK_MIN=${BRAIN_LINK_MIN:-0.62}            # higher = fewer, stronger links
@@ -79,6 +79,10 @@ services:
       - BRAIN_STT_URL=${BRAIN_STT_URL:-}                    # voice notes: http://whisper:8000/v1 when the "voice" part is on
       - BRAIN_STT_PC_URL=${BRAIN_STT_PC_URL:-}
       - BRAIN_STT_MODEL=${BRAIN_STT_MODEL:-Systran/faster-whisper-small}
+      - BRAIN_TTS_URL=${BRAIN_TTS_URL:-}                    # read answers aloud: Kokoro, e.g. http://192.168.1.30:8880/v1
+      - BRAIN_TTS_VOICE=${BRAIN_TTS_VOICE:-af_heart}
+      - BRAIN_TTS_SPEED=${BRAIN_TTS_SPEED:-1.0}
+      - BRAIN_RERANK_URL=${BRAIN_RERANK_URL:-}              # reranker on another computer, e.g. http://192.168.1.30:8881
       - BRAIN_DIGEST_DAY=${BRAIN_DIGEST_DAY:-sunday}
       - BRAIN_DIGEST_TIME=${BRAIN_DIGEST_TIME:-18:00}
       - BRAIN_AUTO_UPDATE=${BRAIN_AUTO_UPDATE:-1}           # get new versions from GitHub by itself (0 = off)
