@@ -822,6 +822,34 @@ class TestWorkFolder(VaultTest):
         self.assertEqual(b.levels(b.reindex())["work/old.md"], b.LOCAL)
 
 
+class TestInstallerSettings(unittest.TestCase):
+    """install.sh --set changes one setting without a text editor (the NAS has none)."""
+
+    def run_set(self, env_text, *pairs):
+        import subprocess, tempfile
+        src = (HERE / "nas" / "install.sh").read_text()
+        func = re.search(r"^set_setting\(\) \{.*?^\}\n", src, re.M | re.S).group(0)
+        with tempfile.TemporaryDirectory() as d:
+            env = Path(d) / ".env"
+            env.write_text(env_text)
+            script = func + "".join(f"set_setting {k} '{v}'\n" for k, v in pairs) + '. "$ENV"\nprintf "%s|%s" "$BRAIN_CHAT_LAPTOP_URL" "$ODD"\n'
+            out = subprocess.run(["sh", "-c", script], env={"ENV": str(env), "PATH": os.environ["PATH"]},
+                                 capture_output=True, text=True, check=True).stdout
+            return env.read_text(), out
+
+    def test_replace_and_add(self):
+        text, out = self.run_set('BRAIN_TOKEN="abc"\nBRAIN_CHAT_LAPTOP_URL=""\n',
+                                 ("BRAIN_CHAT_LAPTOP_URL", "http://10.0.0.4:11434/v1"), ("ODD", 'a "quoted" $HOME `x` \\ b'))
+        self.assertEqual(out, 'http://10.0.0.4:11434/v1|a "quoted" $HOME `x` \\ b')   # read back exactly
+        self.assertEqual(text.count("BRAIN_CHAT_LAPTOP_URL="), 1)                       # replaced, not doubled
+        self.assertIn('BRAIN_TOKEN="abc"', text)                                         # the rest is untouched
+
+    def test_installer_keeps_unasked_settings(self):
+        src = (HERE / "nas" / "install.sh").read_text()
+        self.assertIn("_OLD_ENV=$(cat", src)
+        self.assertIn("grep -q \"^${_l%%=*}=\" \"$ENV\" || printf", src)
+
+
 class TestLayers(VaultTest):
     env = {"BRAIN_CHAT_PC_URL": AI_URL + "/v1"}
 
