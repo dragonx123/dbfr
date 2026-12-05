@@ -54,6 +54,8 @@ CHAT_PC_KEY = os.environ.get("BRAIN_CHAT_PC_KEY", "")
 CHAT_LAPTOP_URL = os.environ.get("BRAIN_CHAT_LAPTOP_URL", "").rstrip("/")  # a second computer (the mini PC), used when the PC is off
 CHAT_LAPTOP_MODEL = os.environ.get("BRAIN_CHAT_LAPTOP_MODEL", "")
 CHAT_LAPTOP_KEY = os.environ.get("BRAIN_CHAT_LAPTOP_KEY", "")
+# Thinking first makes a model without a graphics card wait a long time before it answers, so it's off there.
+CHAT_LAPTOP_THINK = os.environ.get("BRAIN_CHAT_LAPTOP_THINK", "0") not in ("0", "false", "no", "")
 CHAT_NAS_MODEL = os.environ.get("BRAIN_CHAT_NAS_MODEL", "")            # e.g. qwen3:1.7b (runs in the NAS's Ollama)
 CHAT_NAS_URL = os.environ.get("BRAIN_CHAT_NAS_URL", (OLLAMA + "/v1") if OLLAMA and CHAT_NAS_MODEL else "").rstrip("/")
 HISTORY_DIR = Path(os.environ.get("BRAIN_HISTORY_DIR", VAULT / ".brain-history")).expanduser()
@@ -1394,7 +1396,7 @@ def chat_backends() -> list[dict]:
                     "key": CHAT_PC_KEY, "tools": True, "budget": 14000, "no_think": False})
     if CHAT_LAPTOP_URL:
         out.append({"name": "laptop", "label": "Mini PC", "url": CHAT_LAPTOP_URL, "model": CHAT_LAPTOP_MODEL,
-                    "key": CHAT_LAPTOP_KEY, "tools": True, "budget": 10000, "no_think": False})
+                    "key": CHAT_LAPTOP_KEY, "tools": True, "budget": 10000, "no_think": not CHAT_LAPTOP_THINK})
     if CHAT_NAS_URL:
         out.append({"name": "nas", "label": "NAS", "url": CHAT_NAS_URL, "model": CHAT_NAS_MODEL,
                     "key": "", "tools": False, "budget": 5000, "no_think": True})
@@ -1610,8 +1612,10 @@ def chat_complete(messages: list[dict], want: str = "auto", max_tokens: int = 90
     msgs = [dict(m) for m in messages]
     if b["no_think"] and "qwen3" in b["model"].lower() and msgs and msgs[-1]["role"] == "user":
         msgs[-1]["content"] += " /no_think"
-    r = http_json(b["url"] + "/chat/completions", {"model": b["model"], "messages": msgs, "stream": False,
-                                                    "temperature": 0.4, "max_tokens": max_tokens}, b["key"], timeout=timeout)
+    body = {"model": b["model"], "messages": msgs, "stream": False, "temperature": 0.4, "max_tokens": max_tokens}
+    if b["no_think"]:
+        body["think"] = False   # Ollama: skip thinking for any model that can (other servers ignore it)
+    r = http_json(b["url"] + "/chat/completions", body, b["key"], timeout=timeout)
     text = (r.get("choices") or [{}])[0].get("message", {}).get("content") or ""
     return re.sub(r"<think>.*?(</think>|$)", "", text, flags=re.S).strip()
 
@@ -1779,6 +1783,8 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
 
     for _round in range(5):  # model may call brain tools a few times before answering
         payload = {"model": chosen["model"], "messages": convo, "stream": True, "temperature": 0.6}
+        if chosen["no_think"]:
+            payload["think"] = False   # Ollama: skip thinking for any model that can (other servers ignore it)
         if use_tools:
             payload["tools"] = openai_tools(web, teach)
         try:

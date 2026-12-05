@@ -1319,6 +1319,14 @@ class TestServer(VaultTest):
         events = list(b.chat_stream(msg, "auto"))                       # PC off: the laptop answers, with tools
         self.assertEqual(events[0]["name"], "laptop")
         self.assertIn("tools", CHAT_LOG[-1])
+        self.assertIs(CHAT_LOG[-1]["think"], False)                       # no thinking first on the mini PC
+        events = list(b.chat_stream(msg, "laptop:qwen3:4b"))
+        self.assertTrue(CHAT_LOG[-1]["messages"][-1]["content"].endswith(" /no_think"))
+        thinks = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1", BRAIN_CHAT_LAPTOP_URL=AI_URL + "/v1",
+                            BRAIN_CHAT_LAPTOP_THINK="1")
+        list(thinks.chat_stream(msg, "laptop:qwen3:4b"))
+        self.assertNotIn("think", CHAT_LOG[-1])                           # unless it's turned back on
+        self.assertNotIn("/no_think", CHAT_LOG[-1]["messages"][-1]["content"])
         events = list(b.chat_stream(msg, "laptop:fake-model"))           # a model picked on the laptop
         self.assertEqual((events[0]["name"], events[0]["model"]), ("laptop", "fake-model"))
         events = list(b.chat_stream(msg, "pc:qwen3:14b"))                # a PC model while the PC is off
