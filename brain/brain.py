@@ -16,6 +16,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import itertools
 import datetime as dt
 import json
 import math
@@ -40,7 +41,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -234,7 +235,8 @@ def write_new(folder: str, title: str, body: str, tags=None, privacy=None) -> Pa
 
 
 # The brain's own files, when the app lives inside the vault (as on the NAS): not notes.
-APP_MARKERS = {"nas": "install.sh", "web": "index.html", "tests": "test_brain.py", "obsidian": "manifest.json"}
+APP_MARKERS = {"nas": "install.sh", "web": "index.html", "tests": "test_brain.py", "obsidian": "manifest.json",
+               "starter-skills": "humanizer/SKILL.md"}
 
 
 TODAY_NOTE = "Today.md"                 # written by the brain for Obsidian; not a note itself
@@ -357,6 +359,9 @@ def db() -> sqlite3.Connection:
     con.execute("CREATE TABLE IF NOT EXISTS links(src TEXT, dst TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS privacy(path TEXT PRIMARY KEY, level INTEGER)")
     con.execute("CREATE INDEX IF NOT EXISTS links_src ON links(src)")
+    con.execute("CREATE TABLE IF NOT EXISTS typed(src TEXT, kind TEXT, dst TEXT)")   # company: [[acme]] in a note's header
+    con.execute("CREATE INDEX IF NOT EXISTS typed_src ON typed(src)")
+    con.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS chunks(path TEXT, idx INTEGER, text TEXT, vec BLOB)")
     con.execute("CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path)")
     con.execute("CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5("
@@ -369,16 +374,39 @@ def title_of(text: str, path: Path) -> str:
     return m.group(1).strip() if m else path.stem
 
 
+FM_KEY_RE = re.compile(r"^([A-Za-z][\w-]*(?: [\w-]+)*)\s*:(.*)$")
+
+
+def typed_links(text: str) -> list[tuple[str, str]]:
+    """Named links in a note's header: `company: [[acme]]` or a list under `people:` -> [("company", "acme"), ...]."""
+    fm = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    out, key = set(), None
+    for line in fm.group(1).splitlines() if fm else []:
+        m = FM_KEY_RE.match(line)
+        if m:
+            key, val = m.group(1).strip().lower(), m.group(2)
+        elif key and line[:1] in (" ", "\t", "-"):
+            val = line                       # a list item or a continued value under the last key
+        else:
+            key = None
+            continue
+        out.update((key, t.strip()) for t in WIKILINK_RE.findall(val) if t.strip())
+    return sorted(out)
+
+
 def reindex() -> sqlite3.Connection:
     """Incrementally sync the search index with files on disk."""
     con = db()
     known = dict(con.execute("SELECT path, mtime FROM files"))
+    redo = con.execute("SELECT v FROM meta WHERE k='typed_links'").fetchone() is None   # once: read the named links of every note
+    if redo:
+        con.execute("INSERT OR REPLACE INTO meta VALUES('typed_links', '1')")
     rated = dict(con.execute("SELECT path, level FROM privacy"))
     seen = set()
     for p in all_notes():
         r, m = rel(p), p.stat().st_mtime
         seen.add(r)
-        if known.get(r) == m and rated.get(r, -1) >= folder_floor(r):  # unchanged and already has a privacy level
+        if not redo and known.get(r) == m and rated.get(r, -1) >= folder_floor(r):  # unchanged and already has a privacy level
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         con.execute("DELETE FROM docs WHERE path=?", (r,))
@@ -390,11 +418,13 @@ def reindex() -> sqlite3.Connection:
         con.execute("DELETE FROM links WHERE src=?", (r,))
         con.executemany("INSERT INTO links VALUES(?,?)",
                         [(r, t.strip()) for t in set(WIKILINK_RE.findall(text))])
+        con.execute("DELETE FROM typed WHERE src=?", (r,))
+        con.executemany("INSERT INTO typed VALUES(?,?,?)", [(r, k, d) for k, d in typed_links(text)])
         con.execute("INSERT OR REPLACE INTO privacy VALUES(?,?)", (r, text_level(text, r)))
         con.execute("INSERT OR REPLACE INTO files VALUES(?,?)", (r, m))
     for r in set(known) - seen:
-        for table in ("docs", "links", "privacy"):
-            con.execute(f"DELETE FROM {table} WHERE {'src' if table == 'links' else 'path'}=?", (r,))
+        for table in ("docs", "links", "typed", "privacy"):
+            con.execute(f"DELETE FROM {table} WHERE {'src' if table in ('links', 'typed') else 'path'}=?", (r,))
         con.execute("DELETE FROM files WHERE path=?", (r,))
     con.commit()
     return con
@@ -888,8 +918,95 @@ def connections(path: str, max_level: int = OWNER) -> dict:
         out_links = [x for x in out_links if x not in hidden]
         back = [x for x in back if x not in hidden]
         similar = [x for x in similar if x["path"] not in hidden]
+    t = linked(p, max_level=max_level)
     return {"note": p, "title": titles[p], "level": LEVEL_NAMES[levels(con).get(p, 0)],
-            "links_to": out_links, "linked_from": back, "similar": similar}
+            "links_to": out_links, "linked_from": back, "similar": similar,
+            "named_links": t["links_out"], "named_backlinks": t["links_in"]}
+
+
+def linked(path: str, kind: str | None = None, max_level: int = OWNER) -> dict:
+    """A note's named links (`company: [[acme]]` in a header), both ways, grouped by name.
+    links_out: what this note says (company -> notes/acme.md); links_in: notes that name this one (person <- ...)."""
+    con = reindex()
+    lm = link_map(con)
+    p = resolve(lm, path) or rel(safe_path(path))
+    titles = dict(con.execute("SELECT path, title FROM docs"))
+    hidden = hidden_from(con, max_level)
+    if p not in titles or p in hidden:
+        raise ValueError(f"not found: {path}")
+    want = (kind or "").strip().lower() or None
+    out, inc = {}, {}
+    for k, d in con.execute("SELECT kind, dst FROM typed WHERE src=?", (p,)):
+        target = resolve(lm, d)
+        if (want and k != want) or target in hidden:
+            continue
+        out.setdefault(k, set()).add(target or f"(missing) {d}")
+    for s, k, d in con.execute("SELECT src, kind, dst FROM typed WHERE src != ?", (p,)):
+        if (want and k != want) or s in hidden or resolve(lm, d) != p:
+            continue
+        inc.setdefault(k, set()).add(s)
+    return {"note": p, "title": titles[p], "links_out": {k: sorted(v) for k, v in sorted(out.items())},
+            "links_in": {k: sorted(v) for k, v in sorted(inc.items())}}
+
+
+STALE_DAYS = 60   # older than this, an answer warns that the notes may be out of date
+
+
+def briefing(topic: str, max_level: int = OWNER, limit: int = 12) -> dict:
+    """Everything the brain knows about a person, project or topic: the note itself, what it names and what names it,
+    links both ways and the best search hits. Newest first, with dates, plus what's missing or old."""
+    con = reindex()
+    lm = link_map(con)
+    titles = dict(con.execute("SELECT path, title FROM docs"))
+    hidden = hidden_from(con, max_level)
+    centre = resolve(lm, topic) or resolve(lm, topic.replace(" ", "-"))
+    centre = centre if centre in titles and centre not in hidden else None
+    why: dict[str, str] = {}
+    if centre:
+        why[centre] = "the note itself"
+        t = linked(centre, max_level=max_level)
+        for k, ps in t["links_out"].items():
+            for x in ps:
+                if not x.startswith("(missing)"):
+                    why.setdefault(x, f"its {k}")
+        for k, ps in t["links_in"].items():
+            for x in ps:
+                why.setdefault(x, f"names it as {k}")
+        for src, dst in con.execute("SELECT src, dst FROM links"):
+            if src == centre:
+                d = resolve(lm, dst)
+                if d:
+                    why.setdefault(d, "linked from it")
+            elif resolve(lm, dst) == centre:
+                why.setdefault(src, "links to it")
+    try:
+        for h in search(topic, 10, max_level=max_level):
+            why.setdefault(h["path"], "mentions it")
+    except Exception:
+        pass
+    mtimes = dict(con.execute("SELECT path, mtime FROM files"))
+    paths = [p for p in why if p in titles and p not in hidden and not p.startswith("notes/chats/")]
+    paths.sort(key=lambda p: (p != centre, -mtimes.get(p, 0)))
+    paths = paths[:limit]
+    items = []
+    for p in sorted(paths, key=lambda p: -mtimes.get(p, 0)):
+        snip = read_snippet(p, 500)
+        if hidden:
+            snip = redact_links(snip, hidden, con)
+        items.append({"path": p, "title": titles[p], "why": why[p],
+                      "updated": dt.datetime.fromtimestamp(mtimes.get(p, 0)).strftime("%Y-%m-%d"), "snippet": snip})
+    gaps = []
+    if not centre:
+        gaps.append(f"There's no note called “{topic}”, so this is only what other notes say about it.")
+    if not items:
+        gaps.append("Nothing in the notes mentions this.")
+    else:
+        newest = max(mtimes.get(p, 0) for p in paths)
+        days = (now() - dt.datetime.fromtimestamp(newest).astimezone()).days
+        if days > STALE_DAYS:
+            gaps.append(f"Nothing new since {dt.datetime.fromtimestamp(newest):%d %B %Y} ({days} days ago): "
+                        "check it's still true before relying on it.")
+    return {"topic": topic, "note": centre, "items": items, "gaps": gaps}
 
 
 # ---------------------------------------------------------------- web app API
@@ -1122,7 +1239,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
 
 # ---------------------------------------------------------------- brain chat
 
-CHAT_TOOLS = ["search_brain", "read_note", "connections", "remember", "journal", "add_task", "list_tasks", "build_wiki"]
+CHAT_TOOLS = ["search_brain", "read_note", "connections", "linked", "briefing", "use_skill", "remember", "journal",
+              "add_task", "list_tasks", "build_wiki"]
 WEB_TOOL = {"name": "web_search",
             "description": "Search the web (privately, through the user's own SearXNG). Use it for facts that aren't in the "
                            "user's notes: news, prices, people, characters, how-tos. Write a short query without any private "
@@ -1187,6 +1305,16 @@ VIDEO_TOOL = {"name": "video_to_note", "description": "Turn a video (YouTube, Ti
 def chat_tools(web: bool = False, teach: bool = False) -> list[dict]:
     return ([t for t in TOOLS if t["name"] in CHAT_TOOLS] + ([WEB_TOOL, PAGE_TOOL, SAVE_PAGE_TOOL, WATCH_TOOL] if web and SEARCH_URL else [])
             + ([VIDEO_TOOL] if video_connection() else []) + ([CARDS_TOOL] if teach else []) + live_tools())
+
+
+def skills_note(level: int) -> str:
+    """The skills the AI may use, for the system prompt (only when it has tools)."""
+    sk = skill_list(level)
+    if not sk:
+        return ""
+    return ("\n\n## Skills\nThe user keeps skills: written instructions for a kind of task. When the user asks for one by "
+            "name, or the task clearly matches one, call use_skill with its name first and follow what it says.\n"
+            + "\n".join(f"- {k['name']}: {k['description']}" for k in sk[:40]))
 
 
 def teach_note(tools: bool) -> str:
@@ -1566,13 +1694,18 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
                 if not h["path"].startswith("notes/chats/") and relevant(h["path"], h.get("title", ""))][:6] if words else []
     except Exception:
         hits = []
+    try:
+        mtimes = dict(db().execute("SELECT path, mtime FROM files"))
+    except sqlite3.Error:
+        mtimes = {}
     for h in hits:
         snip = read_snippet(h["path"], min(2500, budget // 3))
         if not snip or used + len(snip) > budget:
             continue
         used += len(snip)
         sources.append({"path": h["path"], "title": h["title"]})
-        parts.append(f'### [[{h["path"][:-3]}|{h["title"]}]]\n{snip}')
+        when = f' (updated {dt.datetime.fromtimestamp(mtimes[h["path"]]):%Y-%m-%d})' if h["path"] in mtimes else ""
+        parts.append(f'### [[{h["path"][:-3]}|{h["title"]}]]{when}\n{snip}')
     mems = []
     for i, p in enumerate(do_recent(40, "memory", max_level=level)):
         if i >= CHAT_MEMORIES and not (words and relevant(p)):
@@ -1586,8 +1719,11 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
     system = (
         f"You are the user's personal assistant, connected to their \"brain\": a private collection of "
         f"their notes, memories and journal. Today is {now():%A %d %B %Y, %H:%M}.\n"
-        "Use the notes below when they help. When you use a note, cite it inline exactly like its heading, "
-        "e.g. [[notes/example|Example]]. If the notes don't contain the answer, say so and answer from "
+        "Use the notes below when they help. Cite every fact you take from a note inline with its link, exactly "
+        "as in its heading, e.g. [[notes/example|Example]]. Say plainly what the notes don't cover. Each note "
+        f"shows when it was last updated: if the newest note you rely on is more than {STALE_DAYS} days old, say so "
+        "with its date (e.g. \"nothing since April, check before relying on it\"). "
+        "If the notes don't contain the answer, say so and answer from "
         "general knowledge, but only what you're sure of: never guess or make up facts, names or details. "
         "If you don't know, say so plainly. Keep answers short (a few sentences or a short list) unless the "
         "user asks for more detail. Be friendly.\n"
@@ -1795,7 +1931,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         except Exception as e:
             found = f"Web search failed: {e}"
     system += ((WEB_NOTE if web and use_tools else "") + (WEB_FOUND.format(results=found) if found else "")
-               + (teach_note(use_tools) if teach else ""))
+               + (teach_note(use_tools) if teach else "") + (skills_note(CHAT_LEVEL) if use_tools else ""))
     tools_chars = len(json.dumps(openai_tools(web, teach))) if use_tools else 0
     history, dropped = fit_history(history, room - len(system) - tools_chars)
     if dropped:  # a long chat: the oldest messages no longer fit in the AI's memory
@@ -1931,6 +2067,7 @@ def claude_stream(messages: list[dict], model: str, web: bool = False, teach: bo
         system += WEB_NOTE
     if teach:
         system += teach_note(True)
+    system += skills_note(PUBLIC)
     client = anthropic.Anthropic()
     convo = list(history)
     kwargs = dict(model=model, max_tokens=64000, system=system, tools=tools,
@@ -3403,6 +3540,76 @@ def ensure_layers() -> int:
     return len(SCHEMA_NOTES)
 
 
+# ---------------------------------------------------------------- skills
+# skills/<name>/SKILL.md (or skills/<name>.md): instructions for a kind of task, like Claude's skills. The AI reads
+# them but never changes them. Skills that run scripts stay in Claude Code: the brain only uses the instructions.
+
+SKILLS = "skills"
+SKILL_LIMIT = 40000   # characters of a skill's instructions sent to the AI
+
+
+def _fm_value(fm: str, key: str) -> str:
+    m = re.search(rf"^{key}:[ \t]*(.*)$", fm, re.M)
+    if not m:
+        return ""
+    v = m.group(1).strip()
+    if v in ("|", ">", "|-", ">-", ""):      # a multi-line value: the indented lines below it
+        rest = fm[m.end():].splitlines()[1:]
+        v = " ".join(x.strip() for x in itertools.takewhile(lambda x: not x.strip() or x[:1] in " \t", rest)).strip()
+    return v.strip("\"'")
+
+
+def skill_list(level: int = OWNER) -> list[dict]:
+    """The skills in skills/: name, description and file, leaving out any the reader isn't allowed to see."""
+    d, out = VAULT / SKILLS, []
+    if not d.is_dir():
+        return out
+    files = [p / "SKILL.md" for p in sorted(d.iterdir()) if p.is_dir() and (p / "SKILL.md").is_file()]
+    files += [p for p in sorted(d.glob("*.md")) if p.is_file()]
+    for p in files:
+        try:
+            if file_level(p) > level:
+                continue
+            fm = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n", read_raw(p), re.S)
+        except OSError:
+            continue
+        fm = fm.group(1) if fm else ""
+        name = _fm_value(fm, "name") or (p.parent.name if p.name == "SKILL.md" else p.stem)
+        desc = re.sub(r"\s+", " ", _fm_value(fm, "description"))
+        out.append({"name": name, "description": desc[:300] + ("…" if len(desc) > 300 else ""), "path": rel(p)})
+    return out
+
+
+def use_skill(name: str, level: int = OWNER) -> str:
+    want = name.strip().lower().removesuffix(".md")
+    for k in skill_list(level):
+        p = VAULT / k["path"]
+        if want in (k["name"].lower(), p.parent.name.lower() if p.name == "SKILL.md" else p.stem.lower()):
+            body = re.sub(r"\A---\r?\n.*?\r?\n---\r?\n", "", read_raw(p), flags=re.S).strip()
+            if len(body) > SKILL_LIMIT:
+                body = body[:SKILL_LIMIT] + "\n…(cut short)"
+            extra = [rel(f) for f in sorted(p.parent.rglob("*.md")) if f != p and file_level(f) <= level] \
+                if p.name == "SKILL.md" else []
+            return (f"Skill {k['name']} ({k['path']}). Follow these instructions:\n\n{body}"
+                    + ("\n\nMore files in this skill (open them with read_note when the instructions point to them):\n"
+                       + "\n".join(f"- {f}" for f in extra[:30]) if extra else ""))
+    names = ", ".join(k["name"] for k in skill_list(level)) or "none yet"
+    return f"There's no skill called {name}. Skills: {names}."
+
+
+def ensure_skills() -> int:
+    """Put the starter skills into skills/ (once: only when there's no skills/ folder yet). Returns skills added."""
+    d, src = VAULT / SKILLS, APP_DIR / "starter-skills"
+    if d.exists() or not src.is_dir():
+        return 0
+    n = 0
+    for sk in sorted(x for x in src.iterdir() if x.is_dir()):
+        shutil.copytree(sk, d / sk.name)
+        n += 1
+    d.mkdir(exist_ok=True)
+    return n
+
+
 def schema_text(limit: int = 8000) -> str:
     """The user's rules for the wiki (the normal and local notes in schema/)."""
     out = []
@@ -3788,7 +3995,7 @@ def _due(hhmm: str, last: float | None, min_gap_h: float) -> bool:
 
 APP_DIR = Path(__file__).resolve().parent
 UPDATE_FILES = ("brain.py", "README.md", "INSTALL.md", "OBSIDIAN.md")   # plus everything in UPDATE_DIRS
-UPDATE_DIRS = ("web", "obsidian", "nas")
+UPDATE_DIRS = ("web", "obsidian", "nas", "starter-skills")
 
 
 def installer_needed() -> bool:
@@ -5195,6 +5402,22 @@ TOOLS = [
     {"name": "connections",
      "description": "Show how a note connects to others: the notes it links to, notes linking to it (backlinks), and the most similar notes by meaning. Use it to explore related context.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
+    {"name": "linked",
+     "description": "A note's named links, both ways: what its header says (e.g. company: [[acme]], person: [[alice]]) "
+                    "and which notes name it. Give `kind` (e.g. company) to get only those, e.g. path=acme kind=company "
+                    "lists the notes whose company is Acme.",
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "A note path, name or title"},
+                                                       "kind": {"type": "string"}}, "required": ["path"]}},
+    {"name": "briefing",
+     "description": "Brief the user on a person, project or topic: gathers the note about it, everything it names or that "
+                    "names it, links both ways and search hits, newest first with dates, plus what's missing or out of date. "
+                    "Use it when the user says 'brief me on X' or wants everything about X. Sum it up citing each note "
+                    "and mention the gaps.",
+     "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}, "required": ["topic"]}},
+    {"name": "use_skill",
+     "description": "Load one of the user's skills (instructions in skills/ for a kind of task, e.g. humanizer) by name, "
+                    "then follow it.",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
     {"name": "add_task",
      "description": "Add a to-do for the user (e.g. when they say 'remind me to…'). Optional due date YYYY-MM-DD, and "
                     "optional time HH:MM (needs a due date) to get a notification on their phone at that time.",
@@ -5231,6 +5454,8 @@ def call_tool(name: str, a: dict, level: int = PUBLIC) -> str:
         if name in ("write_note", "append_note") and layer_of(rel(p)) == SOURCES:
             raise ValueError("sources/ is read-only for the AI: it keeps the original material. "
                              "Write what you learned to a wiki/ page instead (build_wiki does this).")
+        if name in ("write_note", "append_note") and rel(p).split("/", 1)[0].lower() == SKILLS:
+            raise ValueError("skills/ is read-only for the AI: only the user changes their skills.")
         return p
     if name == "search_brain":
         hits = search(a["query"], int(a.get("limit", 10)), a.get("folder"), a.get("mode", "auto"), max_level=level)
@@ -5260,6 +5485,12 @@ def call_tool(name: str, a: dict, level: int = PUBLIC) -> str:
         return f"Remembered -> {rel(do_remember(a['fact'], a.get('tags')))}"
     if name == "connections":
         return json.dumps(connections(a["path"], max_level=level), indent=1)
+    if name == "linked":
+        return json.dumps(linked(a["path"], a.get("kind"), max_level=level), indent=1)
+    if name == "briefing":
+        return json.dumps(briefing(a["topic"], max_level=level), indent=1, ensure_ascii=False)
+    if name == "use_skill":
+        return use_skill(str(a.get("name", "")), level)
     if name == "list_recent":
         return "\n".join(do_recent(int(a.get("limit", 10)), a.get("folder"), max_level=level)) or "(empty)"
     if name == "add_task":
@@ -5591,6 +5822,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
     ensure_ignores()
     try:
         ensure_layers()
+        ensure_skills()
         (VAULT / WORK).mkdir(exist_ok=True)
     except OSError as e:
         print(f"[brain] no schema notes: {e}", file=sys.stderr)
