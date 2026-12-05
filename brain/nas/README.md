@@ -36,7 +36,13 @@ It keeps the AI models and its settings in `/volume1/docker/brain` (or `/volume1
 
 Run it again any time. Say **yes** to keep your settings and it only asks about options it hasn't asked before. To change something, type its name at *"Change anything?"* (e.g. `pc` or `web`), or say **no** to go through every question. It always keeps your token.
 
-A few rarely used options aren't asked. Add them to the settings file (`sudo nano /volume1/docker/brain/.env`) and run the installer again:
+A few rarely used options aren't asked. Set them with `--set`, which saves the setting and applies it straight away (no text editor needed; the NAS doesn't have one):
+
+```bash
+sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_REMINDERS=yes'
+```
+
+Use single quotes around `NAME=value`, and repeat `--set` to change several at once. Settings you add this way are kept when you run the installer again. Options:
 - `BRAIN_REMINDERS="yes"`: phone reminders and the morning briefing (see below)
 - `BRAIN_WOL_MAC="AA:BB:CC:DD:EE:FF"`: the Wake PC button
 - `BRAIN_CHAT_LAPTOP_URL="http://<mini-pc-ip>:11434/v1"`: a mini PC (or laptop) as a backup computer (see below)
@@ -184,7 +190,9 @@ For a mini PC with **8 GB of RAM and no graphics card** (e.g. a Lenovo M710q), o
 2. Let it listen on your network: `sudo systemctl edit ollama`, and under `[Service]` add `Environment="OLLAMA_HOST=0.0.0.0"`, `Environment="OLLAMA_MAX_LOADED_MODELS=1"` and `Environment="OLLAMA_CONTEXT_LENGTH=8192"`. Then `sudo systemctl restart ollama`, and open port 11434 in its firewall if it has one.
 3. Pull a model that fits (about 4 GB of RAM while answering): `ollama pull qwen3:4b`, or a newer one that can also read pictures. Check with `ollama show <model>` that its capabilities include `tools` (needed to search your notes; `vision` means it can read pictures too).
 4. Give it a **fixed IP** in your router (DHCP reservation), like the PC.
-5. On the NAS, add `BRAIN_CHAT_LAPTOP_URL="http://<mini-pc-ip>:11434/v1"` to the settings file (`sudo nano /volume1/docker/brain/.env`), then re-run the installer and press Enter at both questions. (The setting keeps its old "laptop" name.)
+5. On the NAS, check it can reach it: `curl http://<mini-pc-ip>:11434/api/tags` should list your models. Then connect it:
+   `sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_CHAT_LAPTOP_URL=http://<mini-pc-ip>:11434/v1'`
+   (The setting keeps its old "laptop" name.) **⚙ Status** shows a green **Mini PC chat** line when it works.
 
 On **Windows** instead: install Ollama from ollama.com, add the user environment variable `OLLAMA_HOST` = `0.0.0.0`, restart Ollama, and allow port 11434 in the firewall (PowerShell as administrator: `New-NetFirewallRule -DisplayName "Ollama" -Direction Inbound -Protocol TCP -LocalPort 11434 -Action Allow -Profile Private`). LM Studio works too (port 1234, **Serve on Local Network**).
 
@@ -288,7 +296,7 @@ At the top of Brain Chat (web app and Obsidian) a menu picks who answers:
 
 **Claude is a cloud AI**, so the brain treats it that way. It sees only 🌐 normal notes, never 🏠 local-only or 🔒 private ones, and the chat shows a ☁️ notice while it's selected. What you type to it goes to Anthropic. It can search and read your normal notes with the same tools as your PC's model, and look at pictures you attach. If Opus or Sonnet declines a request, it's automatically retried on another Claude model ("refusal fallback").
 
-To set it up: create an API key at console.anthropic.com (usage is billed by Anthropic), then add `ANTHROPIC_API_KEY="<your key>"` to the settings file (`sudo nano /volume1/docker/brain/.env`) and re-run the installer. That file can only be read by the NAS's administrator. Change which Claude models are offered with `BRAIN_CLAUDE_MODELS` (a comma-separated list of model IDs).
+To set it up: create an API key at console.anthropic.com (usage is billed by Anthropic), then save it on the NAS with `sudo sh /volume1/brain/nas/install.sh --set 'ANTHROPIC_API_KEY=<your key>'`. The settings file can only be read by the NAS's administrator. Change which Claude models are offered with `BRAIN_CLAUDE_MODELS` (a comma-separated list of model IDs).
 
 ## Pictures
 
@@ -300,7 +308,7 @@ To set it up: create an API key at console.anthropic.com (usage is billed by Ant
 
 ## Phone reminders and the morning briefing
 
-Turn on **reminders** by adding `BRAIN_REMINDERS="yes"` to the settings file (`sudo nano /volume1/docker/brain/.env`) and re-running the installer. It starts a small ntfy server on the NAS (port 8090) and picks a private topic name for you.
+Turn on **reminders** on the NAS with `sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_REMINDERS=yes'`. It starts a small ntfy server on the NAS (port 8090) and picks a private topic name for you.
 
 On each phone:
 1. Install the free **ntfy** app (Play Store / App Store).
@@ -316,7 +324,7 @@ Turn on **web search** in the installer. It starts SearXNG on the NAS: a private
 
 With 🌐 on it can also **read whole pages** (📄 in the chat): a search result when the snippet isn't enough, or a link you paste in ("summarise this: https://…"). Pages open in a **real web browser** on the NAS (headless Chromium, the `brain-browser` container), so sites built with JavaScript work, and the AI sees the page's links and can open them to dig further ("find the release date on their site"). It reads text, not pictures.
 - The browser starts with web search. It downloads about 1 GB once, and uses up to about 1 GB of RAM only while reading a page (it closes after two idle minutes). It keeps no cookies or logins between pages.
-- Don't want it? Set `BRAIN_BROWSER="no"` in `/volume1/docker/brain/.env` and run the installer again. Pages are then read without JavaScript.
+- Don't want it? Run `sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_BROWSER=no'`. Pages are then read without JavaScript.
 - It only opens **public** websites. Anything on your home network or Tailscale (the NAS, your router, Vaultwarden, the PC) is blocked, even through redirects and from scripts or frames inside a page.
 - Web pages can contain hidden text that tries to give the AI orders. The AI is told to treat page text as information only, but small models don't always listen, so turn 🌐 off for chats about private things.
 

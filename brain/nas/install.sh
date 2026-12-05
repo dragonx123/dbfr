@@ -8,16 +8,26 @@
 #   sudo sh install.sh --update      download newer versions of the containers and restart
 #   sudo sh install.sh --uninstall   stop and remove the containers (your notes are NOT touched)
 #   sudo sh install.sh --yes         no questions, use defaults / saved settings
+#   sudo sh install.sh --set 'NAME=value'   change one setting (no text editor needed), then apply it
 set -eu
 
-YES=0 ACTION=install DATA=""
+YES=0 ACTION=install DATA="" SETS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes|-y) YES=1 ;;
     --update) ACTION=update ;;
     --uninstall) ACTION=uninstall ;;
     --data) shift; DATA=${1:-} ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --set)
+      shift
+      case "${1:-}" in
+        [A-Z_]*=*) _k=${1%%=*}
+          case "$_k" in *[!A-Z0-9_]*) echo "\"$_k\" isn't a setting name (use capitals, digits and _)"; exit 1 ;; esac
+          SETS="$SETS
+$1" ;;
+        *) echo "Use it like:  --set 'BRAIN_CHAT_LAPTOP_URL=http://192.168.0.30:11434/v1'"; exit 1 ;;
+      esac ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
   esac
   shift
@@ -68,6 +78,28 @@ fi
 case "$DATA/" in "$BRAIN_PATH"/*) die "The data folder can't be inside the brain folder (it would sync AI models to your phone).";; esac
 mkdir -p "$DATA"
 ENV="$DATA/.env"
+
+# --set NAME=value: write it into the saved settings, then carry on with no questions (the rest stays as saved).
+set_setting() {  # set_setting NAME VALUE: replace the line, or add it; the value is quoted safely
+  _v=$(printf '%s' "$2" | sed 's/[\\"$`]/\\&/g')
+  _new="$1=\"$_v\""
+  touch "$ENV"; chmod 600 "$ENV"
+  if grep -q "^$1=" "$ENV"; then
+    _tmp="$ENV.tmp.$$"
+    NEWLINE=$_new awk -v k="$1" 'index($0, k "=") == 1 { if (!done) print ENVIRON["NEWLINE"]; done = 1; next } { print }' "$ENV" > "$_tmp"
+    chmod 600 "$_tmp"; mv "$_tmp" "$ENV"
+  else
+    printf '%s\n' "$_new" >> "$ENV"
+  fi
+}
+if [ -n "$SETS" ]; then
+  printf '%s\n' "$SETS" | while IFS= read -r _s; do
+    [ -n "$_s" ] || continue
+    set_setting "${_s%%=*}" "${_s#*=}"
+    ok "Saved ${_s%%=*}"
+  done
+  YES=1
+fi
 
 # Optional containers (voice notes, web search, reminders) only run when they're turned on.
 dc() {
@@ -233,6 +265,7 @@ if true; then
   fi
 
   umask 077
+  _OLD_ENV=$(cat "$ENV" 2>/dev/null || true)
   cat > "$ENV" <<EOF
 # Brain settings, written by install.sh on $(date). Run the installer again to change them.
 BRAIN_PATH="$BRAIN_PATH"
@@ -267,6 +300,10 @@ BRAIN_BRIEFING_TIME="${BRAIN_BRIEFING_TIME:-08:00}"
 BRAIN_NTFY_PORT="${BRAIN_NTFY_PORT:-8090}"
 BRAIN_AUTO_UPDATE="${BRAIN_AUTO_UPDATE:-1}"
 EOF
+  # Keep settings this installer doesn't ask about (e.g. BRAIN_LINK_MIN), so running it again never loses them.
+  printf '%s\n' "$_OLD_ENV" | while IFS= read -r _l; do
+    case "$_l" in [A-Z_]*=*) grep -q "^${_l%%=*}=" "$ENV" || printf '%s\n' "$_l" >> "$ENV" ;; esac
+  done
   umask 022
   ok "Settings saved to $ENV (only root can read it)"
 fi
