@@ -22,7 +22,7 @@
 //   paint button (top-left)    next fur colour: violet, orange, gray, midnight, snow, pink, mint, gold
 //
 // BOOT button: short press = happy (next move while dancing), long press = dance on/off
-// Serial 115200: v talk, x next trick (extra animation), h happy, s sleep, i idle, c curious, d dance, n next move, +/- tempo,
+// Serial 115200: v talk, g boy/girl voice, x next trick (extra animation), h happy, s sleep, i idle, c curious, d dance, n next move, +/- tempo,
 //                b next scene, a next accessory, k next fur colour, f feed, p purr, w startle,
 //                t touch debug on/off
 // From your own code: startDance(bpm), stopDance(), poke(), feed(), nextScene(), setAccessory(n),
@@ -41,7 +41,22 @@
   #include "secrets.h"            // Wi-Fi + mini PC address (not in git)
 #endif
 #ifndef KOKORO_VOICE
-  #define KOKORO_VOICE "af_heart"
+  #define KOKORO_VOICE "am_puck"  // boy voice
+#endif
+#ifndef KOKORO_VOICE_GIRL
+  #define KOKORO_VOICE_GIRL "af_sky"
+#endif
+#ifndef PET_PITCH
+  #define PET_PITCH 1.3           // how much higher Byte plays the boy voice (1.0 = normal)
+#endif
+#ifndef PET_PITCH_GIRL
+  #define PET_PITCH_GIRL 1.2      // girl voices start higher, so less is needed
+#endif
+#ifndef BYTE_GIRL
+  #define BYTE_GIRL 0             // 1 = start with the girl voice (Serial 'g' switches, and it's saved)
+#endif
+#ifndef KOKORO_SPEED
+  #define KOKORO_SPEED 0.8        // Kokoro talks slower so the raised pitch ends at normal pace
 #endif
 
 // Extra animations made with tools/png2anim.py (optional)
@@ -199,6 +214,27 @@ void synthChomp() {                               // short crunchy click
   playMono(b, 1200);
 }
 
+// Raise the pitch by playing the speech faster (linear interpolation). Keeps its place
+// between chunks so there are no clicks.
+float pitchPos = 0;
+int16_t pitchPrev = 0;
+volatile bool girlVoice = BYTE_GIRL;
+void playPitched(const int16_t* s, size_t n) {
+  int16_t out[128];
+  int k = 0;
+  while (pitchPos < n) {                          // samples: pitchPrev, s[0] .. s[n-1]
+    int i = (int)pitchPos;
+    float f = pitchPos - i;
+    int16_t a = i == 0 ? pitchPrev : s[i - 1];
+    out[k++] = (int16_t)(a + (s[i] - a) * f);
+    if (k == 128) { playMono(out, k); k = 0; }
+    pitchPos += girlVoice ? PET_PITCH_GIRL : PET_PITCH;
+  }
+  if (k) playMono(out, k);
+  pitchPos -= n;
+  if (n) pitchPrev = s[n - 1];
+}
+
 bool kokoroSay(const char* text) {                // stream Kokoro speech to the speaker
 #ifdef KOKORO_HOST
   if (WiFi.status() != WL_CONNECTED) return false;
@@ -207,8 +243,8 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
   http.setTimeout(15000);
   if (!http.begin(String("http://") + KOKORO_HOST + ":8880/v1/audio/speech")) return false;
   http.addHeader("Content-Type", "application/json");
-  String body = String("{\"model\":\"kokoro\",\"voice\":\"") + KOKORO_VOICE +
-                "\",\"response_format\":\"pcm\",\"stream\":false,\"speed\":1.05,\"input\":\"" + text + "\"}";
+  String body = String("{\"model\":\"kokoro\",\"voice\":\"") + (girlVoice ? KOKORO_VOICE_GIRL : KOKORO_VOICE) +
+                "\",\"response_format\":\"pcm\",\"stream\":false,\"speed\":" + String(KOKORO_SPEED) + ",\"input\":\"" + text + "\"}";
   int code = http.POST(body);
   if (code != 200) { Serial.printf("Kokoro error %d\n", code); http.end(); return false; }
   WiFiClient* s = http.getStreamPtr();
@@ -216,6 +252,7 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
   static uint8_t raw[1024 + 1];
   size_t carry = 0;
   unsigned long lastData = millis();
+  pitchPos = 0; pitchPrev = 0;
   speaking = true;
   while ((left > 0 || left == -1) && millis() - lastData < 3000) {
     int avail = s->available();
@@ -227,7 +264,7 @@ bool kokoroSay(const char* text) {                // stream Kokoro speech to the
     lastData = millis();
     if (left > 0) left -= got;
     size_t have = carry + got;
-    playMono((int16_t*)raw, have / 2);
+    playPitched((int16_t*)raw, have / 2);
     carry = have & 1;
     if (carry) raw[0] = raw[have - 1];
   }
@@ -249,6 +286,7 @@ void soundTask(void*) {
       case SND_PURR:  synthPurr(); purring = false; break;
       case SND_CHOMP: synthChomp(); break;
       case SND_SAY:
+        synthMeow(1.45f, 0.16f);                  // "mrrp!" before he talks
         if (!kokoroSay(c.text)) { speaking = true; synthMeow(1.0f, 0.55f); speaking = false; }
         break;
     }
@@ -264,9 +302,11 @@ void sound(uint8_t kind, float pitch = 1.0f, float secs = 0.4f, const char* text
 }
 
 const char* const LINES[] = {
-  "Hi! I'm Byte.", "You're my favourite human.", "Got any snacks? Just asking.",
-  "I'm keeping an eye on things.", "Let's dance!", "Purr. That means I like you.",
-  "Is it nap time yet?", "Fish is the best food. Fact.",
+  "Hiya! Byte's on it!", "You're my favourite human, you know that?",
+  "Snacks? Did somebody say snacks?", "Leave it to me! I'm a professional cat!",
+  "Let's dance! Come on, come on!", "Meow! That means I like you.",
+  "I'm not sleepy. Okay, maybe a little sleepy.", "Fish is the best food. That's a fact!",
+  "Whoa, you're back! I missed you!", "Byte's on it! Wait, what are we doing?",
 };
 void talk() {
   sound(SND_SAY, 1.0f, 0.4f, LINES[random(sizeof(LINES) / sizeof(LINES[0]))]);
@@ -803,6 +843,7 @@ void setup() {
   scene = prefs.getUChar("scene", SCENE_ROOM) % SCENE_COUNT;
   setAccessory(prefs.getUChar("acc", 0));
   setFurColor(prefs.getUChar("fur", 0));
+  girlVoice = prefs.getBool("girl", BYTE_GIRL);
   tft.init();
   tft.setRotation(1);       // landscape 320x240; try 3 if upside down (then flip the touch settings too)
   tft.setSwapBytes(true);   // buffer holds plain RGB565
@@ -840,6 +881,12 @@ void loop() {
     char c = Serial.read();
     if (c == 'h') poke();
     if (c == 'v') talk();
+    if (c == 'g') {                                 // switch boy / girl voice (saved)
+      girlVoice = !girlVoice;
+      prefs.putBool("girl", girlVoice);
+      Serial.println(girlVoice ? "voice: girl" : "voice: boy");
+      talk();
+    }
     if (c == 'x') playTrick(trick + 1);
     if (c == 's') setMood(YAWN);
     if (c == 'i') stopDance();
