@@ -2482,3 +2482,25 @@ class TestSpeakRoute(VaultTest):
         with urllib.request.urlopen(req("owner-token"), timeout=5) as r:
             self.assertEqual(r.headers["Content-Type"], "audio/mpeg")
             self.assertEqual(r.read(), b"ID3fake-mp3")
+
+
+class TestLiveListen(VaultTest):
+    env = {"BRAIN_STT_URL": AI_URL + "/v1"}
+
+    def test_listen_returns_text_and_saves_nothing(self):
+        b = self.brain
+        before = sorted(p.name for p in self.vault.rglob("*"))
+        r = b.web_api("POST", "listen", {}, {"name": "live.webm", "data": "data:audio/webm;base64,AAAA"})
+        self.assertEqual(r["text"], "Remind me to buy milk tomorrow and call the vet.")
+        self.assertEqual(sorted(p.name for p in self.vault.rglob("*")), before)
+
+    def test_listen_errors_and_ghosts(self):
+        b = self.brain
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "listen", {}, {"data": ""})
+        b.transcribe_bytes = lambda *a, **k: "Thank you."
+        self.assertEqual(b.web_api("POST", "listen", {}, {"data": "AAAA"})["text"], "")
+        b.STT_URL = ""
+        with self.assertRaises(b.ApiError) as cm:
+            b.web_api("POST", "listen", {}, {"data": "AAAA"})
+        self.assertEqual(cm.exception.code, 400)

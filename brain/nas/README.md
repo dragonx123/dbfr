@@ -407,6 +407,27 @@ sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_TTS_URL=http://<kokoro-ip>:88
 Pick the voice with `--set 'BRAIN_TTS_VOICE=af_heart'` (any Kokoro voice or mix, like `af_bella+af_sky`) and the speed with
 `--set 'BRAIN_TTS_SPEED=1.1'`. Kokoro runs on your own computer, so nothing you read out leaves home.
 
+## 🎙 Live mode: talk to Brain Chat
+
+Tap 🎙 next to the chat box and just talk. When you stop (about a second of quiet), your words are written down by your
+own Whisper server, sent to Brain Chat, and the answer is read aloud (with **Read answers aloud** set up), then it
+listens again. Tap the circle to finish talking early or to interrupt the answer; **End live mode** stops it. It ends by
+itself after 2 minutes of silence. Recordings aren't kept.
+
+- **Needs https:** browsers only allow the microphone on an https address, so open the brain's Tailscale https address
+  (not `http://<nas-ip>:8765`). 🎙 shows up once a speech-to-text server is set.
+- **Speech to text on another computer** (a NAS without voice notes, or to keep it fast). In `~/apps/brain-web` on that
+  computer (get the newest `docker-compose.yml` with the `curl` line in "Web search on another computer"):
+  ```bash
+  sudo docker compose --profile voice up -d
+  sudo ufw allow from <nas-ip> to any port 8882 proto tcp
+  ```
+  Then on the NAS (the small English model is quick on a CPU; the first request downloads it):
+  ```bash
+  sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_STT_PC_URL=http://<mini-pc-ip>:8882/v1' --set 'BRAIN_STT_MODEL=Systran/faster-whisper-base.en'
+  ```
+  Voice notes use the same server.
+
 ## Live data and your own APIs (🔌 Connections)
 
 Brain Chat can look things up while it answers. Open **🔌 Connections** in the side menu:

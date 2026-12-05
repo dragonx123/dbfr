@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1225,6 +1225,20 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         p = save_share(body.get("title", ""), body.get("text", ""), body.get("url", ""), body.get("file"), body.get("privacy"),
                        keep=body.get("keep", True) is not False)
         return {"path": rel(p)}
+    if route == "listen" and method == "POST":   # Live mode: what you just said, as text (nothing is saved)
+        if not stt_backends():
+            raise ApiError(400, "Live mode needs a speech-to-text server. See \"Live mode\" in nas/README.md.")
+        import base64
+        data = base64.b64decode(str(body.get("data", "")).split(",", 1)[-1])
+        if not data:
+            raise ApiError(400, "No audio came through.")
+        try:
+            text = transcribe_bytes(data, body.get("name") or "live.webm", timeout=60)
+        except RuntimeError as e:
+            raise ApiError(503, f"Couldn't turn speech into text: {e}")
+        if re.sub(r"[^\w\s.]", "", text).strip(" .").lower() in WHISPER_GHOSTS:
+            text = ""
+        return {"text": text}
     if route == "voice" and method == "POST":
         if not stt_backends():
             raise ApiError(400, "Voice notes need a speech-to-text server (BRAIN_STT_URL). Re-run the installer and turn it on.")
@@ -3875,21 +3889,30 @@ def stt_backends() -> list[str]:
 
 def transcribe(p: Path) -> str:
     """Speech to text with a local Whisper server (OpenAI-compatible /audio/transcriptions)."""
+    return transcribe_bytes(p.read_bytes(), p.name)
+
+
+# What Whisper often "hears" in a quiet or noisy clip: treated as nothing said (Live mode).
+WHISPER_GHOSTS = {"", "you", "thank you", "thanks for watching", "thank you for watching", "bye", "okay", "so",
+                  "please subscribe", "subtitles by the amara.org community"}
+
+
+def transcribe_bytes(data: bytes, name: str, timeout: float = 900) -> str:
     import uuid
     last = None
     for base in stt_backends():
         boundary = "brain" + uuid.uuid4().hex
-        data = p.read_bytes()
+        name = re.sub(r"[^\w.-]", "_", name)[:60] or "audio.webm"
         parts = [f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{STT_MODEL}\r\n".encode(),
                  f"--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n".encode(),
-                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{p.name}\"\r\n"
+                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
                  f"Content-Type: application/octet-stream\r\n\r\n".encode() + data + b"\r\n",
                  f"--{boundary}--\r\n".encode()]
         req = urllib.request.Request(base + "/audio/transcriptions", b"".join(parts),
                                      {"Content-Type": f"multipart/form-data; boundary={boundary}"})
         for attempt in (1, 2):
             try:
-                with urllib.request.urlopen(req, timeout=900) as r:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
                     return (json.loads(r.read()).get("text") or "").strip()
             except urllib.error.HTTPError as e:
                 last = e

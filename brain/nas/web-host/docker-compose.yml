@@ -43,3 +43,16 @@ services:
     volumes:
       - ./reranker:/data                  # the downloaded model
     mem_limit: 1536m
+
+  whisper:                 # optional, port 8882: speech to text for 🎙 Live mode and voice notes
+    # Start it with:  docker compose --profile voice up -d   (models download on first use)
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+    container_name: brain-whisper
+    restart: unless-stopped
+    profiles: ["voice"]
+    network_mode: host
+    environment:
+      - UVICORN_PORT=8882
+    volumes:
+      - ./whisper:/home/ubuntu/.cache/huggingface/hub   # downloaded speech models
+    mem_limit: 1g
