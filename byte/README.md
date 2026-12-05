@@ -13,10 +13,7 @@ mini PC's Kokoro voice server can be reached, he talks too.
 | Stroke or hold him | Purrs with content eyes |
 | Tap the background | Looks that way, ears up |
 | Long-press the background | Dance on/off (tap him while dancing for the next move) |
-| Fish button (bottom-left) | Eats a treat: crunch, crunch, crunch |
-| Scene button (top-right) | Room, park, beach, space |
-| Bow button (bottom-right) | Accessories: bow, party hat, crown, sunglasses, headphones, scarf |
-| Paint button (top-left) | 8 fur colours |
+| Menu button (☰, top-left) | Opens a drop-down menu: Feed, Talk, Dance, Sleep, then Scene, Wear, Fur and Voice (tap these to cycle through the choices). Tap outside the menu to close it |
 | Leave him alone for a minute | Yawns and falls asleep |
 
 Your scene, accessory and fur colour are saved. Serial Monitor (115200) commands include `v` to talk,
@@ -72,7 +69,7 @@ The first start downloads about 2 GB.
 
 **His voice:** a mix of five Kokoro voices (`af_bella+jf_alpha+af_sky+am_puck+am_eric`) at speed 1.5, raised
 2.5 semitones so he sounds like a small creature but stays clear. His second voice is `af_heart`, unchanged.
-Type `g` in the Serial Monitor to switch (it's saved). To change them, see the voice lines in `secrets.h.example`.
+Switch with **Voice** in the menu, or `g` in the Serial Monitor (it's saved). To change them, see the voice lines in `secrets.h.example`.
 Try mixes at `http://<mini-pc-ip>:8880/web`.
 
 ## 3. Adding your own animations
