@@ -1309,8 +1309,8 @@ class TestServer(VaultTest):
             b.http_json = real
         both_off = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1", BRAIN_CHAT_LAPTOP_URL="http://127.0.0.1:9/v1")
         events = list(both_off.chat_stream([{"role": "user", "content": "?", "images": [img]}]))
-        self.assertIn("PC and laptop are off", events[0]["message"])
-        self.assertTrue(any(c["name"] == "Laptop chat" for c in b.doctor()))
+        self.assertIn("PC and mini PC are off", events[0]["message"])
+        self.assertTrue(any(c["name"] == "Mini PC chat" for c in b.doctor()))
 
     def test_read_page_reads_public_pages_only(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)

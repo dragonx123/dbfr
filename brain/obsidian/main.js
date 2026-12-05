@@ -293,9 +293,9 @@ class ChatView extends ItemView {
     let st;
     try { st = await this.plugin.api("GET", "chat/status"); } catch (e) { st = { backends: [], claude: { models: [] } }; }
     const has = n => st.backends.some(b => b.name === n);
-    const opts = [["auto", ["Auto", ["PC", "laptop", "NAS"].filter(n => has(n.toLowerCase())).join(", else ")].filter(Boolean).join(" (") + (st.backends.length ? ")" : "")]];
+    const opts = [["auto", ["Auto", [["pc", "PC"], ["laptop", "mini PC"], ["nas", "NAS"]].filter(([n]) => has(n)).map(([, l]) => l).join(", else ")].filter(Boolean).join(" (") + (st.backends.length ? ")" : "")]];
     const nas = st.backends.find(b => b.name === "nas");
-    for (const [name, icon, label] of [["pc", "🖥", "PC"], ["laptop", "💻", "Laptop"]]) {
+    for (const [name, icon, label] of [["pc", "🖥", "PC"], ["laptop", "💻", "Mini PC"]]) {
       const c = st.backends.find(b => b.name === name); if (!c) continue;
       for (const m of c.models || []) opts.push([name + ":" + m, icon + " " + m.split("/").pop() + (has("pc") && has("laptop") ? " · " + label : "")]);
       if (!(c.models || []).length) opts.push([name, icon + " " + label + (c.up ? "" : " (off)")]);
