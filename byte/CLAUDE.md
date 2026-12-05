@@ -20,7 +20,17 @@ FM8002E amp, built-in speaker and mic.
 - DAC volume is ES8311 register 0x32 (0x00 mute to 0xFF, 0.5 dB steps).
 - Arduino board settings: ESP32S3 Dev Module, USB CDC On Boot Enabled, 16MB flash, OPI PSRAM,
   partition "16M Flash (3MB APP/9.9MB FATFS)".
-- Libraries: Adafruit ILI9341 (+ GFX, BusIO). ESP_I2S, HTTPClient, Preferences come with the ESP32 core 3.x.
+- The display is an IPS panel: it needs colour inversion on (`TFT_INVERSION_ON` / `invertDisplay(true)`).
+- Libraries: TFT_eSPI (settings in `tft_setup/User_Setup.h`, or the LCDWiki data-pack copy). ESP_I2S,
+  HTTPClient, Preferences, WiFi come with the ESP32 core 3.x.
+
+## Sketch (v2 = the user's BytePet v6 + sound)
+- Landscape 320x240 (`setRotation(1)`), everything on a 3-px grid; sprites are 8-bit palette indexes
+  (`pet_sprites.h`, index 0 = transparent), drawn into an 80 KB buffer around Byte and pushed each frame.
+- `art/*.png` are the sources of `pet_sprites.h` (they match it pixel for pixel; the generator isn't in the repo).
+- New animations: `art/anims/` → `tools/png2anim.py` → `byte/extra_anims.h` (optional; the sketch builds
+  without it). They play as the TRICK mood.
+- Sound runs on its own FreeRTOS task (core 0) fed by a queue, so the animation never blocks: `sound()`.
 
 ## Kokoro
 `POST http://<mini-pc>:8880/v1/audio/speech` with JSON `{"model":"kokoro","voice":"af_heart","input":"...",
