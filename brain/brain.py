@@ -51,7 +51,7 @@ SEM_SPREAD = float(os.environ.get("BRAIN_SEM_SPREAD", 0.15))  # "best match": ke
 CHAT_PC_URL = os.environ.get("BRAIN_CHAT_PC_URL", "").rstrip("/")      # e.g. http://192.168.1.50:1234/v1
 CHAT_PC_MODEL = os.environ.get("BRAIN_CHAT_PC_MODEL", "")              # empty = whatever is loaded
 CHAT_PC_KEY = os.environ.get("BRAIN_CHAT_PC_KEY", "")
-CHAT_LAPTOP_URL = os.environ.get("BRAIN_CHAT_LAPTOP_URL", "").rstrip("/")  # a second computer, used when the PC is off
+CHAT_LAPTOP_URL = os.environ.get("BRAIN_CHAT_LAPTOP_URL", "").rstrip("/")  # a second computer (the mini PC), used when the PC is off
 CHAT_LAPTOP_MODEL = os.environ.get("BRAIN_CHAT_LAPTOP_MODEL", "")
 CHAT_LAPTOP_KEY = os.environ.get("BRAIN_CHAT_LAPTOP_KEY", "")
 CHAT_NAS_MODEL = os.environ.get("BRAIN_CHAT_NAS_MODEL", "")            # e.g. qwen3:1.7b (runs in the NAS's Ollama)
@@ -1393,7 +1393,7 @@ def chat_backends() -> list[dict]:
         out.append({"name": "pc", "label": "PC", "url": CHAT_PC_URL, "model": CHAT_PC_MODEL,
                     "key": CHAT_PC_KEY, "tools": True, "budget": 14000, "no_think": False})
     if CHAT_LAPTOP_URL:
-        out.append({"name": "laptop", "label": "Laptop", "url": CHAT_LAPTOP_URL, "model": CHAT_LAPTOP_MODEL,
+        out.append({"name": "laptop", "label": "Mini PC", "url": CHAT_LAPTOP_URL, "model": CHAT_LAPTOP_MODEL,
                     "key": CHAT_LAPTOP_KEY, "tools": True, "budget": 10000, "no_think": False})
     if CHAT_NAS_URL:
         out.append({"name": "nas", "label": "NAS", "url": CHAT_NAS_URL, "model": CHAT_NAS_MODEL,
@@ -1673,7 +1673,7 @@ def vision_backend() -> tuple[dict | None, str]:
         if m:
             return dict(b, model=m, tools=False), ""
     if not on:
-        return None, "the PC and laptop are off" if CHAT_LAPTOP_URL else "the PC is off"
+        return None, "the PC and mini PC are off" if CHAT_LAPTOP_URL else "the PC is off"
     return None, " and ".join(on) + (" has" if len(on) == 1 else " have") + " no picture model"
 
 
@@ -1727,7 +1727,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             chosen, why = vision_backend()
             if not chosen:
                 yield {"type": "error", "message": (f"{pc_model} can't look at pictures. " if pc_model and picked else "")
-                       + f"Pictures need a picture (vision) model on your PC or laptop, and {why}. "
+                       + f"Pictures need a picture (vision) model on your PC or mini PC, and {why}. "
                          "See 'Pictures' in nas/README.md."}
                 return
     else:
@@ -1735,7 +1735,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         if chosen and pc_model and chosen["name"] == want:
             chosen = dict(chosen, model=pc_model)
         elif pc_model and (not chosen or chosen["name"] != want):
-            where = "laptop" if want == "laptop" else "PC"
+            where = "mini PC" if want == "laptop" else "PC"
             yield {"type": "error", "message": f"{pc_model} runs on your {where}, and the {where} is off right now. "
                                                "Pick Auto to use whatever is on."}
             return
@@ -3155,7 +3155,7 @@ def vault_file(path: str) -> Path:
 
 
 def describe_image(p: Path) -> str:
-    """A short description of a picture plus any text in it, from the vision model on the PC or laptop."""
+    """A short description of a picture plus any text in it, from the vision model on the PC or mini PC."""
     import base64
     import mimetypes
     b, why = vision_backend()
@@ -5003,10 +5003,10 @@ def doctor() -> list[dict]:
     if CHAT_LAPTOP_URL:
         b = next(x for x in chat_backends() if x["name"] == "laptop")
         st = backend_status(b, fresh=True)
-        add("Laptop chat", "ok" if st["up"] else "warn",
+        add("Mini PC chat", "ok" if st["up"] else "warn",
             f"{CHAT_LAPTOP_URL} → {st['model']}" if st["up"] else f"{CHAT_LAPTOP_URL}: {st.get('note', 'offline')}",
-            "" if st["up"] else "Normal when the laptop is off or away. If it's on at home: Ollama must listen on the network "
-            "(OLLAMA_HOST=0.0.0.0), port 11434 allowed in the firewall, and the laptop's IP unchanged (reserve it in your router).")
+            "" if st["up"] else "Normal when the mini PC is off. If it's on: Ollama must listen on the network "
+            "(OLLAMA_HOST=0.0.0.0), port 11434 allowed in the firewall, and the mini PC's IP unchanged (reserve it in your router).")
     if os.environ.get("ANTHROPIC_API_KEY"):
         ok, why = claude_ready()
         add("Claude (cloud)", "ok" if ok else "warn",
@@ -5014,7 +5014,7 @@ def doctor() -> list[dict]:
             "" if ok else "The container installs the anthropic package at start; restart it once the NAS is online: sudo docker restart brain-server")
     if VISION_MODEL:
         add("Picture model", "ok", f"{VISION_MODEL} on the PC (used for pictures in Brain Chat and shared photos)"
-            + ("; the laptop uses its own picture model if it doesn't have this one" if CHAT_LAPTOP_URL else ""))
+            + ("; the mini PC uses its own picture model if it doesn't have this one" if CHAT_LAPTOP_URL else ""))
     lc = load_conn()
     if lc["live"]:
         add("Live data", "ok", "weather" + (f" (home: {lc['location']['name']})" if lc["location"] else " (no home set)")

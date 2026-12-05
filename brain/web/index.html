@@ -2362,9 +2362,9 @@ function renderMsgs(scroll = true) {
 // Everything Brain Chat can use: Auto, each chat model on the PC, the NAS model, and Claude (cloud).
 function modelOptions(st) {
   const has = n => st.backends.some(b => b.name === n);
-  const out = [["auto", ["Auto", ["PC", "laptop", "NAS"].filter(n => has(n.toLowerCase())).join(", else ")].filter(Boolean).join(" (") + (st.backends.length ? ")" : "")]];
+  const out = [["auto", ["Auto", [["pc", "PC"], ["laptop", "mini PC"], ["nas", "NAS"]].filter(([n]) => has(n)).map(([, l]) => l).join(", else ")].filter(Boolean).join(" (") + (st.backends.length ? ")" : "")]];
   const nas = st.backends.find(b => b.name === "nas");
-  for (const [name, icon, label] of [["pc", "🖥", "PC"], ["laptop", "💻", "Laptop"]]) {
+  for (const [name, icon, label] of [["pc", "🖥", "PC"], ["laptop", "💻", "Mini PC"]]) {
     const c = st.backends.find(b => b.name === name); if (!c) continue;
     for (const m of c.models || []) out.push([name + ":" + m, icon + " " + m.split("/").pop() + (has("pc") && has("laptop") ? " · " + label : "")]);
     if (!(c.models || []).length) out.push([name, icon + " " + label + (c.up ? "" : " (off)")]);

@@ -3,7 +3,7 @@
 The NAS is the hub: it **stores** the brain, **syncs** it to your devices (Syncthing), **understands** it (meaning search with a small Ollama model), and **serves** it to your AI apps over the network.
 
 ```
-   PC / laptop ──┐                      ┌── AI apps on any device
+   PC / mini PC ─┐                      ┌── AI apps on any device
    phone ────────┼── Syncthing ──▶  NAS  ◀── http://<nas-ip>:8765/mcp
    tablet ───────┘   (local copies)   /volume1/brain
 ```
@@ -39,7 +39,7 @@ Run it again any time. Say **yes** to keep your settings and it only asks about 
 A few rarely used options aren't asked. Add them to the settings file (`sudo nano /volume1/docker/brain/.env`) and run the installer again:
 - `BRAIN_REMINDERS="yes"`: phone reminders and the morning briefing (see below)
 - `BRAIN_WOL_MAC="AA:BB:CC:DD:EE:FF"`: the Wake PC button
-- `BRAIN_CHAT_LAPTOP_URL="http://<laptop-ip>:11434/v1"`: a laptop as a backup computer (see below)
+- `BRAIN_CHAT_LAPTOP_URL="http://<mini-pc-ip>:11434/v1"`: a mini PC (or laptop) as a backup computer (see below)
 - `BRAIN_CHAT_NAS_MODEL="qwen3:1.7b"`: a backup AI on the NAS itself (needs about 6 GB of RAM)
 - `ANTHROPIC_API_KEY="..."`: Claude in Brain Chat
 
@@ -154,12 +154,12 @@ Web app → **Chat**. Ask anything; it searches your notes first, answers word b
 
 ```
 Phone / any browser ──▶ NAS ──▶ PC with 4070 Super   (when the PC is on: fast and smart)
-                             ├─▶ laptop (optional)    (when the PC is off)
+                             ├─▶ mini PC (optional)   (when the PC is off)
                              └─▶ small model on NAS   (when both are off: slower, always there)
 ```
 
-- **Auto** uses the PC when it's reachable, else the laptop, else the NAS. You can pick any one of them, or a single model on it, from the menu.
-- On the PC or laptop it can also *use* your brain: search more, open notes, and save memories when you say "remember that…".
+- **Auto** uses the PC when it's reachable, else the mini PC, else the NAS. You can pick any one of them, or a single model on it, from the menu.
+- On the PC or mini PC it can also *use* your brain: search more, open notes, and save memories when you say "remember that…".
 - **💾 Save** stores the conversation as a note in `notes/chats/`. Saved chats aren't fed back into new chats.
 - Each device keeps its current conversation until you press **+ New chat**.
 
@@ -175,25 +175,20 @@ Then:
 
 The status pills at the top of the chat show 🟢 for whichever is reachable.
 
-### A laptop as a backup computer (optional)
+### A mini PC as a backup computer (optional)
 
-When the PC is off, Brain Chat uses the laptop instead. It answers with tools, web search and pictures just like the PC, and the NAS model stays as the last resort. The laptop's models show up in the menu with 💻.
+When the PC is off, Brain Chat uses the mini PC instead (any always-on small computer works, a laptop too). It answers with tools and web search like the PC, and pictures if its model can see, and the NAS model stays as the last resort. Its models show up in the menu with 💻 **Mini PC**.
 
-For an **MSI GF63 Thin with an RTX 3060 Laptop GPU (6 GB)**, on Windows:
-1. Install **Ollama** from ollama.com.
-2. Pull models that fit in 6 GB. In PowerShell:
-   - `ollama pull qwen3:8b` for chat. It only just fits; if it's slow, use `qwen3:4b`.
-   - `ollama pull gemma3:4b` for pictures. Brain Chat finds it on its own.
-3. Let it listen on your network: Windows Settings → search **"environment variables"** → *Edit environment variables for your account* → **New** → name `OLLAMA_HOST`, value `0.0.0.0`. Quit Ollama from the tray and start it again.
-4. Allow it through the firewall. In PowerShell **as administrator**:
-   `New-NetFirewallRule -DisplayName "Ollama" -Direction Inbound -Protocol TCP -LocalPort 11434 -Action Allow -Profile Private`
-   Your home Wi-Fi must be set to **Private** (Settings → Network → Wi-Fi → your network → Private).
-5. Give the laptop a **fixed IP** in your router (DHCP reservation), like the PC.
-6. On the NAS, add `BRAIN_CHAT_LAPTOP_URL="http://<laptop-ip>:11434/v1"` to the settings file (`sudo nano /volume1/docker/brain/.env`), then re-run the installer and press Enter at both questions.
+For a mini PC with **8 GB of RAM and no graphics card** (e.g. a Lenovo M710q), on Linux:
+1. Install Ollama: `curl -fsSL https://ollama.com/install.sh | sh`
+2. Let it listen on your network: `sudo systemctl edit ollama`, and under `[Service]` add `Environment="OLLAMA_HOST=0.0.0.0"`, `Environment="OLLAMA_MAX_LOADED_MODELS=1"` and `Environment="OLLAMA_CONTEXT_LENGTH=8192"`. Then `sudo systemctl restart ollama`, and open port 11434 in its firewall if it has one.
+3. Pull a model that fits (about 4 GB of RAM while answering): `ollama pull qwen3:4b`, or a newer one that can also read pictures. Check with `ollama show <model>` that its capabilities include `tools` (needed to search your notes; `vision` means it can read pictures too).
+4. Give it a **fixed IP** in your router (DHCP reservation), like the PC.
+5. On the NAS, add `BRAIN_CHAT_LAPTOP_URL="http://<mini-pc-ip>:11434/v1"` to the settings file (`sudo nano /volume1/docker/brain/.env`), then re-run the installer and press Enter at both questions. (The setting keeps its old "laptop" name.)
 
-On **Linux** instead: install Ollama, run `sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"` under `[Service]`, restart it, and open port 11434 in the firewall. LM Studio works too (port 1234, **Serve on Local Network**).
+On **Windows** instead: install Ollama from ollama.com, add the user environment variable `OLLAMA_HOST` = `0.0.0.0`, restart Ollama, and allow port 11434 in the firewall (PowerShell as administrator: `New-NetFirewallRule -DisplayName "Ollama" -Direction Inbound -Protocol TCP -LocalPort 11434 -Action Allow -Profile Private`). LM Studio works too (port 1234, **Serve on Local Network**).
 
-Keep the laptop plugged in when it's answering; on battery the graphics card slows down a lot. It's only used while it's at home on the same network. Wake PC doesn't apply to it: laptops on Wi-Fi can't be woken.
+Without a graphics card it answers at a few words a second, which is fine for notes and quick questions; the PC is faster when it's on. Wake PC doesn't apply to it.
 
 ### The NAS fallback
 
@@ -299,7 +294,7 @@ To set it up: create an API key at console.anthropic.com (usage is billed by Ant
 
 - **In notes:** in Obsidian, paste or drag a picture into a note; it's saved in `attachments/` and syncs everywhere. In the web app, use **📎** while editing, or paste or drag a picture into the text. Notes show their pictures in both.
 - **In Brain Chat:** attach with **📎** (or paste) and ask about it. Photos are shrunk to 1600 px on your device first.
-  - With a **🖥 PC** model selected, pictures go to the **vision model** on your PC (`BRAIN_VISION_MODEL`, asked by the installer). When the PC is off, the laptop answers with that model if it has it, else with any picture model it has (e.g. `gemma3:4b`). Your 12 GB graphics card can't hold the chat model and a vision model at once, so the first picture answer waits a few seconds while Ollama swaps them.
+  - With a **🖥 PC** model selected, pictures go to the **vision model** on your PC (`BRAIN_VISION_MODEL`, asked by the installer). When the PC is off, the mini PC answers with that model if it has it, else with any picture model it has (e.g. `gemma3:4b`). Your 12 GB graphics card can't hold the chat model and a vision model at once, so the first picture answer waits a few seconds while Ollama swaps them.
   - With **☁️ Claude** selected, Claude looks at the picture itself.
 - **Shared photos** (from your phone's share menu) get a short description and any text in them written into the note by the vision model, so you can find them by searching.
 
@@ -378,10 +373,10 @@ Web app → **🎓 Study** (also the 🎓 button on any note, or `?go=study` as 
   And its answer
   ```
   This is the same format as Obsidian's **Spaced Repetition** community plugin, so you can also review in Obsidian if you install it.
-- **✨ Make flashcards:** your own AI (PC, laptop or NAS, never Claude) reads a note, or your notes on a topic, and writes cards. You check and edit them, then they're added under a `## Flashcards` heading in that note.
+- **✨ Make flashcards:** your own AI (PC, mini PC or NAS, never Claude) reads a note, or your notes on a topic, and writes cards. You check and edit them, then they're added under a `## Flashcards` heading in that note.
 - **▶ Review:** cards come back just before you'd forget them (spaced repetition). After each answer press **Again / Hard / Good / Easy** (keys 1–4, space to flip). Up to 20 new cards a session. **All** goes through a whole deck, due or not.
 - **❓ Quiz me:** multiple-choice questions written from a note or a topic. At the end, one tap turns the ones you missed into flashcards.
-- **🎓 Teach mode in Brain Chat:** tap **🎓** next to the message box (web app or Obsidian) and say what you want to learn. The AI acts as a tutor. It asks what you already know, makes a short plan, then teaches one step at a time with an example and a question, and adapts when you get something wrong. At the end it saves flashcards into a new note in `notes/study`, ready in 🎓 Study. It uses your notes when they help, and the web too if 🌐 is on. Saving flashcards needs the PC, laptop or Claude; the small NAS model can teach but can't save them.
+- **🎓 Teach mode in Brain Chat:** tap **🎓** next to the message box (web app or Obsidian) and say what you want to learn. The AI acts as a tutor. It asks what you already know, makes a short plan, then teaches one step at a time with an example and a question, and adapts when you get something wrong. At the end it saves flashcards into a new note in `notes/study`, ready in 🎓 Study. It uses your notes when they help, and the web too if 🌐 is on. Saving flashcards needs the PC, mini PC or Claude; the small NAS model can teach but can't save them.
 - Your progress is kept on the NAS (`.brain/study.json`). It only has numbers, never the card text. The morning briefing tells you how many cards are due.
 
 ## Weekly digest
