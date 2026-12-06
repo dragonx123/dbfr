@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -371,6 +371,7 @@ def db() -> sqlite3.Connection:
     con.execute("CREATE TABLE IF NOT EXISTS links(src TEXT, dst TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS privacy(path TEXT PRIMARY KEY, level INTEGER)")
     con.execute("CREATE INDEX IF NOT EXISTS links_src ON links(src)")
+    con.execute("CREATE TABLE IF NOT EXISTS born(path TEXT PRIMARY KEY, day TEXT)")   # when each note was written (graph timeline)
     con.execute("CREATE TABLE IF NOT EXISTS typed(src TEXT, kind TEXT, dst TEXT)")   # company: [[acme]] in a note's header
     con.execute("CREATE INDEX IF NOT EXISTS typed_src ON typed(src)")
     con.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)")
@@ -410,9 +411,11 @@ def reindex() -> sqlite3.Connection:
     """Incrementally sync the search index with files on disk."""
     con = db()
     known = dict(con.execute("SELECT path, mtime FROM files"))
-    redo = con.execute("SELECT v FROM meta WHERE k='typed_links'").fetchone() is None   # once: read the named links of every note
+    flags = {k for (k,) in con.execute("SELECT k FROM meta WHERE k IN ('typed_links', 'born')")}
+    redo = len(flags) < 2   # once: read every note again (for named links, and for note dates)
     if redo:
         con.execute("INSERT OR REPLACE INTO meta VALUES('typed_links', '1')")
+        con.execute("INSERT OR REPLACE INTO meta VALUES('born', '1')")
     rated = dict(con.execute("SELECT path, level FROM privacy"))
     seen = set()
     for p in all_notes():
@@ -433,9 +436,14 @@ def reindex() -> sqlite3.Connection:
         con.execute("DELETE FROM typed WHERE src=?", (r,))
         con.executemany("INSERT INTO typed VALUES(?,?,?)", [(r, k, d) for k, d in typed_links(text)])
         con.execute("INSERT OR REPLACE INTO privacy VALUES(?,?)", (r, text_level(text, r)))
+        bm = re.search(r"^created:\s*(\d{4}-\d{2}-\d{2})", text, re.M) or re.match(r"(\d{4}-\d{2}-\d{2})", p.name)
+        if bm:   # a date the note states wins; otherwise the first time the brain saw it
+            con.execute("INSERT OR REPLACE INTO born VALUES(?,?)", (r, bm.group(1)))
+        else:
+            con.execute("INSERT OR IGNORE INTO born VALUES(?,?)", (r, dt.date.fromtimestamp(m).isoformat()))
         con.execute("INSERT OR REPLACE INTO files VALUES(?,?)", (r, m))
     for r in set(known) - seen:
-        for table in ("docs", "links", "typed", "privacy"):
+        for table in ("docs", "links", "typed", "privacy", "born"):
             con.execute(f"DELETE FROM {table} WHERE {'src' if table in ('links', 'typed') else 'path'}=?", (r,))
         con.execute("DELETE FROM files WHERE path=?", (r,))
     con.commit()
@@ -965,7 +973,9 @@ def graph(con) -> dict:
     lm = link_map(con)
     auto = {p: set(json.loads(t)) for p, t in con.execute("SELECT path, targets FROM related")}
     lv = levels(con)
-    nodes = [{"id": p, "title": t, "folder": p.split("/")[0] if "/" in p else "", "level": lv.get(p, 0)}
+    born, mtime = dict(con.execute("SELECT path, day FROM born")), dict(con.execute("SELECT path, mtime FROM files"))
+    nodes = [{"id": p, "title": t, "folder": p.split("/")[0] if "/" in p else "", "level": lv.get(p, 0),
+              "born": born.get(p, ""), "edited": int(mtime.get(p, 0))}
              for p, t in con.execute("SELECT path, title FROM docs")]
     edges, seen = [], set()
     for src, dst in con.execute("SELECT src, dst FROM links"):

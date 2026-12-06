@@ -365,6 +365,20 @@ class TestNotes(VaultTest):
         self.assertNotIn("created:", hits[0]["snippet"])  # frontmatter isn't shown in snippets
         self.assertIn(b.rel(p), b.do_recent())
 
+    def test_graph_knows_when_notes_were_written(self):
+        b = self.brain
+        write(self.vault, "notes/old.md", "---\ncreated: 2024-03-05T10:00\n---\n# Old\nSee [[New]].")
+        write(self.vault, "journal/2025-07-01.md", "# Day")
+        write(self.vault, "notes/new.md", "# New")
+        nodes = {n["id"]: n for n in b.graph(b.reindex())["nodes"]}
+        self.assertEqual(nodes["notes/old.md"]["born"], "2024-03-05")          # the date in its header
+        self.assertEqual(nodes["journal/2025-07-01.md"]["born"], "2025-07-01")  # the date in its name
+        self.assertEqual(nodes["notes/new.md"]["born"], b.now().date().isoformat())   # first seen today
+        self.assertGreater(nodes["notes/new.md"]["edited"], 0)
+        (self.vault / "notes/new.md").unlink()
+        self.assertNotIn("notes/new.md", {n["id"] for n in b.graph(b.reindex())["nodes"]})
+        self.assertIsNone(b.db().execute("SELECT 1 FROM born WHERE path='notes/new.md'").fetchone())
+
     def test_paths_cannot_escape_vault(self):
         for bad in ("../x", "../../etc/passwd", ".git/config", ".brain/index"):
             with self.assertRaises(ValueError):

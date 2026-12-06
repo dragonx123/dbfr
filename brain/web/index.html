@@ -199,6 +199,16 @@ textarea.editor:focus { border-color: var(--accent); }
 .g-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; padding: 4px; gap: 2px; z-index: 2; }
 .g-zoom button { width: 36px; height: 36px; border: 0; background: transparent; border-radius: 10px; font-size: 18px; line-height: 1; color: var(--text); display: grid; place-items: center; }
 .g-zoom button:hover { background: var(--panel-2); }
+.g-zoom button.on { color: var(--accent); }
+.gwrap.galaxy { background: #05060f; }
+.gwrap.galaxy canvas { cursor: grab; }
+.gwrap.galaxy .g-stats { color: #8d93ad; bottom: 66px; }
+.g-time { position: absolute; left: 12px; bottom: 12px; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; width: min(480px, calc(100% - 430px)); min-width: 280px; }
+.g-time button { width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--panel-2); color: var(--text); font-size: 13px; flex: none; }
+.g-time input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.g-time span { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 118px; text-align: right; }
+@media (max-width: 760px) { .g-time { right: 64px; width: auto; min-width: 0; } .g-time span { min-width: 0; }
+  .gwrap:has(.g-card:not([hidden])) .g-time { display: none !important; } }
 .g-stats { position: absolute; left: 14px; bottom: 14px; font-size: 12px; color: var(--muted); pointer-events: none; font-variant-numeric: tabular-nums; z-index: 1; }
 .g-card { position: absolute; right: 64px; bottom: 12px; width: 320px; padding: 14px 16px; z-index: 3; animation: gIn .18s ease-out; }
 @keyframes gIn { from { opacity: 0; transform: translateY(8px) scale(.98); } }
@@ -1535,6 +1545,401 @@ function createGraph(canvas, data, opts = {}) {
   };
 }
 
+/* 🌌 Galaxy: the same notes and links in 3D, as glowing stars in space. Topics get a soft nebula,
+   links are faint light trails, and the selected note's links carry pulses of light outwards.
+   Drag to orbit, scroll or pinch to zoom, shift-drag (or right-drag) to pan, click a star to fly to it.
+   Same controls object as createGraph, so the Graph page can switch between the two. */
+const GALAXY_F = { inbox: "#e2a54e", notes: "#9d8df5", memory: "#4fc1bb", journal: "#e07b9d", other: "#9aa0a8" };
+function createGalaxy(canvas, data, opts = {}) {
+  const ctx = canvas.getContext("2d");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const folderList = [...new Set(data.nodes.map(n => n.folder || "other"))];
+  const byId = new Map();
+  const nodes = data.nodes.map(n => {   // start each folder in its own part of the sphere; stable between visits
+    const a = folderList.indexOf(n.folder || "other") / Math.max(1, folderList.length) * Math.PI * 2;
+    const u = seeded(n.id) * 2 - 1, v = seeded(n.id + "y") * Math.PI * 2, w = seeded(n.id + "z");
+    const o = { ...n, x: Math.cos(a) * 150 + Math.sqrt(1 - u * u) * Math.cos(v) * 120 * w, y: u * 120 * w,
+                z: Math.sin(a) * 150 + Math.sqrt(1 - u * u) * Math.sin(v) * 120 * w, vx: 0, vy: 0, vz: 0, deg: 0, r: 5, hl: 0, tw: seeded(n.id + "t") * 7, on: 1 };
+    const days = n.edited ? (Date.now() / 1000 - n.edited) / 86400 : 60;   // ✨ recently edited notes shine a little brighter
+    o.fresh = days < 3 ? 1.35 : days < 14 ? 1.15 : days < 90 ? 1 : days < 365 ? .8 : .65;
+    byId.set(n.id, o); return o;
+  });
+  const allEdges = data.edges.map(e => ({ s: byId.get(e.s), t: byId.get(e.t), auto: e.auto })).filter(e => e.s && e.t);
+  const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: null, color: "topic", spin: !calm, ...(opts.state || {}) };
+  let until = null;   // timeline: only notes written by this day are shown
+  const meteors = []; let nextMeteor = performance.now() + 2500;
+  let edges = [], visible = [], adj = new Map(), alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0;
+  const cam = { tx: 0, ty: 0, tz: 0, yaw: .6, pitch: .32, dist: 600 }; let tween = null, W = 0, H = 0, dpr = 1, F = 600, CY = 0;
+  let lastTouch = -1e9, t0 = performance.now();
+
+  // a starfield far away: directions only, so it turns with you but never gets closer
+  const STAR_COLS = ["#dfe6ff", "#dfe6ff", "#dfe6ff", "#bcd0ff", "#ffe9c7", "#ffd2b0"];
+  let seed = 20261206;
+  const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const stars = Array.from({ length: 2600 }, (_, i) => {
+    let x, y, z;
+    if (i < 1100) {   // a faint Milky Way: stars bunched along one tilted band of the sky
+      const v = rnd() * Math.PI * 2, lat = (rnd() + rnd() + rnd() - 1.5) * .3;
+      x = Math.cos(lat) * Math.cos(v); y = Math.sin(lat); z = Math.cos(lat) * Math.sin(v);
+      [y, z] = [y * .82 - z * .57, y * .57 + z * .82];
+    } else { const u = rnd() * 2 - 1, v = rnd() * Math.PI * 2, q = Math.sqrt(1 - u * u); x = q * Math.cos(v); y = u; z = q * Math.sin(v); }
+    const r = rnd();
+    return { x, y, z, b: .3 + rnd() * .6, s: r < .03 ? 2.2 : r < .25 ? 1.6 : 1.1, glow: r < .012, c: STAR_COLS[Math.floor(rnd() * STAR_COLS.length)], tw: rnd() * 9 };
+  });
+  // a few far-away planets, lit from one side; they turn with the sky
+  const planets = [
+    { dir: [-.55, .32, -.77], size: .05, col: [196, 132, 92], ring: false },
+    { dir: [.7, -.18, .69], size: .065, col: [92, 128, 178], ring: true },
+    { dir: [.12, .55, .83], size: .026, col: [170, 150, 200], ring: false },
+  ].map(p => { const l = Math.hypot(...p.dir); return { ...p, x: p.dir[0] / l, y: p.dir[1] / l, z: p.dir[2] / l }; });
+  // one pre-drawn glow per colour (much faster than gradients every frame)
+  const sprites = new Map();
+  const sprite = col => {
+    if (sprites.has(col)) return sprites.get(col);
+    const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d");
+    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, "rgba(255,255,255,.8)"); gr.addColorStop(.08, col); gr.addColorStop(.25, col + "44"); gr.addColorStop(.55, col + "0c"); gr.addColorStop(1, col + "00");
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64); sprites.set(col, c); return c;
+  };
+  const colorOf = n => st.color === "topic" ? (n.topic >= 0 && n.topic < 8 ? TOPIC_DARK[n.topic] : GALAXY_F.other) : GALAXY_F[fkey(n.folder)];
+
+  function rebuild(reheat = true) {
+    const ok = n => !st.hidden.has(n.folder || "other") && (st.showPrivate || n.level !== 2);
+    edges = allEdges.filter(e => (st.showAuto || !e.auto) && ok(e.s) && ok(e.t));
+    adj = new Map(); nodes.forEach(n => n.deg = 0);
+    const link = (a, b) => (adj.get(a) || adj.set(a, new Set()).get(a)).add(b);
+    edges.forEach(e => { e.s.deg++; e.t.deg++; link(e.s, e.t); link(e.t, e.s); });
+    visible = nodes.filter(n => ok(n) && (st.showOrphans || n.deg > 0 || n === selected));
+    if (st.local && byId.get(st.local.id)) {
+      const keep = new Set([byId.get(st.local.id)]); let ring = [...keep];
+      for (let d = 0; d < (st.local.depth || 1); d++) { const next = []; ring.forEach(n => (adj.get(n) || []).forEach(m => { if (!keep.has(m)) { keep.add(m); next.push(m); } })); ring = next; }
+      visible = visible.filter(n => keep.has(n)); edges = edges.filter(e => keep.has(e.s) && keep.has(e.t));
+    }
+    findTopics(visible, adj);
+    visible.forEach(n => n.r = 3.5 + Math.min(11, Math.sqrt(n.deg) * 2.4));
+    if (selected && !visible.includes(selected)) select(null);
+    if (reheat) alpha = Math.max(alpha, .8);
+    opts.onStats?.(visible.length, edges.length);
+    kick();
+  }
+
+  // ---- 3D physics: repulsion between nearby stars (grid), springs on links, a gentle pull to the middle
+  function tick() {
+    if (visible.length <= 900) {   // small enough to let every pair push apart: rounder, calmer shapes
+      for (let i = 0; i < visible.length; i++) for (let j = i + 1; j < visible.length; j++) {
+        const n = visible[i], m = visible[j], x = n.x - m.x, y = n.y - m.y, z = n.z - m.z, d2 = x * x + y * y + z * z + 1;
+        const d = Math.sqrt(d2), f = 4200 / d2 * alpha, fx = x / d * f, fy = y / d * f, fz = z / d * f;
+        n.vx += fx; n.vy += fy; n.vz += fz; m.vx -= fx; m.vy -= fy; m.vz -= fz;
+      }
+    } else repelGrid();
+    springs();
+  }
+  function repelGrid() {
+    const cell = 240, grid = new Map(), key = (a, b, c) => a + "," + b + "," + c;
+    for (const n of visible) { const k = key(Math.floor(n.x / cell), Math.floor(n.y / cell), Math.floor(n.z / cell)); (grid.get(k) || grid.set(k, []).get(k)).push(n); }
+    for (const n of visible) {
+      const gx = Math.floor(n.x / cell), gy = Math.floor(n.y / cell), gz = Math.floor(n.z / cell);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const b = grid.get(key(gx + dx, gy + dy, gz + dz)); if (!b) continue;
+        for (const m of b) {
+          if (m === n) continue;
+          const x = n.x - m.x, y = n.y - m.y, z = n.z - m.z, d2 = x * x + y * y + z * z + .01; if (d2 > 57600) continue;
+          const d = Math.sqrt(d2), f = 5200 / d2 * alpha; n.vx += x / d * f; n.vy += y / d * f; n.vz += z / d * f;
+        }
+      }
+    }
+  }
+  function springs() {
+    for (const e of edges) {
+      const x = e.t.x - e.s.x, y = e.t.y - e.s.y, z = e.t.z - e.s.z, d = Math.sqrt(x * x + y * y + z * z) || 1, f = (d - (e.auto ? 80 : 64)) * .04 * alpha;
+      e.s.vx += x / d * f; e.s.vy += y / d * f; e.s.vz += z / d * f; e.t.vx -= x / d * f; e.t.vy -= y / d * f; e.t.vz -= z / d * f;
+    }
+    for (const n of visible) {
+      n.vx -= n.x * .012 * alpha; n.vy -= n.y * .012 * alpha; n.vz -= n.z * .012 * alpha;
+      n.vx *= .55; n.vy *= .55; n.vz *= .55; n.x += n.vx; n.y += n.vy; n.z += n.vz;
+    }
+    alpha *= .985; if (alpha < .004) alpha = 0;
+  }
+
+  // ---- camera: orbit around a target point
+  let cy_ = 1, sy_ = 0, cp_ = 1, sp_ = 0;
+  function project(x, y, z, o) {
+    const dx = x - cam.tx, dy = y - cam.ty, dz = z - cam.tz;
+    const x1 = dx * cy_ - dz * sy_, z1 = dx * sy_ + dz * cy_, y2 = dy * cp_ - z1 * sp_, z2 = dy * sp_ + z1 * cp_;
+    const depth = cam.dist - z2; o.d = depth;
+    if (depth < 8) { o.vis = false; return o; }
+    const s = F / depth; o.s = s; o.x = W / 2 + x1 * s; o.y = CY - y2 * s; o.vis = true; return o;
+  }
+  const ease = t => 1 - Math.pow(1 - t, 3);
+  function flyTo(tx, ty, tz, dist, ms = 700) { tween = { from: { ...cam }, to: { tx, ty, tz, dist }, t0: performance.now(), ms }; kick(); }
+  function fit(animate = true) {
+    if (!visible.length || !W) return;
+    let cx = 0, cy = 0, cz = 0; for (const n of visible) { cx += n.x; cy += n.y; cz += n.z; }
+    cx /= visible.length; cy /= visible.length; cz /= visible.length;
+    const ds = visible.map(n => Math.hypot(n.x - cx, n.y - cy, n.z - cz) + n.r).sort((a, b) => a - b);
+    const R = Math.max(40, ds[Math.floor((ds.length - 1) * .9)]);   // frame most stars; a few stragglers may sit at the edge
+    const top = opts.topSpace?.() || 0, half = Math.max(80, Math.min(W, H - top) / 2 - 30);
+    const dist = Math.min(6000, R * F / half + R * .3);
+    if (animate) flyTo(cx, cy, cz, dist); else Object.assign(cam, { tx: cx, ty: cy, tz: cz, dist });
+  }
+
+  function resize() {
+    const r = canvas.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = r.width; H = r.height; F = Math.max(W, H) * .75; CY = (H + (opts.topSpace?.() || 0)) / 2;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); kick();
+  }
+  const P = new Map(), proj = n => P.get(n) || P.set(n, {}).get(n);
+  const near = () => { const f = hover || selected; return f ? adj.get(f) || new Set() : null; };
+
+  function draw(now) {
+    const time = (now - t0) / 1000;
+    cy_ = Math.cos(cam.yaw); sy_ = Math.sin(cam.yaw); cp_ = Math.cos(cam.pitch); sp_ = Math.sin(cam.pitch);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+    const bg = ctx.createRadialGradient(W * .5, H * .55, 0, W * .5, H * .55, Math.max(W, H) * .8);
+    bg.addColorStop(0, "#0d0f22"); bg.addColorStop(.55, "#07081a"); bg.addColorStop(1, "#030409");
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // far stars and planets: directions only, so they turn with you but never get closer
+    const sky = (x, y, z, o) => {
+      const x1 = x * cy_ - z * sy_, z1 = x * sy_ + z * cy_, y2 = y * cp_ - z1 * sp_, z2 = y * sp_ + z1 * cp_;
+      if (z2 > -.05) return null;
+      const k = F / -z2 * .45; o.x = W / 2 + x1 * k; o.y = CY - y2 * k; o.k = k; return o;   // a wide lens: plenty of sky in view
+    };
+    const sp = {};
+    for (const s of stars) {
+      if (!sky(s.x, s.y, s.z, sp) || sp.x < -4 || sp.y < -4 || sp.x > W + 4 || sp.y > H + 4) continue;
+      const a = s.b * (calm ? .75 : .6 + .4 * Math.sin(time * 1.1 + s.tw));
+      if (s.glow) { ctx.globalAlpha = a * .5; ctx.drawImage(sprite(s.c), sp.x - 7, sp.y - 7, 14, 14); }
+      ctx.globalAlpha = a; ctx.fillStyle = s.c; ctx.fillRect(sp.x - s.s / 2, sp.y - s.s / 2, s.s, s.s);
+    }
+    for (const pl of planets) {
+      if (!sky(pl.x, pl.y, pl.z, sp)) continue;
+      const r = pl.size * sp.k * 1.6; if (sp.x < -r * 3 || sp.y < -r * 3 || sp.x > W + r * 3 || sp.y > H + r * 3) continue;
+      const [cr, cg, cb] = pl.col, lit = (f, a) => `rgba(${Math.round(cr * f)},${Math.round(cg * f)},${Math.round(cb * f)},${a})`;
+      ctx.globalAlpha = .75;
+      const halo = ctx.createRadialGradient(sp.x, sp.y, r * .9, sp.x, sp.y, r * 1.5);
+      halo.addColorStop(0, lit(1, .18)); halo.addColorStop(1, lit(1, 0));
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(sp.x, sp.y, r * 1.5, 0, 7); ctx.fill();
+      const body = ctx.createRadialGradient(sp.x - r * .45, sp.y - r * .45, r * .1, sp.x, sp.y, r);   // sunlight from the upper left
+      body.addColorStop(0, lit(1.05, 1)); body.addColorStop(.55, lit(.55, 1)); body.addColorStop(1, lit(.12, 1));
+      ctx.fillStyle = body; ctx.beginPath(); ctx.arc(sp.x, sp.y, r, 0, 7); ctx.fill();
+      if (pl.ring) {
+        ctx.save(); ctx.translate(sp.x, sp.y); ctx.rotate(-.35); ctx.scale(1, .28);
+        ctx.strokeStyle = lit(1.1, .45); ctx.lineWidth = r * .16; ctx.beginPath(); ctx.arc(0, 0, r * 1.75, Math.PI * 1.02, Math.PI * 1.98, true); ctx.stroke();   // front half of the ring
+        ctx.restore();
+      }
+    }
+    // shooting stars, now and then
+    ctx.lineCap = "round";
+    for (let i = meteors.length - 1; i >= 0; i--) {
+      const m = meteors[i], t = (now - m.t0) / m.ms;
+      if (t >= 1) { meteors.splice(i, 1); continue; }
+      const hx = m.x + m.dx * t, hy = m.y + m.dy * t, tl = Math.min(t, .35) / .35;
+      const tx = hx - m.dx * .3 * tl, ty = hy - m.dy * .3 * tl, a = Math.sin(t * Math.PI) * .8;
+      const g = ctx.createLinearGradient(tx, ty, hx, hy); g.addColorStop(0, "rgba(220,230,255,0)"); g.addColorStop(1, `rgba(235,240,255,${a})`);
+      ctx.globalAlpha = 1; ctx.strokeStyle = g; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(hx, hy); ctx.stroke();
+      ctx.globalAlpha = a * .7; ctx.drawImage(sprite("#e6ecff"), hx - 5, hy - 5, 10, 10);
+    }
+    ctx.globalAlpha = 1;
+    if (!visible.length) {
+      ctx.fillStyle = "#9aa0b8"; ctx.font = "14px system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("Nothing to show with these filters", W / 2, H / 2); return;
+    }
+    for (const n of visible) project(n.x, n.y, n.z, proj(n));
+    const focus = hover || selected, nb = near();
+    ctx.globalCompositeOperation = "lighter";
+    // nebulae: a soft cloud of colour around each topic
+    if (st.color === "topic") {
+      const groups = new Map();
+      for (const n of visible) if (n.topic >= 0 && n.topic < 8 && n.on > .5) { const g = groups.get(n.topic) || groups.set(n.topic, { x: 0, y: 0, z: 0, c: 0, list: [] }).get(n.topic); g.x += n.x; g.y += n.y; g.z += n.z; g.c++; g.list.push(n); }
+      for (const [t, g] of groups) {
+        const cx = g.x / g.c, cy = g.y / g.c, cz = g.z / g.c; let R = 30;
+        for (const n of g.list) R = Math.max(R, Math.hypot(n.x - cx, n.y - cy, n.z - cz));
+        const p = project(cx, cy, cz, {}); if (!p.vis) continue;
+        const rad = (R * 1.35 + 40) * p.s; if (rad < 4) continue;
+        const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad), col = TOPIC_DARK[t];
+        gr.addColorStop(0, col + "1c"); gr.addColorStop(.5, col + "0a"); gr.addColorStop(1, col + "00");
+        ctx.globalAlpha = 1 - dim * .6; ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 7); ctx.fill();
+      }
+    }
+    // links: light trails that fade into the distance
+    ctx.lineCap = "round";
+    for (const e of edges) {
+      const a = proj(e.s), b = proj(e.t), born = Math.min(e.s.on, e.t.on); if (!a.vis || !b.vis || born < .02) continue;
+      const hot = focus && (e.s === focus || e.t === focus);
+      const fade = Math.min(1, 900 / ((a.d + b.d) / 2));
+      const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y); g.addColorStop(0, colorOf(e.s)); g.addColorStop(1, colorOf(e.t));
+      ctx.strokeStyle = g; ctx.lineWidth = hot ? 1.8 : (e.auto ? .7 : 1.1);
+      ctx.globalAlpha = (hot ? .4 : fade * (e.auto ? .2 : .32) * (1 - dim * .8)) * born;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      if (hot) {   // pulses of light travelling away from the focused star
+        const from = e.s === focus ? a : b, to = e.s === focus ? b : a;
+        for (let i = 0; i < 3; i++) {
+          const t = calm ? (i + 1) / 4 : (time * .45 + i / 3 + seeded(e.s.id + e.t.id)) % 1;
+          const x = from.x + (to.x - from.x) * t, y = from.y + (to.y - from.y) * t, sz = 10 * Math.max(.5, Math.min(1.6, (from.s + to.s) / 2));
+          ctx.globalAlpha = Math.sin(t * Math.PI) * .6; ctx.drawImage(sprite(colorOf(focus)), x - sz / 2, y - sz / 2, sz, sz);
+        }
+      }
+    }
+    // stars, far ones first
+    const order = visible.slice().sort((p, q) => proj(q).d - proj(p).d);
+    for (const n of order) {
+      const p = proj(n); if (!p.vis || n.on < .02) continue;
+      const col = colorOf(n), lit = focus && (n === focus || nb.has(n)), fade = Math.min(1, 1100 / p.d);
+      const a = (1 - dim * (1 - n.hl) * .85) * (.35 + .65 * fade), twinkle = calm ? 1 : .9 + .1 * Math.sin(time * 2 + n.tw);
+      const grow = n.on < 1 ? 1 + (1 - n.on) * n.on * 2.4 : 1;   // a new star flares as it appears
+      const size = Math.max(3, n.r * p.s * (n === focus ? 8.5 : 7) * twinkle * (n.fresh > 1 ? 1 + (n.fresh - 1) * .6 : 1) * (.3 + .7 * n.on) * grow);
+      ctx.globalAlpha = Math.min(1, a * .8 * Math.min(1.2, n.fresh)) * n.on; ctx.drawImage(sprite(col), p.x - size / 2, p.y - size / 2, size, size);
+      if (n === focus || n === selected) {
+        ctx.globalAlpha = .55; ctx.drawImage(sprite("#ffffff"), p.x - size * .2, p.y - size * .2, size * .4, size * .4);
+      }
+      n._lit = lit;
+    }
+    // rings: selected, 🔒 private (solid) and 🏠 local-AI (dotted)
+    ctx.globalCompositeOperation = "source-over";
+    for (const n of visible) {
+      const p = proj(n); if (!p.vis || n.on < .5) continue;
+      const rr = Math.max(4, n.r * p.s * 1.25);
+      if (n.level && (1 - dim * (1 - n.hl)) > .5) {
+        ctx.beginPath(); ctx.arc(p.x, p.y, rr + 3, 0, 7); ctx.strokeStyle = "rgba(230,232,245,.45)"; ctx.lineWidth = 1;
+        ctx.setLineDash(n.level === 1 ? [2, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (n === selected) { ctx.beginPath(); ctx.arc(p.x, p.y, rr + 7, 0, 7); ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
+    // labels: focused star and its neighbours, then hubs and near stars; never overlapping
+    const degs = visible.map(n => n.deg).sort((a, b) => b - a), hubDeg = Math.max(3, degs[Math.floor(degs.length * .15)] || 3);
+    const cand = [];
+    for (const n of visible) {
+      const p = proj(n); if (!p.vis || n.on < .5 || p.x < -50 || p.x > W + 50 || p.y < 0 || p.y > H) continue;
+      let pri, la;
+      if (n === focus) { pri = 4; la = 1; }
+      else if (n._lit) { pri = 3; la = 1; }
+      else if (focus) continue;
+      else { const big = n.r * p.s; pri = n.deg >= hubDeg ? 2 : 1; la = Math.max(0, Math.min(1, (n.deg >= hubDeg ? big - 2 : big - 5) / 3)); }
+      if (la > .05) cand.push([pri, n.r * p.s, n, la]);
+    }
+    cand.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+    ctx.font = `500 12px system-ui, -apple-system, "Segoe UI", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    const placed = [];
+    for (const [pri, , n, la] of cand.slice(0, 120)) {
+      const p = proj(n), t = n.title.length > 30 ? n.title.slice(0, 28) + "…" : n.title;
+      const y = p.y + Math.max(4, n.r * p.s * 1.3) + 3, w = ctx.measureText(t).width + 8, box = [p.x - w / 2, y - 1, p.x + w / 2, y + 16];
+      if (pri < 4 && placed.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+      placed.push(box);
+      ctx.globalAlpha = la * (1 - dim * (1 - n.hl) * .9); ctx.shadowColor = "rgba(0,0,0,.9)"; ctx.shadowBlur = 6;
+      ctx.fillStyle = n === focus ? "#ffffff" : "#d4d8ea"; ctx.fillText(t, p.x, y); ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function frame(now) {
+    raf = 0; if (!running) return;
+    let busy = false;
+    if (alpha > 0) { tick(); busy = true; }
+    if (tween) {
+      const t = Math.min(1, (now - tween.t0) / tween.ms), e = ease(t);
+      for (const k of ["tx", "ty", "tz", "dist"]) cam[k] = tween.from[k] + (tween.to[k] - tween.from[k]) * e;
+      if (t >= 1) tween = null; busy = true;
+    }
+    if (st.spin && !calm && !drag && !pinch && now - lastTouch > 6000) { cam.yaw += .0012; busy = true; }
+    for (const n of visible) {
+      const want = until && n.born && n.born > until ? 0 : 1;
+      if (n.on !== want) { n.on += (want - n.on) * .12; if (Math.abs(want - n.on) < .01) n.on = want; busy = true; }
+    }
+    if (!calm && now > nextMeteor) {
+      nextMeteor = now + 4000 + Math.random() * 9000;
+      const ang = Math.PI * (.15 + Math.random() * .2) * (Math.random() < .5 ? 1 : -1) + (Math.random() < .5 ? 0 : Math.PI);
+      const len = Math.max(W, H) * (.25 + Math.random() * .2);
+      meteors.push({ x: Math.random() * W, y: Math.random() * H * .6, dx: Math.cos(ang) * len, dy: Math.abs(Math.sin(ang)) * len, t0: now, ms: 900 + Math.random() * 600 });
+    }
+    const focus = hover || selected, nb = near(), want = focus ? 1 : 0;
+    dim += (want - dim) * .15; if (Math.abs(want - dim) > .01) busy = true; else dim = want;
+    for (const n of visible) {
+      const h = focus && (n === focus || nb.has(n)) ? 1 : 0;
+      if (n.hl !== h) { n.hl += (h - n.hl) * .2; if (Math.abs(h - n.hl) < .01) n.hl = h; else busy = true; }
+    }
+    if (!calm) busy = true;   // stars twinkle and pulses flow; paused by the browser when the tab is hidden
+    draw(now);
+    if (busy) kick();
+  }
+  function kick() { if (!raf && running) raf = requestAnimationFrame(frame); }
+
+  // ---- interaction
+  function hit(x, y) {
+    let best = null, bd = Infinity;
+    for (const n of visible) {
+      const p = proj(n); if (!p.vis || n.on < .5) continue;
+      const d = Math.hypot(p.x - x, p.y - y), r = Math.max(9, n.r * p.s * 1.6);
+      if (d < r && p.d < bd) { bd = p.d; best = n; }   // the nearest star wins
+    }
+    return best;
+  }
+  function select(n, fly = false) {
+    selected = n; lastTouch = performance.now();
+    if (n && fly) flyTo(n.x, n.y, n.z, Math.min(cam.dist, 320));
+    opts.onSelect?.(n); kick();
+  }
+  const pts = new Map(); let drag = null, pinch = null, moved = false, lastTap = { t: 0, n: null };
+  canvas.oncontextmenu = e => e.preventDefault();
+  canvas.onpointerdown = e => {
+    canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); moved = false; tween = null; lastTouch = performance.now();
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), dist: cam.dist }; drag = null; return; }
+    drag = { x: e.offsetX, y: e.offsetY, x0: e.offsetX, y0: e.offsetY, pan: e.shiftKey || e.button === 2, node: hit(e.offsetX, e.offsetY) };
+    canvas.style.cursor = "grabbing";
+  };
+  canvas.onpointermove = e => {
+    if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; cam.dist = Math.max(40, Math.min(8000, pinch.dist * pinch.d / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)))); moved = true; lastTouch = performance.now(); kick(); return; }
+    if (drag) {
+      if (Math.hypot(e.offsetX - drag.x0, e.offsetY - drag.y0) > 4) moved = true;
+      const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y; drag.x = e.offsetX; drag.y = e.offsetY;
+      if (moved) {
+        lastTouch = performance.now();
+        if (drag.pan) {   // move the target along the screen's right and up directions
+          const k = cam.dist / F;
+          cam.tx += (-dx * Math.cos(cam.yaw) + dy * -Math.sin(cam.pitch) * Math.sin(cam.yaw)) * k;
+          cam.ty += (dy * Math.cos(cam.pitch)) * k;
+          cam.tz += (dx * Math.sin(cam.yaw) + dy * -Math.sin(cam.pitch) * Math.cos(cam.yaw)) * k;
+        } else { cam.yaw -= dx * .006; cam.pitch = Math.max(-1.35, Math.min(1.35, cam.pitch + dy * .006)); }
+        kick(); return;
+      }
+    }
+    const n = hit(e.offsetX, e.offsetY);
+    if (n !== hover) { hover = n; canvas.style.cursor = n ? "pointer" : "grab"; kick(); }
+  };
+  canvas.onpointerup = e => {
+    pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
+    if (drag && !moved) {
+      const n = drag.node || null, now = performance.now();
+      if (n && lastTap.n === n && now - lastTap.t < 320) opts.onOpen?.(n);
+      else select(n, !!n);
+      lastTap = { t: now, n };
+    }
+    drag = null; canvas.style.cursor = hover ? "pointer" : "grab";
+  };
+  canvas.onpointerleave = () => { if (hover) { hover = null; kick(); } };
+  canvas.onwheel = e => { e.preventDefault(); tween = null; lastTouch = performance.now(); cam.dist = Math.max(40, Math.min(8000, cam.dist * Math.exp(e.deltaY * .0014))); kick(); };
+  const onKey = e => { if (e.key === "Escape" && selected) select(null); };
+  window.addEventListener("keydown", onKey);
+  const ro = new ResizeObserver(() => { resize(); }); ro.observe(canvas);
+
+  rebuild(); resize();
+  for (let i = 0; i < 300 && visible.length < 2500; i++) tick();
+  fit(false); cam.dist *= 1.6; fit(true);   // a gentle fly-in
+  if (opts.focus && byId.get(opts.focus)) select(byId.get(opts.focus), true);
+  kick();
+
+  return {
+    stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); canvas.oncontextmenu = null; },
+    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color" && k !== "spin")); },
+    state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
+    zoom(f) { tween = null; lastTouch = performance.now(); cam.dist = Math.max(40, Math.min(8000, cam.dist / f)); kick(); },
+    days: () => [...new Set(nodes.map(n => n.born).filter(Boolean))].sort(),
+    until(day) { until = day || null; if (selected && until && selected.born > until) select(null); kick(); },
+    find(q) { q = q.trim().toLowerCase(); return q ? visible.filter(n => n.title.toLowerCase().includes(q)).sort((a, b) => b.deg - a.deg).slice(0, 8) : []; },
+    folders: folderList, count: f => nodes.filter(n => (n.folder || "other") === f).length,
+  };
+}
+
 async function showGraph(focus) {
   S.view = "graph"; S.current = null; setRight(false); renderSidebar();
   $("#content").innerHTML = `<div class="gwrap">
@@ -1543,19 +1948,61 @@ async function showGraph(focus) {
       <div class="glass g-find">${ICON.search}<input id="gFind" placeholder="Find a note…" autocomplete="off" aria-label="Find a note"><div class="glass g-results" id="gResults"></div></div>
       <div class="glass g-filters" id="gFilters"></div>
     </div>
-    <div class="glass g-zoom"><button id="gIn" title="Zoom in">+</button><button id="gOut" title="Zoom out">−</button><button id="gFit" title="Show everything">⤢</button></div>
+    <div class="glass g-zoom"><button id="gIn" title="Zoom in">+</button><button id="gOut" title="Zoom out">−</button><button id="gFit" title="Show everything">⤢</button><button id="gSpin" title="Slowly orbit" style="display:none">⟳</button></div>
     <div class="g-stats" id="gStats"></div>
+    <div class="glass g-time" id="gTime" style="display:none"><button id="gPlay" title="Watch your brain grow">▶</button><input type="range" id="gDay" min="0" max="0" value="0" aria-label="Show notes written up to this day"><span id="gDayLbl"></span></div>
     <div class="glass g-card" id="gCard" hidden></div>
   </div>`;
   let data; try { data = await graphData(true); } catch { return; }
   if (S.view !== "graph") return;
   if (S.graph) S.graph.stop();
   const saved = JSON.parse(store.get("brain.gstate") || "{}");
-  const state = { showAuto: saved.showAuto ?? true, showOrphans: saved.showOrphans ?? true, showPrivate: saved.showPrivate ?? true, hidden: new Set(saved.hidden || []), color: saved.color || "topic" };
+  const state = { showAuto: saved.showAuto ?? true, showOrphans: saved.showOrphans ?? true, showPrivate: saved.showPrivate ?? true, hidden: new Set(saved.hidden || []), color: saved.color || "topic",
+                  three: !!saved.three, spin: saved.spin ?? true };
   const persist = () => store.set("brain.gstate", JSON.stringify({ ...g.state, hidden: [...g.state.hidden], local: undefined }));
   const card = $("#gCard");
   let g = null;  // assigned below; callbacks may run while it's being created
-  g = S.graph = createGraph($("#graph"), data, {
+  const make = (st, at) => {   // 2D map or 🌌 3D galaxy: same data, filters and card
+    if (g) g.stop();
+    card.hidden = true;
+    const old = $("#graph"), fresh = old.cloneNode(false); old.replaceWith(fresh);   // a 2D and a 3D canvas can't share one context
+    $(".gwrap").classList.toggle("galaxy", !!st.three);
+    $("#gSpin").style.display = st.three ? "" : "none";
+    g = S.graph = (st.three ? createGalaxy : createGraph)(fresh, data, graphOpts(st, at));
+    timeBar();
+  };
+  // 🕰 Timeline (galaxy only): drag back in time, or press ▶ to watch the notes appear day by day
+  let playing = 0;
+  const timeBar = () => {
+    clearInterval(playing); playing = 0;
+    const box = $("#gTime"), days = g.days ? g.days() : [];
+    box.style.display = g.days && days.length > 1 ? "" : "none";
+    if (box.style.display) return;
+    const slider = $("#gDay"), lbl = $("#gDayLbl"), play = $("#gPlay");
+    slider.max = days.length; slider.value = days.length;
+    const fmt = d => new Date(d + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    const show = () => {
+      if (!document.contains(slider)) return stop();   // left the Graph page
+      const i = +slider.value, day = i >= days.length ? null : days[i];
+      g.until(day);
+      const count = day ? data.nodes.filter(n => n.born && n.born <= day).length : data.nodes.length;
+      lbl.textContent = day ? `${fmt(day)} · ${count} notes` : `Today · ${count} notes`;
+    };
+    const stop = () => { clearInterval(playing); playing = 0; play.textContent = "▶"; play.title = "Watch your brain grow"; };
+    slider.oninput = () => { stop(); show(); };
+    play.onclick = () => {
+      if (playing) return stop();
+      if (+slider.value >= days.length) slider.value = 0;
+      play.textContent = "⏸"; play.title = "Pause";
+      playing = setInterval(() => {
+        slider.value = +slider.value + 1; show();
+        if (+slider.value >= days.length) stop();
+      }, Math.max(90, Math.min(700, 12000 / days.length)));   // the whole story in about 12 seconds
+      show();
+    };
+    show();
+  };
+  const graphOpts = (state, focus) => ({
     focus, state,
     topSpace: () => { const t = document.querySelector(".g-top"); return t ? t.getBoundingClientRect().height + 12 : 0; },
     onStats: (n, e) => { const s = $("#gStats"); if (s) s.textContent = `${n} notes · ${e} links`; },
@@ -1574,10 +2021,11 @@ async function showGraph(focus) {
       try { const note = await api("GET", "note?" + q({ path: n.id })); const sn = $("#gSnip"); if (sn) sn.textContent = plainSnippet(note.text) || "Empty note"; } catch { }
     },
   });
+  make(state, focus);
   // filter chips
   const renderFilters = () => {
     const st = g.state;
-    $("#gFilters").innerHTML = `<button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button><span class="fsep"></span>` +
+    $("#gFilters").innerHTML = `<button class="fchip mode" id="g3d" title="Switch between the flat map and a 3D galaxy you can fly through">${st.three ? "◎ 2D map" : "🌌 3D galaxy"}</button><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button><span class="fsep"></span>` +
       g.folders.map(f => `<button class="fchip ${st.hidden.has(f) ? "off" : ""}" data-f="${esc(f)}" title="Show or hide ${esc(f)}"><i style="background:${st.color === "folder" ? folderColor(f === "other" ? "" : f) : "var(--muted)"}"></i>${esc(f)} <small>${g.count(f)}</small></button>`).join("") +
       `<span class="fsep"></span>
        <button class="fchip ${st.showAuto ? "" : "off"}" data-t="showAuto" title="Links the brain added automatically">✦ Auto links</button>
@@ -1586,6 +2034,7 @@ async function showGraph(focus) {
     $("#gFilters").querySelectorAll("[data-f]").forEach(b => b.onclick = () => { const s = new Set(g.state.hidden); s.has(b.dataset.f) ? s.delete(b.dataset.f) : s.add(b.dataset.f); g.set({ hidden: s }); persist(); renderFilters(); });
     $("#gFilters").querySelectorAll("[data-t]").forEach(b => b.onclick = () => { g.set({ [b.dataset.t]: !g.state[b.dataset.t] }); persist(); renderFilters(); });
     $("#gColor").onclick = () => { g.set({ color: g.state.color === "topic" ? "folder" : "topic" }); persist(); renderFilters(); };
+    $("#g3d").onclick = () => { const st = { ...g.state, local: null, three: !g.state.three }; make(st, null); persist(); renderFilters(); };
   };
   renderFilters();
   // find a note
@@ -1604,6 +2053,8 @@ async function showGraph(focus) {
     else if (e.key === "Escape") { find.value = ""; hits = []; showHits(); }
   };
   $("#gIn").onclick = () => g.zoom(1.4); $("#gOut").onclick = () => g.zoom(1 / 1.4); $("#gFit").onclick = () => g.fit();
+  const spinBtn = () => $("#gSpin").classList.toggle("on", !!g.state.spin);
+  $("#gSpin").onclick = () => { g.set({ spin: !g.state.spin }); persist(); spinBtn(); }; spinBtn();
 }
 
 // The little neighbourhood graph shown next to (or under) a note.
