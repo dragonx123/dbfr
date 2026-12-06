@@ -716,6 +716,28 @@ class TestShareVoiceMemoriesDigest(VaultTest):
         self.assertIn("[[notes/garden|Garden]]", t)
 
 
+class TestWormholes(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL}
+
+    def test_wormholes_suggest_unlinked_look_alikes_and_link_them(self):
+        b = self.brain
+        write(self.vault, "notes/card.md", "# Card\nThe nvidia graphics card")
+        write(self.vault, "notes/gpu.md", "# GPU\nMy gpu: a 4070 graphics card")
+        write(self.vault, "notes/salad.md", "# Salad\ntomatoes from the garden")
+        write(self.vault, "private/gpu-secret.md", "# Secret\nnvidia gpu graphics card")
+        b.embed_pending()
+        pairs = {(w["a"], w["b"]) for w in b.wormholes(b.reindex())}
+        self.assertIn(("notes/card.md", "notes/gpu.md"), pairs)
+        self.assertFalse(any("private/" in a + c for a, c in pairs))   # 🔒 notes never show up
+        self.assertFalse(any("salad" in a + c for a, c in pairs if "gpu" in a + c or "card" in a + c))
+        b.link_notes("notes/card.md", "notes/gpu.md")
+        self.assertIn("See also: [[notes/gpu|GPU]]", (self.vault / "notes/card.md").read_text())
+        pairs = {(w["a"], w["b"]) for w in b.wormholes(b.reindex())}
+        self.assertNotIn(("notes/card.md", "notes/gpu.md"), pairs)   # linked now, so no longer a wormhole
+        with self.assertRaises(ValueError):
+            b.link_notes("notes/card.md", "../outside.md")
+
+
 # ------------------------------------------------------------------ privacy
 
 
