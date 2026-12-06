@@ -1579,7 +1579,7 @@ function createGalaxy(canvas, data, opts = {}) {
   let until = null;   // timeline: only notes written by this day are shown
   const meteors = []; let nextMeteor = performance.now() + 2500;
   let edges = [], visible = [], adj = new Map(), alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0, lit = new Set();   // lit = stars an answer used (Ask the galaxy)
-  const cam = { tx: 0, ty: 0, tz: 0, yaw: .6, pitch: .32, dist: 600 }; let tween = null, W = 0, H = 0, dpr = 1, F = 600, CY = 0;
+  const cam = { tx: 0, ty: 0, tz: 0, yaw: .6, pitch: .32, dist: 600 }; let tween = null, W = 0, H = 0, dpr = 1, F = 600, CY = 0, CYt = 0;
   let lastTouch = -1e9, t0 = performance.now();
 
   // a starfield far away: directions only, so it turns with you but never gets closer
@@ -1681,6 +1681,9 @@ function createGalaxy(canvas, data, opts = {}) {
     const s = F / depth; o.s = s; o.x = W / 2 + x1 * s; o.y = CY - y2 * s; o.vis = true; return o;
   }
   const ease = t => 1 - Math.pow(1 - t, 3);
+  // the view's centre sits between the toolbar and, while an answer is shown, the ✨ Ask panel
+  const below = () => lit.size ? opts.bottomSpace?.() || 0 : 0;
+  function aim() { CYt = (H + (opts.topSpace?.() || 0) - below()) / 2; }
   function flyTo(tx, ty, tz, dist, ms = 700) { tween = { from: { ...cam }, to: { tx, ty, tz, dist }, t0: performance.now(), ms }; kick(); }
   function fit(animate = true) {
     if (!visible.length || !W) return;
@@ -1695,7 +1698,7 @@ function createGalaxy(canvas, data, opts = {}) {
 
   function resize() {
     const r = canvas.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio || 1);
-    W = r.width; H = r.height; F = Math.max(W, H) * .75; CY = (H + (opts.topSpace?.() || 0)) / 2;
+    W = r.width; H = r.height; F = Math.max(W, H) * .75; aim(); CY = CYt;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); kick();
   }
   const P = new Map(), proj = n => P.get(n) || P.set(n, {}).get(n);
@@ -1883,6 +1886,7 @@ function createGalaxy(canvas, data, opts = {}) {
       const len = Math.max(W, H) * (.25 + Math.random() * .2);
       meteors.push({ x: Math.random() * W, y: Math.random() * H * .6, dx: Math.cos(ang) * len, dy: Math.abs(Math.sin(ang)) * len, t0: now, ms: 900 + Math.random() * 600 });
     }
+    if (Math.abs(CYt - CY) > .5) { CY += (CYt - CY) * .15; busy = true; } else CY = CYt;
     const focus = hover || selected, nb = near(), want = focus || lit.size ? 1 : 0;
     dim += (want - dim) * .15; if (Math.abs(want - dim) > .01) busy = true; else dim = want;
     for (const n of visible) {
@@ -1966,12 +1970,12 @@ function createGalaxy(canvas, data, opts = {}) {
     state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
     zoom(f) { tween = null; lastTouch = performance.now(); cam.dist = Math.max(40, Math.min(8000, cam.dist / f)); kick(); },
     light(ids, fly = true) {   // light up these notes' stars and fly to frame them; [] clears
-      lit = new Set(ids.map(id => byId.get(id)).filter(n => n && visible.includes(n)));
+      lit = new Set(ids.map(id => byId.get(id)).filter(n => n && visible.includes(n))); aim();
       if (fly && lit.size) {
         const ls = [...lit]; let cx = 0, cy = 0, cz = 0; for (const n of ls) { cx += n.x; cy += n.y; cz += n.z; }
         cx /= ls.length; cy /= ls.length; cz /= ls.length;
         const R = Math.max(60, ...ls.map(n => Math.hypot(n.x - cx, n.y - cy, n.z - cz) + n.r));
-        const half = Math.max(80, Math.min(W, H - (opts.topSpace?.() || 0)) / 2 - 30);
+        const half = Math.max(80, Math.min(W, H - (opts.topSpace?.() || 0) - below()) / 2 - 30);
         flyTo(cx, cy, cz, Math.min(6000, Math.max(260, R * F / half + R * .3)), 1100);
       }
       kick(); return lit.size;
@@ -2057,6 +2061,7 @@ async function showGraph(focus) {
   const graphOpts = (state, focus) => ({
     focus, state,
     topSpace: () => { const t = document.querySelector(".g-top"); return t ? t.getBoundingClientRect().height + 12 : 0; },
+    bottomSpace: () => { const a = $("#gAsk"), w = $(".gwrap"); return a && w && !a.hidden ? Math.max(0, w.getBoundingClientRect().bottom - a.getBoundingClientRect().top) : 0; },
     onStats: (n, e) => { const s = $("#gStats"); if (s) s.textContent = `${n} notes · ${e} links`; },
     onOpen: n => { location.hash = noteHref(n.id); },
     onSelect: async n => {
@@ -2145,7 +2150,7 @@ async function showGraph(focus) {
       }
       if (!answer && !err) err = "No answer came back.";
     } catch (e2) { if (e2.name === "AbortError") return; err = "Connection problem: " + e2.message; }
-    if (askCtl === ctl) { askCtl = null; paint(); if (!paths.size && answer) askOut.insertAdjacentHTML("beforeend", `<div class="muted" style="margin-top:6px">No notes were used for this answer.</div>`); }
+    if (askCtl === ctl) { askCtl = null; paint(); if (paths.size) g.light?.([...paths]); if (!paths.size && answer) askOut.insertAdjacentHTML("beforeend", `<div class="muted" style="margin-top:6px">No notes were used for this answer.</div>`); }
   };
   $("#gIn").onclick = () => g.zoom(1.4); $("#gOut").onclick = () => g.zoom(1 / 1.4); $("#gFit").onclick = () => g.fit();
   const spinBtn = () => $("#gSpin").classList.toggle("on", !!g.state.spin);
