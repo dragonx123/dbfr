@@ -155,6 +155,19 @@ class FakeAI(BaseHTTPRequestHandler):
             if any("POISON" in t for t in body["input"]):  # imitate a note Ollama can't process
                 return self._json(500, {"error": "can't embed this"})
             return self._json(200, {"embeddings": [fake_vec(t) for t in body["input"]]})
+        if self.path == "/v1/audio/speech":
+            SPEAK_LOG.append(body)
+            data = b"ID3fake-mp3"
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if self.path == "/rerank":   # a reranker: notes about tomatoes answer the question, the rest don't
+            RERANK_LOG.append(body)
+            return self._json(200, sorted(({"index": i, "score": 0.9 if "tomato" in t.lower() else 0.001}
+                                           for i, t in enumerate(body["texts"])), key=lambda r: -r["score"]))
         if self.path == "/v1/audio/transcriptions":
             return self._json(200, {"text": "Remind me to buy milk tomorrow and call the vet."})
         if self.path == "/v1/chat/completions" and body.get("stream") is False:
@@ -230,6 +243,8 @@ def start_server(handler):
 
 
 SEARCH_LOG: list[str] = []
+SPEAK_LOG: list[dict] = []
+RERANK_LOG: list[dict] = []
 BROWSE_LOG: list[dict] = []
 LIVE_LOG: list = []
 SHOP = {"html": ""}   # a shop page the watch tests change between checks
@@ -2334,3 +2349,158 @@ class TestSaveWatchVideoBackup(VaultTest):
             self.assertTrue(any(c["name"] == "Off-site backup" and c["status"] == "warn" for c in nopw.doctor()))
         finally:
             shutil.rmtree(bk, ignore_errors=True); shutil.rmtree(off, ignore_errors=True)
+
+
+# ------------------------------------------------------------------ read aloud, reranker, other embedding models
+
+
+class TestReadAloud(VaultTest):
+    env = {"BRAIN_TTS_URL": AI_URL + "/v1", "BRAIN_TTS_VOICE": "af_bella"}
+
+    def test_speech_text_drops_markdown(self):
+        b = self.brain
+        t = b.speech_text("## Plan\n- **Buy** [[notes/garden|tomatoes]] and [seeds](https://x.org)\n```py\nprint(1)\n```\nSee https://a.b/c now")
+        self.assertEqual(t, "Plan\nBuy tomatoes and seeds\n \nSee now")
+
+    def test_speak_sends_the_voice_and_returns_audio(self):
+        SPEAK_LOG.clear()
+        audio = self.brain.speak("**Hello** there")
+        self.assertEqual(audio, b"ID3fake-mp3")
+        self.assertEqual(SPEAK_LOG[-1]["voice"], "af_bella")
+        self.assertEqual(SPEAK_LOG[-1]["input"], "Hello there")
+        self.assertEqual(SPEAK_LOG[-1]["response_format"], "mp3")
+        self.assertTrue(self.brain.web_api("GET", "info", {}, {})["speak"])
+
+    def test_speak_errors(self):
+        b = self.brain
+        with self.assertRaises(b.ApiError):
+            b.speak("```\nonly code\n```")
+        b.TTS_URL = "http://127.0.0.1:9"   # nothing listens there
+        with self.assertRaises(b.ApiError) as cm:
+            b.speak("hi")
+        self.assertEqual(cm.exception.code, 503)
+        b.TTS_URL = ""
+        with self.assertRaises(b.ApiError) as cm:
+            b.speak("hi")
+        self.assertEqual(cm.exception.code, 400)
+
+
+class TestReranker(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_RERANK_URL": AI_URL}
+
+    def test_reranker_picks_the_notes_brain_chat_reads(self):
+        b = self.brain
+        write(self.vault, "notes/tomatoes.md", "# Tomatoes\nmy garden plants need water")
+        write(self.vault, "notes/plants.md", "# Houseplants\ngarden plants on the windowsill")
+        b.embed_pending()
+        RERANK_LOG.clear()
+        _, sources = b.build_context([{"role": "user", "content": "how are my garden plants doing?"}], 10000)
+        self.assertEqual([s["path"] for s in sources], ["notes/tomatoes.md"])   # the other one scored too low
+        self.assertEqual(RERANK_LOG[-1]["query"], "how are my garden plants doing?")
+
+    def test_without_a_working_reranker_chat_still_finds_notes(self):
+        b = self.brain
+        b.RERANK_URL = "http://127.0.0.1:9"
+        write(self.vault, "notes/plants.md", "# Houseplants\ngarden plants on the windowsill")
+        b.embed_pending()
+        _, sources = b.build_context([{"role": "user", "content": "how are my garden plants doing?"}], 10000)
+        self.assertEqual([s["path"] for s in sources], ["notes/plants.md"])
+        self.assertIsNone(b.rerank("q", ["x"]))
+
+
+class TestEmbeddingModels(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL}
+
+    def test_prefixes(self):
+        b = self.brain
+        self.assertEqual(b.embed_prefix("query"), "search_query: ")
+        b.EMBED_MODEL = "qwen3-embedding:0.6b"
+        self.assertTrue(b.embed_prefix("query").startswith("Instruct: "))
+        self.assertEqual(b.embed_prefix("document"), "")
+        b.EMBED_MODEL = "bge-m3"
+        self.assertEqual(b.embed_prefix("query"), "")
+
+    def test_cutoffs_follow_the_model(self):
+        b = self.brain
+        con = b.db()
+        con.execute("INSERT OR REPLACE INTO meta VALUES('noise:nomic-embed-text', '0.45')")
+        con.execute("INSERT OR REPLACE INTO meta VALUES('noise:qwen3-embedding:0.6b', '0.25')")
+        con.commit()
+        self.assertEqual(b.cutoff(0.62, 0.62), 0.62)          # nomic: as tuned
+        b.EMBED_MODEL = "qwen3-embedding:0.6b"
+        self.assertEqual(b.cutoff(0.62, 0.62), round(0.25 + 0.17 * 0.75 / 0.55, 3))
+        self.assertEqual(b.cutoff(0.7, 0.62), 0.7)            # set by hand: kept
+        b.EMBED_MODEL = "bge-m3"                               # not measured yet: unchanged
+        self.assertEqual(b.cutoff(0.62, 0.62), 0.62)
+
+    def test_switching_models_reembeds_then_relinks_everything_once(self):
+        for i in range(12):
+            write(self.vault, f"notes/gpu{i}.md", f"# GPU {i}\nnvidia graphics card {i}")
+            write(self.vault, f"notes/money{i}.md", f"# Budget {i}\nmoney savings {i}")
+        b = self.brain
+        b.autolink(b.embed_pending())
+        con = b.db()
+        self.assertIsNotNone(b.noise_of(con, "nomic-embed-text"))   # measured for later
+        b = self.brain = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_EMBED_MODEL="bge-m3")
+        con = b.db()
+        self.assertFalse(b.embedding_complete(con))
+        self.assertEqual(b.autolink(), 0)                       # nothing linked from half-old vectors
+        changed = b.embed_pending()
+        self.assertEqual(len(changed), 24)
+        self.assertTrue(b.embedding_complete(con))
+        self.assertIsNotNone(b.noise_of(con, "bge-m3"))
+        b.autolink(changed)
+        self.assertIsNone(con.execute("SELECT 1 FROM meta WHERE k='relink_all'").fetchone())
+        self.assertIn("[[notes/gpu", (self.vault / "notes/gpu0.md").read_text())
+        self.assertEqual(b.autolink(b.embed_pending()), 0)       # stable afterwards
+
+
+class TestSpeakRoute(VaultTest):
+    env = {**TestServer.env, "BRAIN_TTS_URL": AI_URL + "/v1"}
+
+    def setUp(self):
+        super().setUp()
+        import socket
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        threading.Thread(target=self.brain.mcp_http, args=("127.0.0.1", self.port, "owner-token"), daemon=True).start()
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+
+    def test_speak_route_needs_the_token_and_returns_mp3(self):
+        url = f"http://127.0.0.1:{self.port}/api/speak"
+        req = lambda tok: urllib.request.Request(url, json.dumps({"text": "Hello"}).encode(), method="POST",
+                                                 headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {tok}"} if tok else {})})
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req(None), timeout=5)
+        self.assertEqual(cm.exception.code, 401)
+        with urllib.request.urlopen(req("owner-token"), timeout=5) as r:
+            self.assertEqual(r.headers["Content-Type"], "audio/mpeg")
+            self.assertEqual(r.read(), b"ID3fake-mp3")
+
+
+class TestLiveListen(VaultTest):
+    env = {"BRAIN_STT_URL": AI_URL + "/v1"}
+
+    def test_listen_returns_text_and_saves_nothing(self):
+        b = self.brain
+        before = sorted(p.name for p in self.vault.rglob("*"))
+        r = b.web_api("POST", "listen", {}, {"name": "live.webm", "data": "data:audio/webm;base64,AAAA"})
+        self.assertEqual(r["text"], "Remind me to buy milk tomorrow and call the vet.")
+        self.assertEqual(sorted(p.name for p in self.vault.rglob("*")), before)
+
+    def test_listen_errors_and_ghosts(self):
+        b = self.brain
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "listen", {}, {"data": ""})
+        b.transcribe_bytes = lambda *a, **k: "Thank you."
+        self.assertEqual(b.web_api("POST", "listen", {}, {"data": "AAAA"})["text"], "")
+        b.STT_URL = ""
+        with self.assertRaises(b.ApiError) as cm:
+            b.web_api("POST", "listen", {}, {"data": "AAAA"})
+        self.assertEqual(cm.exception.code, 400)

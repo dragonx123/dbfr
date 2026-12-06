@@ -342,6 +342,15 @@ select.move { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--bord
 .rec { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 0; }
 .rec-btn { width: 76px; height: 76px; border-radius: 50%; border: 0; background: var(--danger); color: #fff; font-size: 28px; box-shadow: 0 6px 20px color-mix(in srgb, var(--danger) 40%, transparent); }
 .rec-btn.on { animation: pulse 1.2s infinite; }
+.live { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: var(--panel); border-top: 1px solid var(--border); box-shadow: var(--shadow);
+  padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.live-orb { width: 84px; height: 84px; border-radius: 50%; border: 0; background: var(--accent); cursor: pointer; transition: transform .08s, background .2s;
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--accent) 45%, transparent); }
+.live-orb.think { animation: pulse 1.2s infinite; opacity: .65; }
+.live-orb.speak { background: var(--ok); animation: pulse 1.6s infinite; }
+.live-state { font-weight: 600; margin: 4px 0 0; }
+.live-said { color: var(--muted); font-size: 13px; margin: 0; max-width: 560px; text-align: center; min-height: 1em; }
+body.live-on .msgs-inner { padding-bottom: 190px; }
 @keyframes pulse { 50% { transform: scale(1.08); } }
 .rec-time { font-variant-numeric: tabular-nums; color: var(--muted); }
 .memlist label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--border); }
@@ -370,6 +379,8 @@ select.move { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--bord
 .think div { white-space: pre-wrap; border-left: 2px solid var(--border); padding-left: 10px; margin-top: 4px; max-height: 240px; overflow-y: auto; }
 .toolline { font-size: 13px; color: var(--muted); margin: 3px 0; }
 .srcs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.msg.ai button.speak { margin-top: 6px; border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 99px; padding: 2px 10px; font-size: 13px; cursor: pointer; opacity: .75; }
+.msg.ai button.speak:hover, .msg.ai button.speak.on { opacity: 1; }
 .srcs a { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); text-decoration: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .err { color: var(--danger); font-size: 14px; }
 .cursor::after { content: "▍"; animation: blink 1s steps(2) infinite; color: var(--accent); }
@@ -2330,7 +2341,174 @@ function splitThink(text) {  // some models put their reasoning inside <think>�
   return { think: think.trim(), answer: answer.replace(/^\s+/, "") };
 }
 
-function renderMsg(m, live) {
+// 🔊 Read an answer aloud (Kokoro on your own computer, through the brain). It's fetched a few sentences
+// at a time, so it starts quickly; one audio element is reused so phones allow every part to play.
+const SPEAK = { i: -1, stop: null, audio: null };
+function speechParts(text) {
+  const out = []; let cur = "";
+  for (const s of text.split(/(?<=[.!?…:;])\s+|\n+/).map(x => x.trim()).filter(Boolean)) {
+    if (cur && (cur + " " + s).length > 280) { out.push(cur); cur = ""; }
+    cur = cur ? cur + " " + s : s;
+    while (cur.length > 600) { out.push(cur.slice(0, 600)); cur = cur.slice(600); }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+function silentWav() {   // 0.05 s of silence: playing it inside the tap unlocks audio on iPhones
+  const n = 400, b = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, t) => [...t].forEach((c, k) => b.setUint8(o + k, c.charCodeAt(0)));
+  str(0, "RIFF"); b.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true);
+  b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true);
+  str(36, "data"); b.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+async function speakMsg(i) {
+  const was = SPEAK.i;
+  if (SPEAK.stop) SPEAK.stop();
+  if (was === i) return;                       // the same button again = stop
+  const audio = SPEAK.audio || (SPEAK.audio = new Audio());
+  audio.src = silentWav(); audio.play().catch(() => {});
+  const div = document.createElement("div");
+  div.innerHTML = md(splitThink(CHAT.messages[i]?.content || "").answer);
+  div.querySelectorAll("pre").forEach(e => e.remove());
+  div.querySelectorAll("p,li,h1,h2,h3,h4,h5,br,tr,blockquote").forEach(e => e.append("\n"));
+  const parts = speechParts(div.textContent || "");
+  if (!parts.length) return;
+  let stopped = false, wake = null;
+  const urls = [];
+  SPEAK.i = i;
+  SPEAK.stop = () => { stopped = true; audio.pause(); wake && wake(); urls.forEach(u => URL.revokeObjectURL(u)); SPEAK.i = -1; SPEAK.stop = null; renderMsgs(false); };
+  renderMsgs(false);
+  const headers = { "Content-Type": "application/json" };
+  if (S.token) headers.Authorization = "Bearer " + S.token;
+  const get = t => fetch("api/speak", { method: "POST", headers, body: JSON.stringify({ text: t }) }).then(async r => {
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Voice error " + r.status);
+    const u = URL.createObjectURL(await r.blob()); urls.push(u); return u;
+  });
+  try {
+    let next = get(parts[0]);
+    for (let k = 0; k < parts.length && !stopped; k++) {
+      const url = await next;
+      if (k + 1 < parts.length) { next = get(parts[k + 1]); next.catch(() => {}); }
+      if (stopped) break;
+      audio.src = url;
+      await new Promise((res, rej) => { wake = res; audio.onended = res; audio.onerror = () => rej(new Error("Couldn't play the audio.")); audio.play().catch(rej); });
+    }
+  } catch (e) { if (!stopped) toast(e.message); }
+  finally { if (!stopped && SPEAK.i === i) SPEAK.stop(); }
+}
+
+// 🎙 Live mode: talk, and the answer is read aloud, then it listens again. It hears when you stop talking
+// (about a second of quiet), so it's hands-free; tap the circle to finish early or to interrupt the answer.
+// What you say is turned into text by your own Whisper server and isn't kept.
+const LIVE = { on: false };
+function liveState(text, cls = "") {
+  const t = $("#liveState"), o = $("#liveOrb");
+  if (t) t.textContent = text;
+  if (o) { o.className = "live-orb " + cls; o.style.transform = ""; }
+}
+async function startLive() {
+  if (LIVE.on || CHAT.busy) return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+    return toast("Live mode needs the microphone, which browsers only allow on an https address: open the brain's https (Tailscale) address.");
+  const audio = SPEAK.audio || (SPEAK.audio = new Audio());   // phones only play sound that a tap started: unlock it now
+  audio.src = silentWav(); audio.play().catch(() => {});
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { return toast("Microphone not available: " + e.message); }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const an = ctx.createAnalyser(); an.fftSize = 1024;
+  ctx.createMediaStreamSource(stream).connect(an);
+  Object.assign(LIVE, { on: true, stream, ctx, an, rec: null, tap: null, wake: null });
+  document.body.classList.add("live-on");
+  document.body.insertAdjacentHTML("beforeend", `<div class="live" id="live">
+    <button class="live-orb" id="liveOrb" aria-label="Done talking / interrupt"></button>
+    <p class="live-state" id="liveState">Listening…</p><p class="live-said" id="liveSaid"></p>
+    <button class="btn" id="liveEnd">End live mode</button></div>`);
+  $("#liveEnd").onclick = stopLive;
+  $("#liveOrb").onclick = () => LIVE.tap && LIVE.tap();
+  liveLoop();
+}
+function stopLive() {
+  if (!LIVE.on) return;
+  LIVE.on = false;
+  if (LIVE.rec?.state === "recording") LIVE.rec.stop();
+  LIVE.stream.getTracks().forEach(t => t.stop());
+  LIVE.ctx.close().catch(() => {});
+  if (SPEAK.stop) SPEAK.stop();
+  if (CHAT.busy) CHAT.abort?.abort();
+  document.body.classList.remove("live-on");
+  $("#live")?.remove();
+}
+function listenOnce() {   // resolves with the recording once you've spoken and gone quiet, or null if nothing was said
+  return new Promise(resolve => {
+    const buf = new Float32Array(LIVE.an.fftSize), chunks = [], t0 = performance.now();
+    const level = () => { LIVE.an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; return Math.sqrt(s / buf.length); };
+    let floor = 0.01, heard = false, quietSince = 0, tick = 0;
+    const rec = LIVE.rec = new MediaRecorder(LIVE.stream);
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onstop = () => { clearInterval(tick); resolve(heard && LIVE.on ? new Blob(chunks, { type: rec.mimeType || "audio/webm" }) : null); };
+    rec.start(250);
+    LIVE.tap = () => { if (heard && rec.state === "recording") rec.stop(); };
+    tick = setInterval(() => {
+      if (!LIVE.on) { if (rec.state === "recording") rec.stop(); return; }
+      const v = level(), now = performance.now();
+      if (now - t0 < 350) { floor = Math.min(0.04, Math.max(floor, v)); return; }   // the room's own noise
+      const loud = v > Math.max(0.02, floor * 2.5);
+      const o = $("#liveOrb"); if (o) o.style.transform = `scale(${1 + Math.min(v * 6, 0.45)})`;
+      if (loud) {
+        if (!heard) { heard = true; liveState("Listening… (tap the circle when you're done)"); }
+        quietSince = 0;
+      } else if (heard) {
+        quietSince = quietSince || now;
+        if (now - quietSince > 1300) rec.stop();          // you stopped talking
+      } else {
+        floor = floor * 0.97 + v * 0.03;
+        if (now - t0 > 30000) rec.stop();                  // nothing said: start a fresh recording
+      }
+      if (heard && now - t0 > 90000) rec.stop();
+    }, 50);
+  });
+}
+async function liveLoop() {
+  let idle = 0;
+  while (LIVE.on) {
+    liveState("Listening…");
+    const blob = await listenOnce();
+    if (!LIVE.on) break;
+    if (!blob) {
+      if (++idle >= 4) { toast("Live mode ended: nothing heard for 2 minutes"); stopLive(); }
+      continue;
+    }
+    idle = 0;
+    liveState("Writing down what you said…", "think");
+    let text = "";
+    try {
+      const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+      text = (await api("POST", "listen", { name: "live." + (blob.type.includes("mp4") ? "m4a" : "webm"), data })).text;
+    } catch (e) {
+      if (e.message !== "auth") toast(e.message);
+      stopLive(); break;
+    }
+    if (!LIVE.on) break;
+    if (!text) { liveState("Didn't catch that. Say it again?"); await new Promise(r => setTimeout(r, 1200)); continue; }
+    if (!$("#chatInput")) { stopLive(); break; }
+    $("#liveSaid").textContent = "“" + text + "”";
+    liveState("Thinking…", "think");
+    LIVE.tap = null;
+    $("#chatInput").value = text;
+    await sendChat();
+    if (!LIVE.on) break;
+    const i = CHAT.messages.length - 1;
+    if (S.info.speak && CHAT.messages[i]?.content) {
+      liveState("Speaking… (tap the circle to interrupt)", "speak");
+      LIVE.tap = () => SPEAK.stop && SPEAK.stop();
+      await speakMsg(i);
+    }
+  }
+}
+
+function renderMsg(m, live, i) {
   if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div></div>`;
   const { think, answer } = splitThink(m.content || "");
   const th = (m.think || "") + think;
@@ -2341,13 +2519,14 @@ function renderMsg(m, live) {
     <div class="md ${live ? "cursor" : ""}">${answer ? md(answer) : (live ? "" : "")}</div>
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ""}
     ${m.sources?.length ? `<div class="srcs">${m.sources.map(s => `<a href="${noteHref(s.path)}" title="${esc(s.path)}">📄 ${esc(s.title)}</a>`).join("")}</div>` : ""}
+    ${S.info?.speak && !live && answer ? `<button class="speak${SPEAK.i === i ? " on" : ""}" data-i="${i}" title="${SPEAK.i === i ? "Stop reading" : "Read aloud"}">${SPEAK.i === i ? "⏹ Stop" : "🔊"}</button>` : ""}
   </div></div>`;
 }
 
 function renderMsgs(scroll = true) {
   const box = $("#msgs"); if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1)).join("") :
+  $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1, i)).join("") :
     (CHAT.teach ? `<div class="chat-empty"><h2>🎓 Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
      <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
     : `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
@@ -2355,6 +2534,7 @@ function renderMsgs(scroll = true) {
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
+  $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
   $("#msgsInner").querySelectorAll(".suggest button").forEach(b => b.onclick = () => { $("#chatInput").value = b.textContent; sendChat(); });
   if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
 }
@@ -2413,6 +2593,7 @@ function showChat() {
       <label class="btn" title="Attach a picture" style="height:44px;display:grid;place-items:center">📎<input type="file" id="chatPic" accept="image/*" multiple hidden></label>
       ${S.info.web_search ? `<button type="button" class="btn web-btn ${CHAT.web ? "on" : ""}" id="webBtn" style="height:44px" title="Let the AI search the web" aria-pressed="${CHAT.web}">🌐</button>` : ""}
       <button type="button" class="btn web-btn ${CHAT.teach ? "on" : ""}" id="teachBtn" style="height:44px" title="Teach mode: learn something step by step" aria-pressed="${CHAT.teach}">🎓</button>
+      ${S.info.voice ? `<button type="button" class="btn web-btn" id="liveBtn" style="height:44px" title="Live mode: talk to your brain, and it talks back">🎙</button>` : ""}
       <textarea id="chatInput" rows="1" placeholder="${CHAT.teach ? "What to learn?" : "Ask your brain…"}" enterkeyhint="send"></textarea>
       <button class="btn primary" id="sendBtn" type="submit" aria-label="Send">${ICON.send}</button>
     </div></form></div>`;
@@ -2430,6 +2611,7 @@ function showChat() {
     renderThumbs();
   };
   $("#chatPic").onchange = e => { addPics([...e.target.files]); e.target.value = ""; };
+  $("#liveBtn") && ($("#liveBtn").onclick = startLive);
   $("#webBtn") && ($("#webBtn").onclick = () => {
     CHAT.web = !CHAT.web; store.set("brain.web", CHAT.web ? "1" : "0");
     $("#webBtn").classList.toggle("on", CHAT.web); $("#webBtn").setAttribute("aria-pressed", CHAT.web);
@@ -2519,6 +2701,7 @@ async function sendChat() {
 /* ------------------------------------------------------------------ routing */
 async function route() {
   if (!$("#content")) return;  // still on the login screen
+  if (LIVE.on && !location.hash.startsWith("#chat")) stopLive();
   S.nav = (S.nav || 0) + 1;    // anything still loading for the previous page will notice and stop
   closeDrawer(); closeModal();
   if (S.graph && !location.hash.startsWith("#graph")) { S.graph.stop(); S.graph = null; }
