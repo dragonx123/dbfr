@@ -246,7 +246,8 @@ textarea.editor:focus { border-color: var(--accent); }
 .g-route i { color: #ffd68c; font-style: normal; }
 .mini-graph { position: relative; height: 210px; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: var(--bg); margin: 0 0 4px; }
 .mini-graph canvas { width: 100%; height: 100%; display: block; cursor: default; touch-action: pan-y; }
-.mini-graph a { position: absolute; right: 8px; bottom: 8px; font-size: 12px; text-decoration: none; padding: 3px 9px; border-radius: 99px; }
+.mini-graph .mg-links { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; }
+.mini-graph a { font-size: 12px; text-decoration: none; padding: 3px 9px; border-radius: 99px; }
 @media (max-width: 900px) {
   .g-filters { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
   .g-filters::-webkit-scrollbar { display: none; }
@@ -1140,7 +1141,7 @@ async function loadConnections(path) {
     if (p.startsWith("(missing)")) return `<div class="conn" style="color:var(--muted)"><span class="t">${esc(p.slice(10))}</span><span class="s">missing</span></div>`;
     return `<a class="conn" href="${noteHref(p)}"><span class="dot" style="width:8px;height:8px;border-radius:50%;background:${folderColor(folderOf(p))};flex:none"></span><span class="t">${esc(titleOf(p))}${it.why?.length ? `<small class="why">both about ${esc(it.why.join(", "))}</small>` : ""}</span>${score && it.score != null ? `<span class="s">${Math.round(it.score * 100)}%</span>` : ""}</a>`;
   }).join("") : `<div class="empty">${none}</div>`;
-  const html = `<h3>Connections</h3><div class="mini-graph"><canvas aria-label="This note's connections"></canvas><a class="glass" href="#graph=${encodeURIComponent(path)}">Open graph ↗</a></div>
+  const html = `<h3>Connections</h3><div class="mini-graph"><canvas aria-label="This note's connections"></canvas><span class="mg-links"><a class="glass" href="#galaxy=${encodeURIComponent(path)}" title="See this note as a star in the 3D galaxy">🌌 Galaxy</a><a class="glass" href="#graph=${encodeURIComponent(path)}">Open graph ↗</a></span></div>
     <h3>Links to</h3>${list(c.links_to)}<h3>Linked from</h3>${list(c.linked_from)}
     <h3>Related</h3>${S.info.meaning ? list(c.similar.slice(0, 6), true, "No closely related notes yet") : `<div class="empty">Turn on meaning search to see similar notes</div>`}`;
   box.innerHTML = html;
@@ -1589,7 +1590,7 @@ function createGalaxy(canvas, data, opts = {}) {
   };
   const nodes = data.nodes.map(mk);
   const allEdges = data.edges.map(e => ({ s: byId.get(e.s), t: byId.get(e.t), auto: e.auto })).filter(e => e.s && e.t);
-  const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: null, color: "topic", spin: !calm, names: true, core: true, worm: false, ...(opts.state || {}) };
+  const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: null, color: "topic", spin: !calm, names: true, core: true, worm: false, comets: true, today: true, ...(opts.state || {}) };
   let until = null;   // timeline: only notes written by this day are shown
   const meteors = []; let nextMeteor = performance.now() + 2500;
   let edges = [], visible = [], adj = new Map(), alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0, lit = new Set();   // lit = stars an answer used (Ask the galaxy) or a 🧭 path
@@ -1642,6 +1643,7 @@ function createGalaxy(canvas, data, opts = {}) {
     }
     findTopics(visible, adj);
     visible.forEach(n => n.r = 3.5 + Math.min(11, Math.sqrt(n.deg) * 2.4));
+    visible.forEach(n => n.comet = st.comets && n.deg === 0);   // ☄ notes with no links drift around the edge
     core = st.core ? visible.reduce((a, b) => b.deg > (a ? a.deg : 0) ? b : a, null) : null;   // ☀ the most-linked note is the sun
     if (core) core.r *= 1.5;
     if (selected && !visible.includes(selected)) select(null);
@@ -1702,6 +1704,13 @@ function createGalaxy(canvas, data, opts = {}) {
   // the view's centre sits between the toolbar and, while an answer is shown, the ✨ Ask panel
   const below = () => lit.size ? opts.bottomSpace?.() || 0 : 0;
   function aim() { CYt = (H + (opts.topSpace?.() || 0) - below()) / 2; }
+  // ☄ each lonely note flies its own tilted orbit just outside the galaxy
+  let orbitR = 220;
+  const cometAt = (n, th) => {
+    const r = orbitR * (1.12 + seeded(n.id + "r") * .3), inc = (seeded(n.id + "i") - .5) * 2.2, c = Math.cos(th), sn = Math.sin(th);
+    return [r * c, r * sn * Math.sin(inc), r * sn * Math.cos(inc)];
+  };
+  const cometTh = (n, sec) => seeded(n.id + "a") * Math.PI * 2 + (calm ? 0 : sec * (.03 + seeded(n.id + "w") * .03));
   function frameLit(fly) {   // fly so every lit star is in view
     if (fly && lit.size) {
       const ls = [...lit]; let cx = 0, cy = 0, cz = 0; for (const n of ls) { cx += n.x; cy += n.y; cz += n.z; }
@@ -1846,6 +1855,26 @@ function createGalaxy(canvas, data, opts = {}) {
       const t = calm ? .5 : (time * .6) % 1, sz = 14 * Math.max(.6, Math.min(1.6, (a.s + b.s) / 2));
       ctx.globalAlpha = Math.sin(t * Math.PI) * .8; ctx.drawImage(sprite("#ffd68c"), a.x + (b.x - a.x) * t - sz / 2, a.y + (b.y - a.y) * t - sz / 2, sz, sz);
     }
+    // ☄ comet tails, trailing behind along each orbit
+    const sec = performance.now() / 1000;
+    for (const n of visible) {
+      if (!n.comet || n.on < .3) continue;
+      const a = proj(n), t = cometAt(n, cometTh(n, sec) - .14), b = project(t[0], t[1], t[2], {}); if (!a.vis || !b.vis) continue;
+      const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y); g.addColorStop(0, "rgba(200,225,255,.55)"); g.addColorStop(1, "rgba(200,225,255,0)");
+      ctx.globalAlpha = n.on * (1 - dim * (1 - n.hl) * .8); ctx.strokeStyle = g; ctx.lineWidth = Math.max(1, Math.min(4, 3 * a.s));
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    // ✧ today's constellation: the notes written or edited today, joined in the order you touched them
+    if (st.today) {
+      const midnight = new Date().setHours(0, 0, 0, 0) / 1000;
+      const today = visible.filter(n => n.edited >= midnight && n.on > .5).sort((a, b) => a.edited - b.edited);
+      if (today.length > 1) {
+        ctx.strokeStyle = "#e4eaff"; ctx.lineWidth = 1.3; ctx.globalAlpha = .55 * (1 - dim * .7); ctx.setLineDash([]);
+        ctx.beginPath(); let started = false;
+        for (const n of today) { const p = proj(n); if (!p.vis) { started = false; continue; } if (started) ctx.lineTo(p.x, p.y); else { ctx.moveTo(p.x, p.y); started = true; } }
+        ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
     // ☀ the bright core: a big warm glow around the most-linked note
     if (core && visible.includes(core)) {
       const p = proj(core);
@@ -1862,7 +1891,7 @@ function createGalaxy(canvas, data, opts = {}) {
       const col = colorOf(n), lit = focus && (n === focus || nb.has(n)), fade = Math.min(1, 1100 / p.d);
       const a = (1 - dim * (1 - n.hl) * .85) * (.35 + .65 * fade), twinkle = calm ? 1 : .9 + .1 * Math.sin(time * 2 + n.tw);
       const grow = n.on < 1 ? 1 + (1 - n.on) * n.on * 2.4 : 1;   // a new star flares as it appears
-      const size = Math.max(3, n.r * p.s * (n === focus ? 8.5 : 7) * twinkle * (n.fresh > 1 ? 1 + (n.fresh - 1) * .6 : 1) * (.3 + .7 * n.on) * grow);
+      const size = Math.max(3, n.r * p.s * (n === focus ? 8.5 : n.comet ? 5 : 7) * twinkle * (n.fresh > 1 ? 1 + (n.fresh - 1) * .6 : 1) * (.3 + .7 * n.on) * grow);
       ctx.globalAlpha = Math.min(1, a * .8 * Math.min(1.2, n.fresh)) * n.on; ctx.drawImage(sprite(col), p.x - size / 2, p.y - size / 2, size, size);
       if (n === focus || n === selected || n === core) {
         ctx.globalAlpha = (n === core ? .45 : .55) * n.on; ctx.drawImage(sprite(n === core ? "#fff3dc" : "#ffffff"), p.x - size * .2, p.y - size * .2, size * .4, size * .4);
@@ -1939,6 +1968,12 @@ function createGalaxy(canvas, data, opts = {}) {
       if (t >= 1) tween = null; busy = true;
     }
     if (st.spin && !calm && !drag && !pinch && now - lastTouch > 6000) { cam.yaw += .0012; busy = true; }
+    if (visible.some(n => n.comet)) {
+      let R = 0; for (const n of visible) if (!n.comet) R = Math.max(R, Math.hypot(n.x, n.y, n.z));
+      orbitR = Math.max(160, R); const sec = now / 1000;
+      for (const n of visible) if (n.comet) { [n.x, n.y, n.z] = cometAt(n, cometTh(n, sec)); n.vx = n.vy = n.vz = 0; }
+      if (!calm) busy = true;
+    }
     for (const n of visible) {
       const want = until && n.born && n.born > until ? 0 : 1;
       if (n.on !== want) { n.on += (want - n.on) * .12; if (Math.abs(want - n.on) < .01) n.on = want; busy = true; }
@@ -2030,7 +2065,7 @@ function createGalaxy(canvas, data, opts = {}) {
 
   return {
     stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); canvas.oncontextmenu = null; },
-    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => !["color", "spin", "names", "worm"].includes(k))); },
+    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => !["color", "spin", "names", "worm", "today"].includes(k))); },
     state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
     zoom(f) { tween = null; lastTouch = performance.now(); cam.dist = Math.max(40, Math.min(8000, cam.dist / f)); kick(); },
     light(ids, fly = true) {   // light up these notes' stars and fly to frame them; [] clears
@@ -2046,6 +2081,8 @@ function createGalaxy(canvas, data, opts = {}) {
       route = chain.slice(1).map((n, i) => [chain[i], n]); lit = new Set(chain); aim(); frameLit(true);
       return chain.map(n => n.id);
     },
+    recent(k = 12) { return visible.filter(n => n.on > .5).sort((a, b) => (b.edited || 0) - (a.edited || 0)).slice(0, k).map(n => n.id); },
+    isComet(id) { return !!byId.get(id)?.comet; },
     clearPath() { if (route.length) { route = []; lit = new Set(); aim(); kick(); } },
     wormholes(list) { worms = list.map(w => ({ a: byId.get(w.a), b: byId.get(w.b), score: w.score })).filter(w => w.a && w.b); kick(); },
     wormsOf(id) {
@@ -2079,12 +2116,13 @@ function createGalaxy(canvas, data, opts = {}) {
   };
 }
 
-async function showGraph(focus) {
+async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (from a note's 🌌 button)
   S.view = "graph"; S.current = null; setRight(false); renderSidebar();
   $("#content").innerHTML = `<div class="gwrap">
     <canvas id="graph" aria-label="Graph of your notes"></canvas>
     <div class="g-top">
       <button class="glass g-bar" id="gBar" aria-expanded="false" title="Show or hide the view options">☰ Options</button>
+      <button class="glass g-bar" id="gTourBtn" title="Fly from star to star through your most recent notes" style="display:none">▶ Tour</button>
       <button class="glass g-bar" id="gAskBtn" title="Ask a question: the notes the answer uses light up" style="display:none">✨ Ask</button>
       <div class="glass g-filters" id="gFilters"></div>
     </div>
@@ -2103,12 +2141,12 @@ async function showGraph(focus) {
   if (S.graph) S.graph.stop();
   const saved = JSON.parse(store.get("brain.gstate") || "{}");
   const state = { showAuto: saved.showAuto ?? true, showOrphans: saved.showOrphans ?? true, showPrivate: saved.showPrivate ?? true, hidden: new Set(saved.hidden || []), color: saved.color || "topic",
-                  three: !!saved.three, spin: saved.spin ?? true, names: saved.names ?? true, core: saved.core ?? true, worm: !!saved.worm };
+                  three: galaxy || !!saved.three, spin: saved.spin ?? true, names: saved.names ?? true, core: saved.core ?? true, worm: !!saved.worm, comets: saved.comets ?? true, today: saved.today ?? true };
   const persist = () => store.set("brain.gstate", JSON.stringify({ ...g.state, hidden: [...g.state.hidden], local: undefined }));
   const card = $("#gCard");
   let g = null;  // assigned below; callbacks may run while it's being created
   let closeAsk = null;   // set up with ✨ Ask below
-  let pickFrom = null;   // 🧭 "Path to…": the note we start from, waiting for a second click
+  let pickFrom = null, stopTour = null;   // 🧭 "Path to…": the note we start from, waiting for a second click
   let wormPairs = null;
   const loadWorms = async () => {   // 🌀 fetched once per visit, only when wormholes are switched on
     try { wormPairs = wormPairs || (await api("GET", "graph/wormholes")).pairs; } catch { wormPairs = []; }
@@ -2121,6 +2159,8 @@ async function showGraph(focus) {
     $(".gwrap").classList.toggle("galaxy", !!st.three);
     $("#gSpin").style.display = st.three ? "" : "none";
     $("#gAskBtn").style.display = st.three && S.info.chat ? "" : "none";
+    $("#gTourBtn").style.display = st.three ? "" : "none";
+    stopTour?.();
     if (!st.three) closeAsk?.();
     g = S.graph = (st.three ? createGalaxy : createGraph)(fresh, data, graphOpts(st, at));
     pickFrom = null;
@@ -2174,6 +2214,7 @@ async function showGraph(focus) {
         <div class="gm"><span>${esc(n.folder || "notes")}</span><span>${n.deg} link${n.deg === 1 ? "" : "s"}</span>${n.level === 2 ? "<span>🔒 private</span>" : n.level === 1 ? "<span>🏠 local AI</span>" : ""}</div>
         <p id="gSnip">…</p>
         <div class="row"><button class="btn primary" id="gOpen">Open note</button><button class="btn" id="gLocal">${local ? "Show everything" : "Focus on this"}</button>${g?.path ? `<button class="btn" id="gPath" title="Show how this note connects to another one">🧭 Path to…</button>` : ""}</div>
+        ${n.deg === 0 && g?.isComet?.(n.id) ? `<div class="g-worms" id="gLonely"><small>☄ A lonely note: no links yet. Looking for where it belongs…</small></div>` : ""}
         ${worms.length ? `<div class="g-worms"><small>🌀 Maybe connected</small>${worms.map(w => `<div><button class="lnk" data-go="${esc(w.id)}">${esc(w.title)}</button><button class="btn" data-link="${esc(w.id)}" title="Add a link between these two notes">Link</button></div>`).join("")}</div>` : ""}`;
       card.querySelector(".x").onclick = () => g.select(null, false);
       if ($("#gPath")) $("#gPath").onclick = () => {
@@ -2181,13 +2222,22 @@ async function showGraph(focus) {
         card.innerHTML = `<h4><b>🧭 Path from ${esc(n.title)}</b><button class="x" aria-label="Cancel">×</button></h4><p>Now click another star to see how they connect.</p>`;
         card.querySelector(".x").onclick = () => g.select(null, false);
       };
-      card.querySelectorAll("[data-go]").forEach(b => b.onclick = () => g.select(b.dataset.go));
-      card.querySelectorAll("[data-link]").forEach(b => b.onclick = async () => {
+      const wire = () => card.querySelectorAll("[data-go]").forEach(b => b.onclick = () => g.select(b.dataset.go));
+      wire();
+      const wireLinks = () => card.querySelectorAll("[data-link]").forEach(b => b.onclick = async () => {
         b.disabled = true;
         try { await api("POST", "graph/link", { a: n.id, b: b.dataset.link }); g.link(n.id, b.dataset.link); wormPairs = wormPairs?.filter(w => !(new Set([w.a, w.b]).has(n.id) && new Set([w.a, w.b]).has(b.dataset.link)));
               toast("Linked ✓"); g.select(n.id, false); }
         catch (e) { b.disabled = false; if (e.message !== "auth") toast(e.message); }
       });
+      wireLinks();
+      if ($("#gLonely")) api("GET", "connections?" + q({ path: n.id })).then(c => {
+        const box = $("#gLonely"); if (!box || g.state.local) return;
+        const sim = (c.similar || []).filter(x => x.path !== n.id).slice(0, 3);
+        box.innerHTML = sim.length ? `<small>☄ A lonely note. It might belong with:</small>` + sim.map(x => `<div><button class="lnk" data-go="${esc(x.path)}">${esc(x.title)}</button><button class="btn" data-link="${esc(x.path)}" title="Link this note to it">Link</button></div>`).join("")
+          : `<small>☄ A lonely note: no links yet, and nothing similar found.</small>`;
+        wire(); wireLinks();
+      }).catch(() => { });
       $("#gOpen").onclick = () => { location.hash = noteHref(n.id); };
       $("#gLocal").onclick = () => { g.set({ local: local ? null : { id: n.id, depth: 2 } }); setTimeout(() => g.fit(), 60); g.select(n.id, false); };
       try { const note = await api("GET", "note?" + q({ path: n.id })); const sn = $("#gSnip"); if (sn) sn.textContent = plainSnippet(note.text) || "Empty note"; } catch { }
@@ -2212,7 +2262,7 @@ async function showGraph(focus) {
   // filter chips
   const renderFilters = () => {
     const st = g.state;
-    $("#gFilters").innerHTML = `<button class="fchip mode" id="g3d" title="Switch between the flat map and a 3D galaxy you can fly through">${st.three ? "◎ 2D map" : "🌌 3D galaxy"}</button><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.three && st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}${st.three ? `<button class="fchip ${st.core ? "" : "off"}" data-t="core" title="Put your most-linked note in the middle as a glowing sun">☀ Core</button><button class="fchip ${st.worm ? "" : "off"}" data-t="worm" title="Dashed lines between notes that seem related but aren't linked yet">🌀 Wormholes</button>` : ""}<span class="fsep"></span>` +
+    $("#gFilters").innerHTML = `<button class="fchip mode" id="g3d" title="Switch between the flat map and a 3D galaxy you can fly through">${st.three ? "◎ 2D map" : "🌌 3D galaxy"}</button><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.three && st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}${st.three ? `<button class="fchip ${st.core ? "" : "off"}" data-t="core" title="Put your most-linked note in the middle as a glowing sun">☀ Core</button><button class="fchip ${st.worm ? "" : "off"}" data-t="worm" title="Dashed lines between notes that seem related but aren't linked yet">🌀 Wormholes</button><button class="fchip ${st.comets ? "" : "off"}" data-t="comets" title="Notes with no links fly around the edge as comets: click one to find where it belongs">☄ Comets</button><button class="fchip ${st.today ? "" : "off"}" data-t="today" title="Join today's notes with a thin line, in the order you wrote them">✧ Today</button>` : ""}<span class="fsep"></span>` +
       g.folders.map(f => `<button class="fchip ${st.hidden.has(f) ? "off" : ""}" data-f="${esc(f)}" title="Show or hide ${esc(f)}"><i style="background:${st.color === "folder" ? folderColor(f === "other" ? "" : f) : "var(--muted)"}"></i>${esc(f)} <small>${g.count(f)}</small></button>`).join("") +
       `<span class="fsep"></span>
        <button class="fchip ${st.showAuto ? "" : "off"}" data-t="showAuto" title="Links the brain added automatically">✦ Auto links</button>
@@ -2307,6 +2357,16 @@ async function showGraph(focus) {
       if (born.length) { data = fresh; toast(born.length === 1 ? `✨ New star: ${born[0].title}` : `✨ ${born.length} new stars`); }
     } catch { }
   }, 20000);
+  // ▶ Tour: fly through the most recent notes, one every 6 s; any touch on the galaxy stops it
+  const tourBtn = $("#gTourBtn"); let tourT = 0;
+  stopTour = () => { if (!tourT) return; clearInterval(tourT); tourT = 0; tourBtn.textContent = "▶ Tour"; tourBtn.classList.remove("on"); };
+  tourBtn.onclick = () => {
+    if (tourT) return stopTour();
+    const ids = g.recent?.(12) || []; if (!ids.length) return;
+    let i = 0; const step = () => { if (S.view !== "graph" || !g.recent) return stopTour(); g.select(ids[i++ % ids.length]); };
+    tourBtn.textContent = "■ Stop tour"; tourBtn.classList.add("on"); step(); tourT = setInterval(step, 6000);
+  };
+  $(".gwrap canvas") && $(".gwrap").addEventListener("pointerdown", e => { if (e.target.tagName === "CANVAS") stopTour(); });
   $("#gIn").onclick = () => g.zoom(1.4); $("#gOut").onclick = () => g.zoom(1 / 1.4); $("#gFit").onclick = () => g.fit();
   const spinBtn = () => $("#gSpin").classList.toggle("on", !!g.state.spin);
   $("#gSpin").onclick = () => { g.set({ spin: !g.state.spin }); persist(); spinBtn(); }; spinBtn();
@@ -3410,13 +3470,14 @@ async function route() {
   if (LIVE.on && !location.hash.startsWith("#chat")) stopLive();
   S.nav = (S.nav || 0) + 1;    // anything still loading for the previous page will notice and stop
   closeDrawer(); closeModal();
-  if (S.graph && !location.hash.startsWith("#graph")) { S.graph.stop(); S.graph = null; }
+  if (S.graph && !/^#(graph|galaxy)/.test(location.hash)) { S.graph.stop(); S.graph = null; }
   if (S.mini) { S.mini.stop(); S.mini = null; }
-  if (location.hash.startsWith("#graph") || location.hash.startsWith("#note")) GRAPH.at = 0;  // notes may have changed
+  if (/^#(graph|galaxy|note)/.test(location.hash)) GRAPH.at = 0;  // notes may have changed
   const h = location.hash.slice(1), [k, ...rest] = h.split("="), v = decodeURIComponent(rest.join("="));
   if (k === "note" && v) return showNote(v);
   if (k === "search" && v) return showSearch(v);
   if (k === "graph") return showGraph(v || null);
+  if (k === "galaxy") return showGraph(v || null, true);
   if (k === "chat") return showChat();
   if (k === "tasks") return showTasks();
   if (k === "status") return showStatus();
