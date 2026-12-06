@@ -188,6 +188,8 @@ textarea.editor:focus { border-color: var(--accent); }
 .g-results button:hover, .g-results button.sel { background: var(--accent-soft); }
 .g-results i, .fchip i, .g-card h4 i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .g-filters { display: flex; gap: 2px; padding: 4px; flex-wrap: wrap; align-items: center; }
+.g-bar { border: 0; height: 40px; padding: 0 14px; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text); white-space: nowrap; }
+.g-bar.on { color: var(--accent); }
 .fchip { border: 0; background: transparent; padding: 6px 10px; border-radius: 10px; font-size: 13px; display: inline-flex; gap: 7px; align-items: center; color: var(--text); white-space: nowrap; transition: opacity .15s, background .15s; }
 .fchip[data-f] { text-transform: capitalize; }
 .fchip.mode { background: var(--panel-2); }
@@ -224,8 +226,8 @@ textarea.editor:focus { border-color: var(--accent); }
 .mini-graph canvas { width: 100%; height: 100%; display: block; cursor: default; touch-action: pan-y; }
 .mini-graph a { position: absolute; right: 8px; bottom: 8px; font-size: 12px; text-decoration: none; padding: 3px 9px; border-radius: 99px; }
 @media (max-width: 900px) {
-  .g-find { width: 100%; }
-  .g-filters { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .g-find { width: auto; flex: 1; min-width: 0; }
+  .g-filters { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
   .g-filters::-webkit-scrollbar { display: none; }
   .g-card { left: 12px; right: 12px; width: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
   .g-zoom { bottom: auto; top: 112px; }
@@ -1964,6 +1966,7 @@ async function showGraph(focus) {
     <canvas id="graph" aria-label="Graph of your notes"></canvas>
     <div class="g-top">
       <div class="glass g-find">${ICON.search}<input id="gFind" placeholder="Find a note…" autocomplete="off" aria-label="Find a note"><div class="glass g-results" id="gResults"></div></div>
+      <button class="glass g-bar" id="gBar" aria-expanded="false" title="Show or hide the view options">☰ Options</button>
       <div class="glass g-filters" id="gFilters"></div>
     </div>
     <div class="glass g-zoom"><button id="gIn" title="Zoom in">+</button><button id="gOut" title="Zoom out">−</button><button id="gFit" title="Show everything">⤢</button><button id="gSpin" title="Slowly orbit" style="display:none">⟳</button></div>
@@ -2055,6 +2058,14 @@ async function showGraph(focus) {
     $("#g3d").onclick = () => { const st = { ...g.state, local: null, three: !g.state.three }; make(st, null); persist(); renderFilters(); };
   };
   renderFilters();
+  // the options bar folds away so the galaxy isn't crowded (remembered per device)
+  const barBtn = $("#gBar"), showBar = open => {
+    $("#gFilters").style.display = open ? "" : "none";
+    barBtn.classList.toggle("on", open); barBtn.setAttribute("aria-expanded", open);
+    barBtn.textContent = open ? "✕ Hide options" : "☰ Options";
+  };
+  showBar(store.get("brain.gbar") === "open");
+  barBtn.onclick = () => { const open = $("#gFilters").style.display === "none"; store.set("brain.gbar", open ? "open" : "closed"); showBar(open); };
   // find a note
   const find = $("#gFind"), res = $("#gResults"); let hits = [], sel = 0;
   const showHits = () => {
