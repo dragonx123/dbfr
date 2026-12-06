@@ -1767,6 +1767,14 @@ class TestConnections(VaultTest):
         self.assertIn("get_weather", [t["function"]["name"] for t in CHAT_LOG[-1]["tools"]])
 
 
+class TestScanPage(unittest.TestCase):
+    def test_page_has_scan_view(self):
+        page = (HERE / "web/index.html").read_text()
+        for bit in ["📡 Scan", "◎ Map", "🌌 Galaxy", "function scanId(", "function scanStatus(", 'look === "scan"',
+                    "NETWORK SCAN", "PROFILE // NOTE", "prefers-reduced-motion"]:
+            self.assertIn(bit, page)
+
+
 if __name__ == "__main__":
     unittest.main()
 
