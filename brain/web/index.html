@@ -1565,7 +1565,7 @@ function createGalaxy(canvas, data, opts = {}) {
     byId.set(n.id, o); return o;
   });
   const allEdges = data.edges.map(e => ({ s: byId.get(e.s), t: byId.get(e.t), auto: e.auto })).filter(e => e.s && e.t);
-  const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: null, color: "topic", spin: !calm, ...(opts.state || {}) };
+  const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: null, color: "topic", spin: !calm, names: true, ...(opts.state || {}) };
   let until = null;   // timeline: only notes written by this day are shown
   const meteors = []; let nextMeteor = performance.now() + 2500;
   let edges = [], visible = [], adj = new Map(), alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0;
@@ -1811,7 +1811,7 @@ function createGalaxy(canvas, data, opts = {}) {
       if (n === selected) { ctx.beginPath(); ctx.arc(p.x, p.y, rr + 7, 0, 7); ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 1.5; ctx.stroke(); }
     }
     // topic names: big, spaced-out letters floating over each cluster, like constellation names
-    if (names.length) {
+    if (names.length && st.names) {
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       for (const nm of names.sort((a, b) => b.d - a.d)) {
         const size = Math.max(11, Math.min(26, 15 * nm.s * 2.2)), a = Math.min(.55, 700 / nm.d * .5) * (1 - dim * .85);
@@ -1948,7 +1948,7 @@ function createGalaxy(canvas, data, opts = {}) {
 
   return {
     stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); canvas.oncontextmenu = null; },
-    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color" && k !== "spin")); },
+    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color" && k !== "spin" && k !== "names")); },
     state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
     zoom(f) { tween = null; lastTouch = performance.now(); cam.dist = Math.max(40, Math.min(8000, cam.dist / f)); kick(); },
     days: () => [...new Set(nodes.map(n => n.born).filter(Boolean))].sort(),
@@ -1976,7 +1976,7 @@ async function showGraph(focus) {
   if (S.graph) S.graph.stop();
   const saved = JSON.parse(store.get("brain.gstate") || "{}");
   const state = { showAuto: saved.showAuto ?? true, showOrphans: saved.showOrphans ?? true, showPrivate: saved.showPrivate ?? true, hidden: new Set(saved.hidden || []), color: saved.color || "topic",
-                  three: !!saved.three, spin: saved.spin ?? true };
+                  three: !!saved.three, spin: saved.spin ?? true, names: saved.names ?? true };
   const persist = () => store.set("brain.gstate", JSON.stringify({ ...g.state, hidden: [...g.state.hidden], local: undefined }));
   const card = $("#gCard");
   let g = null;  // assigned below; callbacks may run while it's being created
@@ -2043,7 +2043,7 @@ async function showGraph(focus) {
   // filter chips
   const renderFilters = () => {
     const st = g.state;
-    $("#gFilters").innerHTML = `<button class="fchip mode" id="g3d" title="Switch between the flat map and a 3D galaxy you can fly through">${st.three ? "◎ 2D map" : "🌌 3D galaxy"}</button><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button><span class="fsep"></span>` +
+    $("#gFilters").innerHTML = `<button class="fchip mode" id="g3d" title="Switch between the flat map and a 3D galaxy you can fly through">${st.three ? "◎ 2D map" : "🌌 3D galaxy"}</button><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.three && st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}<span class="fsep"></span>` +
       g.folders.map(f => `<button class="fchip ${st.hidden.has(f) ? "off" : ""}" data-f="${esc(f)}" title="Show or hide ${esc(f)}"><i style="background:${st.color === "folder" ? folderColor(f === "other" ? "" : f) : "var(--muted)"}"></i>${esc(f)} <small>${g.count(f)}</small></button>`).join("") +
       `<span class="fsep"></span>
        <button class="fchip ${st.showAuto ? "" : "off"}" data-t="showAuto" title="Links the brain added automatically">✦ Auto links</button>
