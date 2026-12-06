@@ -1563,17 +1563,32 @@ function createGalaxy(canvas, data, opts = {}) {
   let lastTouch = -1e9, t0 = performance.now();
 
   // a starfield far away: directions only, so it turns with you but never gets closer
-  const stars = Array.from({ length: 420 }, (_, i) => {
-    const u = seeded("s" + i) * 2 - 1, v = seeded("v" + i) * Math.PI * 2, q = Math.sqrt(1 - u * u);
-    return { x: q * Math.cos(v), y: u, z: q * Math.sin(v), b: .25 + seeded("b" + i) * .75, s: seeded("z" + i) < .08 ? 1.6 : .9, tw: seeded("t" + i) * 9 };
+  const STAR_COLS = ["#dfe6ff", "#dfe6ff", "#dfe6ff", "#bcd0ff", "#ffe9c7", "#ffd2b0"];
+  let seed = 20261206;
+  const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const stars = Array.from({ length: 2600 }, (_, i) => {
+    let x, y, z;
+    if (i < 1100) {   // a faint Milky Way: stars bunched along one tilted band of the sky
+      const v = rnd() * Math.PI * 2, lat = (rnd() + rnd() + rnd() - 1.5) * .3;
+      x = Math.cos(lat) * Math.cos(v); y = Math.sin(lat); z = Math.cos(lat) * Math.sin(v);
+      [y, z] = [y * .82 - z * .57, y * .57 + z * .82];
+    } else { const u = rnd() * 2 - 1, v = rnd() * Math.PI * 2, q = Math.sqrt(1 - u * u); x = q * Math.cos(v); y = u; z = q * Math.sin(v); }
+    const r = rnd();
+    return { x, y, z, b: .3 + rnd() * .6, s: r < .03 ? 2.2 : r < .25 ? 1.6 : 1.1, glow: r < .012, c: STAR_COLS[Math.floor(rnd() * STAR_COLS.length)], tw: rnd() * 9 };
   });
+  // a few far-away planets, lit from one side; they turn with the sky
+  const planets = [
+    { dir: [-.55, .32, -.77], size: .05, col: [196, 132, 92], ring: false },
+    { dir: [.7, -.18, .69], size: .065, col: [92, 128, 178], ring: true },
+    { dir: [.12, .55, .83], size: .026, col: [170, 150, 200], ring: false },
+  ].map(p => { const l = Math.hypot(...p.dir); return { ...p, x: p.dir[0] / l, y: p.dir[1] / l, z: p.dir[2] / l }; });
   // one pre-drawn glow per colour (much faster than gradients every frame)
   const sprites = new Map();
   const sprite = col => {
     if (sprites.has(col)) return sprites.get(col);
     const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d");
     const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(.1, col); gr.addColorStop(.3, col + "66"); gr.addColorStop(.6, col + "14"); gr.addColorStop(1, col + "00");
+    gr.addColorStop(0, "rgba(255,255,255,.8)"); gr.addColorStop(.08, col); gr.addColorStop(.25, col + "44"); gr.addColorStop(.55, col + "0c"); gr.addColorStop(1, col + "00");
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64); sprites.set(col, c); return c;
   };
   const colorOf = n => st.color === "topic" ? (n.topic >= 0 && n.topic < 8 ? TOPIC_DARK[n.topic] : GALAXY_F.other) : GALAXY_F[fkey(n.folder)];
@@ -1673,13 +1688,35 @@ function createGalaxy(canvas, data, opts = {}) {
     const bg = ctx.createRadialGradient(W * .5, H * .55, 0, W * .5, H * .55, Math.max(W, H) * .8);
     bg.addColorStop(0, "#0d0f22"); bg.addColorStop(.55, "#07081a"); bg.addColorStop(1, "#030409");
     ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-    // far stars
-    ctx.fillStyle = "#dfe6ff";
+    // far stars and planets: directions only, so they turn with you but never get closer
+    const sky = (x, y, z, o) => {
+      const x1 = x * cy_ - z * sy_, z1 = x * sy_ + z * cy_, y2 = y * cp_ - z1 * sp_, z2 = y * sp_ + z1 * cp_;
+      if (z2 > -.05) return null;
+      const k = F / -z2 * .45; o.x = W / 2 + x1 * k; o.y = CY - y2 * k; o.k = k; return o;   // a wide lens: plenty of sky in view
+    };
+    const sp = {};
     for (const s of stars) {
-      const x1 = s.x * cy_ - s.z * sy_, z1 = s.x * sy_ + s.z * cy_, y2 = s.y * cp_ - z1 * sp_, z2 = s.y * sp_ + z1 * cp_;
-      if (z2 > -.05) continue;
-      const k = F / -z2 * .9, x = W / 2 + x1 * k, y = CY - y2 * k; if (x < 0 || y < 0 || x > W || y > H) continue;
-      ctx.globalAlpha = s.b * (calm ? .7 : .55 + .45 * Math.sin(time * 1.3 + s.tw)); ctx.fillRect(x, y, s.s, s.s);
+      if (!sky(s.x, s.y, s.z, sp) || sp.x < -4 || sp.y < -4 || sp.x > W + 4 || sp.y > H + 4) continue;
+      const a = s.b * (calm ? .75 : .6 + .4 * Math.sin(time * 1.1 + s.tw));
+      if (s.glow) { ctx.globalAlpha = a * .5; ctx.drawImage(sprite(s.c), sp.x - 7, sp.y - 7, 14, 14); }
+      ctx.globalAlpha = a; ctx.fillStyle = s.c; ctx.fillRect(sp.x - s.s / 2, sp.y - s.s / 2, s.s, s.s);
+    }
+    for (const pl of planets) {
+      if (!sky(pl.x, pl.y, pl.z, sp)) continue;
+      const r = pl.size * sp.k * 1.6; if (sp.x < -r * 3 || sp.y < -r * 3 || sp.x > W + r * 3 || sp.y > H + r * 3) continue;
+      const [cr, cg, cb] = pl.col, lit = (f, a) => `rgba(${Math.round(cr * f)},${Math.round(cg * f)},${Math.round(cb * f)},${a})`;
+      ctx.globalAlpha = .75;
+      const halo = ctx.createRadialGradient(sp.x, sp.y, r * .9, sp.x, sp.y, r * 1.5);
+      halo.addColorStop(0, lit(1, .18)); halo.addColorStop(1, lit(1, 0));
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(sp.x, sp.y, r * 1.5, 0, 7); ctx.fill();
+      const body = ctx.createRadialGradient(sp.x - r * .45, sp.y - r * .45, r * .1, sp.x, sp.y, r);   // sunlight from the upper left
+      body.addColorStop(0, lit(1.05, 1)); body.addColorStop(.55, lit(.55, 1)); body.addColorStop(1, lit(.12, 1));
+      ctx.fillStyle = body; ctx.beginPath(); ctx.arc(sp.x, sp.y, r, 0, 7); ctx.fill();
+      if (pl.ring) {
+        ctx.save(); ctx.translate(sp.x, sp.y); ctx.rotate(-.35); ctx.scale(1, .28);
+        ctx.strokeStyle = lit(1.1, .45); ctx.lineWidth = r * .16; ctx.beginPath(); ctx.arc(0, 0, r * 1.75, Math.PI * 1.02, Math.PI * 1.98, true); ctx.stroke();   // front half of the ring
+        ctx.restore();
+      }
     }
     ctx.globalAlpha = 1;
     if (!visible.length) {
@@ -1699,7 +1736,7 @@ function createGalaxy(canvas, data, opts = {}) {
         const p = project(cx, cy, cz, {}); if (!p.vis) continue;
         const rad = (R * 1.35 + 40) * p.s; if (rad < 4) continue;
         const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad), col = TOPIC_DARK[t];
-        gr.addColorStop(0, col + "2a"); gr.addColorStop(.5, col + "10"); gr.addColorStop(1, col + "00");
+        gr.addColorStop(0, col + "1c"); gr.addColorStop(.5, col + "0a"); gr.addColorStop(1, col + "00");
         ctx.globalAlpha = 1 - dim * .6; ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 7); ctx.fill();
       }
     }
@@ -1711,14 +1748,14 @@ function createGalaxy(canvas, data, opts = {}) {
       const fade = Math.min(1, 900 / ((a.d + b.d) / 2));
       const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y); g.addColorStop(0, colorOf(e.s)); g.addColorStop(1, colorOf(e.t));
       ctx.strokeStyle = g; ctx.lineWidth = hot ? 1.8 : (e.auto ? .7 : 1.1);
-      ctx.globalAlpha = hot ? .55 : fade * (e.auto ? .2 : .32) * (1 - dim * .8);
+      ctx.globalAlpha = hot ? .4 : fade * (e.auto ? .2 : .32) * (1 - dim * .8);
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       if (hot) {   // pulses of light travelling away from the focused star
         const from = e.s === focus ? a : b, to = e.s === focus ? b : a;
         for (let i = 0; i < 3; i++) {
           const t = calm ? (i + 1) / 4 : (time * .45 + i / 3 + seeded(e.s.id + e.t.id)) % 1;
           const x = from.x + (to.x - from.x) * t, y = from.y + (to.y - from.y) * t, sz = 10 * Math.max(.5, Math.min(1.6, (from.s + to.s) / 2));
-          ctx.globalAlpha = Math.sin(t * Math.PI); ctx.drawImage(sprite(colorOf(focus)), x - sz / 2, y - sz / 2, sz, sz);
+          ctx.globalAlpha = Math.sin(t * Math.PI) * .6; ctx.drawImage(sprite(colorOf(focus)), x - sz / 2, y - sz / 2, sz, sz);
         }
       }
     }
@@ -1728,10 +1765,10 @@ function createGalaxy(canvas, data, opts = {}) {
       const p = proj(n); if (!p.vis) continue;
       const col = colorOf(n), lit = focus && (n === focus || nb.has(n)), fade = Math.min(1, 1100 / p.d);
       const a = (1 - dim * (1 - n.hl) * .85) * (.35 + .65 * fade), twinkle = calm ? 1 : .9 + .1 * Math.sin(time * 2 + n.tw);
-      const size = Math.max(3, n.r * p.s * (n === focus ? 10 : 8.5) * twinkle);
-      ctx.globalAlpha = a; ctx.drawImage(sprite(col), p.x - size / 2, p.y - size / 2, size, size);
+      const size = Math.max(3, n.r * p.s * (n === focus ? 8.5 : 7) * twinkle);
+      ctx.globalAlpha = a * .8; ctx.drawImage(sprite(col), p.x - size / 2, p.y - size / 2, size, size);
       if (n === focus || n === selected) {
-        ctx.globalAlpha = .9; ctx.drawImage(sprite("#ffffff"), p.x - size * .2, p.y - size * .2, size * .4, size * .4);
+        ctx.globalAlpha = .55; ctx.drawImage(sprite("#ffffff"), p.x - size * .2, p.y - size * .2, size * .4, size * .4);
       }
       n._lit = lit;
     }
