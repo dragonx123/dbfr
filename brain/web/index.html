@@ -215,6 +215,19 @@ textarea.editor:focus { border-color: var(--accent); }
 .g-zoom button:hover { background: var(--panel-2); }
 .g-zoom button.on { color: var(--accent); }
 .gwrap.galaxy { background: #05060f; }
+/* 📡 Scan: always dark violet, even in light mode */
+.gwrap.scan { background: #06040d; --panel: #110b24; --panel-2: #1d1438; --text: #e9e3ff; --muted: #9a90c8; --border: #3a2b6b; --accent: #ff7ae0; --on-accent: #1a0820; color-scheme: dark; color: var(--text); }
+.gwrap.scan .btn { color: var(--text); }
+.gwrap.scan .g-stats { display: none; }
+.gwrap.scan .g-card { border: 1px solid #ff7ae0; border-radius: 6px; background: rgba(10,6,22,.94); box-shadow: 0 0 26px rgba(255,122,224,.22); }
+.g-card .pf { font: 600 10px/1 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: .22em; color: #ff7ae0; margin: 0 0 7px; }
+.g-card .ptab { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 9px 0 11px; font: 12px/1.45 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+.g-card .ptab dt { color: #9a90c8; letter-spacing: .08em; }
+.g-card .ptab dd { margin: 0; color: #e9e3ff; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-card .ptab .st-ACTIVE { color: #7dffb0; } .g-card .ptab .st-IDLE { color: #a58bff; } .g-card .ptab .st-ARCHIVED { color: #9a90c8; }
+.fseg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 11px; background: var(--panel-2); }
+.fseg .fchip.mode { background: transparent; padding: 4px 9px; }
+.fseg .fchip.mode.on { background: var(--panel); box-shadow: 0 1px 4px rgba(0,0,0,.18); color: var(--accent); }
 .gwrap.galaxy canvas { cursor: grab; }
 .gwrap.galaxy .g-stats { color: #8d93ad; bottom: 66px; }
 .g-time { position: absolute; left: 12px; bottom: 12px; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; width: min(480px, calc(100% - 430px)); min-width: 280px; }
@@ -1253,6 +1266,13 @@ async function graphData(fresh = false) {
 const KNOWN_F = ["inbox", "notes", "memory", "journal"];
 const fkey = f => KNOWN_F.includes(f) ? f : "other";
 const seeded = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
+// 📡 Scan view: a stable ID from the note's path, and how fresh the note is
+function scanId(path) { return "0x" + Math.floor(seeded(path) * 0xffffff).toString(16).toUpperCase().padStart(6, "0"); }
+function scanStatus(edited, now = Date.now()) {
+  const days = (now / 1000 - (edited || 0)) / 86400;
+  return !edited ? "ARCHIVED" : days < 30 ? "ACTIVE" : days < 365 ? "IDLE" : "ARCHIVED";
+}
+const SCAN_V = "#a58bff", SCAN_P = "#ff7ae0", SCAN_BG = "#06040d", MONO = `ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace`;
 const TOPIC_DARK = ["#9d8df5", "#4cc3f0", "#4fd1a1", "#f5c451", "#f27fb2", "#f79a5b", "#a8d65c", "#7fa6ff"];
 const TOPIC_LIGHT = ["#6d5bd0", "#0b8fc4", "#0f9d6e", "#c98a0a", "#d0497f", "#d9692a", "#5f9a1d", "#3f6fd8"];
 // Group notes that link to each other into topics (label propagation), biggest topic first.
@@ -1281,6 +1301,8 @@ const plainSnippet = text => splitNote(text).body.replace(/```[\s\S]*?```/g, " "
    mini-graph on each note. Only redraws when something changes (easy on phone batteries). */
 function createGraph(canvas, data, opts = {}) {
   const ctx = canvas.getContext("2d"), mini = !!opts.mini;
+  const scan = !mini && opts.look === "scan";   // 📡 the violet scanner look: same map, different drawing
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, anim = scan && !calm;
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   let C = {};
   const readColors = () => {
@@ -1288,6 +1310,7 @@ function createGraph(canvas, data, opts = {}) {
     C.f = Object.fromEntries([...KNOWN_F, "other"].map(f => [f, css("--f-" + f)]));
     const m = C.bg.match(/^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})/i);
     C.dark = m ? (0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16)) < 128 : false;
+    if (scan) Object.assign(C, { bg: SCAN_BG, text: "#ffffff", muted: "#8a7fc0", accent: SCAN_P, border: "#2a2050", dark: true });
   };
   readColors();
   const scheme = matchMedia("(prefers-color-scheme: dark)"), onScheme = () => { readColors(); kick(); };
@@ -1309,6 +1332,9 @@ function createGraph(canvas, data, opts = {}) {
   let edges = [], visible = [], visSet = new Set(), adj = new Map();
   let alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0, flow = 0, flowUntil = 0;
   const view = { x: 0, y: 0, k: 1 }; let tween = null, W = 0, H = 0, dpr = 1;
+  let routeSet = null, routeE = null;            // 🧭 Path to…: the notes and links on the route
+  let frameN = 0, lastDraw = 0, logMsg = null;   // 📡 frames drawn (for checks), the HUD's latest event
+  const clockT = scan && calm ? setInterval(() => kick(), 30000) : 0;   // reduced motion: just keep the clock right
 
   function rebuild(reheat = true) {
     const ok = n => !st.hidden.has(n.folder || "other") && (st.showPrivate || n.level !== 2);
@@ -1390,12 +1416,88 @@ function createGraph(canvas, data, opts = {}) {
     W = r.width; H = r.height; canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); kick();
   }
   const near = () => { const f = hover || selected; return f ? adj.get(f) || new Set() : null; };
-  const colorOf = n => st.color === "topic" && n.topic >= 0 && n.topic < 8 ? (C.dark ? TOPIC_DARK : TOPIC_LIGHT)[n.topic]
+  const colorOf = n => scan ? SCAN_V : st.color === "topic" && n.topic >= 0 && n.topic < 8 ? (C.dark ? TOPIC_DARK : TOPIC_LIGHT)[n.topic]
     : st.color === "topic" ? C.f.other : C.f[fkey(n.folder)];
-  function draw() {
+  // 📡 Scan background: hex pattern that moves with the map, radar rings and a slow sweep around the screen's centre
+  function scanBack(now) {
+    const s = 28 * view.k;
+    if (s >= 10) {
+      const hw = s * Math.sqrt(3), vh = s * 1.5;
+      const ox = ((W / 2 + view.x) % hw + hw) % hw, oy = ((H / 2 + view.y) % (vh * 2) + vh * 2) % (vh * 2);
+      ctx.beginPath();
+      for (let row = -2, y = oy - vh * 2; y < H + vh; row++, y += vh)
+        for (let x = ox - hw * 2 + (row & 1 ? hw / 2 : 0); x < W + hw; x += hw)
+          for (let i = 0; i <= 6; i++) { const a = Math.PI / 6 + i * Math.PI / 3, px = x + Math.cos(a) * s, py = y + Math.sin(a) * s; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+      ctx.strokeStyle = SCAN_V; ctx.globalAlpha = .06; ctx.lineWidth = 1; ctx.stroke();
+    }
+    const cx = W / 2, cy = H / 2, step = Math.min(W, H) * .14, R = step * 4.6;
+    ctx.globalAlpha = .1; ctx.strokeStyle = SCAN_V;
+    for (let i = 1; i <= 4; i++) { ctx.beginPath(); ctx.arc(cx, cy, step * i, 0, 7); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R);
+    ctx.globalAlpha = .05; ctx.stroke();
+    const ang = calm ? Math.PI / 6 : (now / 8000 % 1) * Math.PI * 2, wedge = 40 / 360;
+    if (ctx.createConicGradient) {
+      const g = ctx.createConicGradient(ang - wedge * Math.PI * 2, cx, cy);
+      g.addColorStop(0, "rgba(165,139,255,0)"); g.addColorStop(wedge, "rgba(165,139,255,.18)"); g.addColorStop(wedge + .001, "rgba(165,139,255,0)"); g.addColorStop(1, "rgba(165,139,255,0)");
+      ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = .3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  const brackets = (x, y, R, len) => {   // four corner brackets around a square of half-size R
+    ctx.beginPath();
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      ctx.moveTo(x + sx * R, y + sy * (R - len)); ctx.lineTo(x + sx * R, y + sy * R); ctx.lineTo(x + sx * (R - len), y + sy * R);
+    }
+    ctx.stroke();
+  };
+  let lines = null;
+  // 📡 Scan overlay in screen space: scanlines, vignette, a rare thin glitch, and the HUD frame
+  function scanFront(now, clusters) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1;
+    if (!lines) { const c = document.createElement("canvas"); c.width = 1; c.height = 3; const x = c.getContext("2d"); x.fillStyle = "rgba(0,0,0,.18)"; x.fillRect(0, 0, 1, 1); lines = ctx.createPattern(c, "repeat"); }
+    ctx.fillStyle = lines; ctx.fillRect(0, 0, W, H);
+    const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.max(W, H) * .78);
+    v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.55)"); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+    const slot = String(Math.floor(now / 6000));
+    if (anim && now % 6000 < 120 && seeded(slot) < .5) {   // subtle: one thin band, nudged sideways, at most every 6 s
+      const y = Math.floor(seeded(slot + "y") * (H - 8)), h = 2 + Math.floor(seeded(slot + "h") * 5), dx = 4 + seeded(slot + "x") * 6;
+      ctx.drawImage(canvas, 0, y * dpr, canvas.width, h * dpr, dx, y, W, h);
+      ctx.fillStyle = "rgba(255,122,224,.12)"; ctx.fillRect(0, y, W, h);
+    }
+    // HUD: corner brackets, header with counts, clock, and the event log
+    ctx.strokeStyle = SCAN_V; ctx.globalAlpha = .7; ctx.lineWidth = 1.5;
+    for (const [x, y, sx, sy] of [[10, 10, 1, 1], [W - 10, 10, -1, 1], [W - 10, H - 10, -1, -1], [10, H - 10, 1, -1]]) {
+      ctx.beginPath(); ctx.moveTo(x, y + sy * 18); ctx.lineTo(x, y); ctx.lineTo(x + sx * 18, y); ctx.stroke();
+    }
+    const narrow = W < 600, top = (opts.topSpace?.() || 0) + 4;
+    ctx.font = `600 11px ${MONO}`; ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.letterSpacing = "1.5px";
+    ctx.globalAlpha = .95; ctx.fillStyle = SCAN_V; ctx.fillText("NETWORK SCAN", 18, top);
+    const x0 = 18 + ctx.measureText("NETWORK SCAN").width + 14;
+    ctx.font = `11px ${MONO}`; ctx.fillStyle = "#8a7fc0";
+    ctx.fillText(narrow ? `NODES ${visible.length}` : `NODES ${visible.length} · LINKS ${edges.length} · CLUSTERS ${clusters}`, x0, top);
+    if (!narrow) {
+      ctx.textAlign = "right"; ctx.fillStyle = SCAN_V;
+      ctx.fillText(new Date().toLocaleTimeString([], calm ? { hour: "2-digit", minute: "2-digit", hour12: false } : { hour12: false }), W - 18, top);
+      ctx.textAlign = "left";
+    }
+    if (logMsg) {
+      let t = "> " + logMsg.text;
+      if (anim) t = t.slice(0, 2 + Math.max(0, Math.floor((now - logMsg.at) / 25)));
+      const room = W - 18 - 70;
+      while (t.length > 3 && ctx.measureText(t).width > room) t = t.slice(0, -2) + "…";
+      ctx.fillStyle = "#c9bfff"; ctx.globalAlpha = .9; ctx.fillText(t, 18, H - 26);
+      if (anim && Math.floor(now / 530) % 2) { ctx.fillStyle = SCAN_V; ctx.fillRect(18 + ctx.measureText(t).width + 3, H - 25, 7, 11); }
+    }
+    ctx.letterSpacing = "0px"; ctx.globalAlpha = 1;
+  }
+
+  function draw(now = performance.now()) {
+    frameN++;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
-    if (!mini) {  // soft glow in the middle + a dot grid that moves with the map
+    if (scan) scanBack(now);
+    else if (!mini) {  // soft glow in the middle + a dot grid that moves with the map
       const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * .7);
       g.addColorStop(0, C.dark ? "rgba(157,141,245,.07)" : "rgba(109,91,208,.05)"); g.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
@@ -1409,7 +1511,9 @@ function createGraph(canvas, data, opts = {}) {
     }
     if (!visible.length) {
       ctx.fillStyle = C.muted; ctx.font = `${mini ? 12 : 14}px system-ui, sans-serif`; ctx.textAlign = "center";
-      ctx.fillText(mini ? "No connections yet" : "Nothing to show with these filters", W / 2, H / 2); return;
+      ctx.fillText(mini ? "No connections yet" : "Nothing to show with these filters", W / 2, H / 2);
+      if (scan) scanFront(now, 0);
+      return;
     }
     ctx.translate(W / 2 + view.x, H / 2 + view.y); ctx.scale(view.k, view.k);
     const k = view.k, focus = hover || selected, nb = near();
@@ -1419,6 +1523,8 @@ function createGraph(canvas, data, opts = {}) {
     const degs = visible.map(n => n.deg).sort((a, b) => b - a), hubDeg = Math.max(4, degs[Math.floor(degs.length * .12)] || 4);
     // topic clouds: a soft wash of colour behind each group of linked notes, named after its biggest note
     const names = [];
+    let clusters = 0;
+    if (scan) { const c = new Map(); for (const n of visible) if (n.topic >= 0) c.set(n.topic, (c.get(n.topic) || 0) + 1); for (const v of c.values()) if (v >= 3) clusters++; }
     if (!mini && st.color === "topic") {
       const groups = new Map();
       for (const n of visible) if (n.topic >= 0 && n.topic < 8) { const g = groups.get(n.topic) || groups.set(n.topic, { x: 0, y: 0, c: 0, list: [] }).get(n.topic); g.x += n.x; g.y += n.y; g.c++; g.list.push(n); }
@@ -1430,7 +1536,7 @@ function createGraph(canvas, data, opts = {}) {
         R = R * .9 + 36;
         const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
         gr.addColorStop(0, pal[t] + (C.dark ? "26" : "1f")); gr.addColorStop(.6, pal[t] + (C.dark ? "12" : "0e")); gr.addColorStop(1, pal[t] + "00");
-        ctx.globalAlpha = 1 - dim * .7; ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+        if (!scan) { ctx.globalAlpha = 1 - dim * .7; ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill(); }
         const hub = g.list.reduce((a, b) => b.deg > a.deg ? b : a);
         names.push({ t, text: hub.title.length > 24 ? hub.title.slice(0, 22) + "…" : hub.title, x: cx, y: cy - R * .82 });
       }
@@ -1441,13 +1547,18 @@ function createGraph(canvas, data, opts = {}) {
     // links: calm curves; the focused note's links glow and flow towards where they point
     for (const e of edges) {
       if (!onScreen(e.s) && !onScreen(e.t)) continue;
-      const hot = focus && (e.s === focus || e.t === focus);
+      const hot = focus && (e.s === focus || e.t === focus), onRoute = routeE?.has(e);
       const sx = e.s.x, sy = e.s.y, tx = e.t.x, ty = e.t.y;
       const mx = (sx + tx) / 2 + (ty - sy) * .12, my = (sy + ty) / 2 - (tx - sx) * .12;
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(mx, my, tx, ty);
-      if (hot) {
+      if (onRoute) {
+        ctx.strokeStyle = C.accent; ctx.globalAlpha = 1; ctx.lineWidth = 3.2 / Math.sqrt(k); ctx.setLineDash([]);
+      } else if (hot) {
         ctx.strokeStyle = C.accent; ctx.globalAlpha = .9; ctx.lineWidth = 2 / Math.sqrt(k);
         ctx.setLineDash([7 / k, 7 / k]); ctx.lineDashOffset = -flow / k;
+      } else if (scan) {
+        ctx.strokeStyle = SCAN_V; ctx.globalAlpha = .35 * (1 - dim * .8); ctx.lineWidth = 1 / Math.sqrt(k);
+        ctx.setLineDash(e.auto ? [4 / k, 4 / k] : []);
       } else {
         if (tint) { const g = ctx.createLinearGradient(sx, sy, tx, ty); g.addColorStop(0, colorOf(e.s)); g.addColorStop(1, colorOf(e.t)); ctx.strokeStyle = g; }
         else ctx.strokeStyle = C.muted;
@@ -1457,11 +1568,45 @@ function createGraph(canvas, data, opts = {}) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
+    if (anim && edges.length < 1500) {   // 📡 data packets travelling along the links
+      const p = 2.4 / k;
+      for (const e of edges) {
+        if (!onScreen(e.s) && !onScreen(e.t)) continue;
+        const sx = e.s.x, sy = e.s.y, tx = e.t.x, ty = e.t.y, mx = (sx + tx) / 2 + (ty - sy) * .12, my = (sy + ty) / 2 - (tx - sx) * .12;
+        const t = (now / 4000 + seeded(e.s.id + e.t.id)) % 1, u = 1 - t;
+        const hot = focus && (e.s === focus || e.t === focus) || routeE?.has(e);
+        ctx.globalAlpha = hot ? 1 : .8 * (1 - dim * .85); ctx.fillStyle = hot ? SCAN_P : "#d9ceff";
+        ctx.fillRect(u * u * sx + 2 * u * t * mx + t * t * tx - p / 2, u * u * sy + 2 * u * t * my + t * t * ty - p / 2, p, p);
+      }
+    }
     // nodes
     for (const n of visible) {
       if (!onScreen(n)) continue;
-      const col = colorOf(n), lit = focus && (n === focus || nb.has(n));
+      const col = colorOf(n), lit = focus && (n === focus || nb.has(n)) || !!routeSet?.has(n);
       const a = 1 - dim * (1 - n.hl) * .85;
+      if (scan) {   // 📡 square nodes; hubs get a turning target ring and corner brackets; the selected one is locked on in pink
+        const r = n.r * .72, spin = calm ? 0 : (now / 20000 % 1) * Math.PI * 2;
+        ctx.globalAlpha = a;
+        if (n === focus) { ctx.shadowColor = n === selected ? SCAN_P : SCAN_V; ctx.shadowBlur = 18; }
+        ctx.fillStyle = n === selected ? SCAN_P : SCAN_V; ctx.fillRect(n.x - r, n.y - r, r * 2, r * 2);
+        ctx.shadowBlur = 0; ctx.lineWidth = 1 / k; ctx.strokeStyle = "#e4dcff"; ctx.globalAlpha = a * .8; ctx.strokeRect(n.x - r, n.y - r, r * 2, r * 2);
+        if (n.deg >= hubDeg) {
+          ctx.save(); ctx.translate(n.x, n.y); ctx.rotate(spin);
+          ctx.beginPath(); ctx.arc(0, 0, n.r * 2.4, 0, 7); ctx.setLineDash([5 / k, 4 / k]);
+          ctx.strokeStyle = SCAN_V; ctx.globalAlpha = a * .55; ctx.lineWidth = 1.2 / k; ctx.stroke(); ctx.restore(); ctx.setLineDash([]);
+          ctx.globalAlpha = a * .75; ctx.strokeStyle = SCAN_V; ctx.lineWidth = 1.4 / k; brackets(n.x, n.y, n.r * 3, n.r * 1.1);
+        }
+        if (n.level) {
+          ctx.beginPath(); ctx.arc(n.x, n.y, r * 1.45 + 3 / k, 0, 7); ctx.strokeStyle = SCAN_V; ctx.globalAlpha = a * .6;
+          ctx.lineWidth = 1.1 / k; ctx.setLineDash(n.level === 1 ? [2 / k, 2.5 / k] : []); ctx.stroke(); ctx.setLineDash([]);
+        }
+        if (n === selected) {
+          const R = Math.max(n.r * 3, 12 / k) + 6 / k;
+          ctx.globalAlpha = 1; ctx.strokeStyle = SCAN_P; ctx.lineWidth = 2 / k;
+          ctx.beginPath(); ctx.arc(n.x, n.y, R * .78, 0, 7); ctx.stroke(); brackets(n.x, n.y, R, R * .38);
+        }
+        n._lit = lit; continue;
+      }
       if (!mini && n.deg >= hubDeg && a > .6) {  // soft halo around the real hubs only
         const g = ctx.createRadialGradient(n.x, n.y, n.r, n.x, n.y, n.r * 2.6);
         g.addColorStop(0, col); g.addColorStop(1, "rgba(0,0,0,0)");
@@ -1488,8 +1633,9 @@ function createGraph(canvas, data, opts = {}) {
     }
     // labels: most-connected first; a label that would overlap one already placed is skipped,
     // so names never pile up. More appear as you zoom in.
-    const fs = (mini || W < 600 ? 10.5 : 12) / k, placed = [];
-    ctx.font = `500 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineJoin = "round";
+    const fs = (mini || W < 600 ? 10.5 : 12) / k * (scan ? .92 : 1), placed = [];
+    const FONT = scan ? MONO : `system-ui, -apple-system, "Segoe UI", sans-serif`;
+    ctx.font = `500 ${fs}px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineJoin = "round";
     const cand = [];
     for (const n of visible) {
       if (!onScreen(n)) continue;
@@ -1504,21 +1650,22 @@ function createGraph(canvas, data, opts = {}) {
     // topic names first, so the notes' names make room for them
     if (names.length && st.names !== false && !focus) {
       const ts = Math.max(11, Math.min(18, 13 * Math.sqrt(k))) / k, pal = C.dark ? TOPIC_DARK : TOPIC_LIGHT;
-      ctx.font = `600 ${ts}px system-ui, -apple-system, "Segoe UI", sans-serif`; ctx.textBaseline = "middle";
+      ctx.font = `600 ${ts}px ${FONT}`; ctx.textBaseline = "middle";
       ctx.letterSpacing = `${(ts * .22).toFixed(2)}px`;
       for (const nm of names) {
         const t = nm.text.toUpperCase(), w = ctx.measureText(t).width, box = [nm.x - w / 2, nm.y - ts, nm.x + w / 2, nm.y + ts];
-        placed.push(box); ctx.globalAlpha = (C.dark ? .55 : .7) * (1 - dim);
-        ctx.lineWidth = 3 / k; ctx.strokeStyle = C.bg; ctx.strokeText(t, nm.x, nm.y); ctx.fillStyle = pal[nm.t]; ctx.fillText(t, nm.x, nm.y);
+        placed.push(box); ctx.globalAlpha = (scan ? .5 : C.dark ? .55 : .7) * (1 - dim);
+        ctx.lineWidth = 3 / k; ctx.strokeStyle = C.bg; ctx.strokeText(t, nm.x, nm.y); ctx.fillStyle = scan ? SCAN_V : pal[nm.t]; ctx.fillText(t, nm.x, nm.y);
       }
       ctx.letterSpacing = "0px"; ctx.textBaseline = "top";
     }
     cand.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
     for (const n of visible) if (onScreen(n)) { const r = n.r + 1 / k; placed.push([n.x - r, n.y - r, n.x + r, n.y + r]); }  // dots are obstacles too
     for (const [pri, , n, la0] of cand.slice(0, mini ? 400 : 1500)) {
-      const t = n.title.length > 30 ? n.title.slice(0, 28) + "…" : n.title;
-      ctx.font = `${!mini && (n === focus || n.deg >= hubDeg) ? 600 : 500} ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-      const w = ctx.measureText(t).width + 6 / k, h = fs * 1.25, gap = n.r + 5 / k;
+      const t0 = n.title.length > 30 ? n.title.slice(0, 28) + "…" : n.title, t = scan ? t0.toUpperCase() : t0;
+      const tag = scan && n.deg >= hubDeg ? `ID ${scanId(n.id)} · ${n.deg} LINKS` : "";   // 📡 hubs get a second line
+      ctx.font = `${!mini && (n === focus || n.deg >= hubDeg) ? 600 : 500} ${fs}px ${FONT}`;
+      const w = ctx.measureText(t).width + 6 / k, h = fs * (tag ? 2.2 : 1.25), gap = (scan && n.deg >= hubDeg ? n.r * 3 : n.r) + 5 / k;
       const hits = b => placed.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
       // try below the dot, then above, right and left; if all are taken, draw it anyway, a little fainter
       const spots = [[n.x, n.y + gap, "center"], [n.x, n.y - gap - h, "center"], [n.x + gap + w / 2, n.y - h / 2, "center"], [n.x - gap - w / 2, n.y - h / 2, "center"]];
@@ -1529,9 +1676,14 @@ function createGraph(canvas, data, opts = {}) {
       placed.push(box);
       const big = !mini && (n === focus || n.deg >= hubDeg);
       ctx.globalAlpha = la; ctx.lineWidth = 3.5 / k; ctx.strokeStyle = C.bg; ctx.strokeText(t, lx, y);
-      ctx.fillStyle = n === focus || big ? C.text : (C.dark ? "#b9bdc6" : "#4a4f57"); ctx.fillText(t, lx, y);
+      ctx.fillStyle = n === focus || big ? C.text : scan ? "#c9bfff" : (C.dark ? "#b9bdc6" : "#4a4f57"); ctx.fillText(t, lx, y);
+      if (tag) {
+        ctx.font = `${fs * .78}px ${MONO}`; ctx.fillStyle = "#8a7fc0"; ctx.globalAlpha = la * .9;
+        ctx.strokeText(tag, lx, y + fs * 1.2); ctx.fillText(tag, lx, y + fs * 1.2);
+      }
     }
     ctx.globalAlpha = 1;
+    if (scan) scanFront(now, clusters);
   }
 
   function frame(now) {
@@ -1547,12 +1699,12 @@ function createGraph(canvas, data, opts = {}) {
     const focus = hover || selected, nb = near(), want = focus ? 1 : 0;
     dim += (want - dim) * .2; if (Math.abs(want - dim) > .01) busy = true; else dim = want;
     for (const n of visible) {
-      const h = focus && (n === focus || nb.has(n)) ? 1 : 0;
+      const h = focus && (n === focus || nb.has(n)) || routeSet?.has(n) ? 1 : 0;
       if (n.hl !== h) { n.hl += (h - n.hl) * .2; if (Math.abs(h - n.hl) < .01) n.hl = h; else busy = true; }
     }
     if (focus && (hover || now < flowUntil)) { flow += .7; busy = true; }
-    draw();
-    if (busy) kick();
+    if (busy || !anim || now - lastDraw >= 33) { lastDraw = now; draw(now); }   // 📡 the idle scan runs at ~30 fps
+    if (busy || anim) kick();
   }
   function kick() { if (!raf && running) raf = requestAnimationFrame(frame); }
 
@@ -1611,11 +1763,27 @@ function createGraph(canvas, data, opts = {}) {
   rebuild(); resize();
   for (let i = 0; i < 260 && visible.length < 2500; i++) tick();
   fit(false);
+  if (scan) logMsg = { text: `SCAN COMPLETE // ${visible.length} NODES MAPPED`, at: performance.now() };
   if (opts.focus && byId.get(opts.focus)) { const n = byId.get(opts.focus); select(n); if (!mini) flyTo(n.x, n.y, Math.max(view.k, 1.4), 600); }
   kick();
 
   return {
-    stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); scheme.removeEventListener?.("change", onScheme); window.removeEventListener("brain-look", onScheme); },
+    stop() { running = false; cancelAnimationFrame(raf); clearInterval(clockT); ro.disconnect(); window.removeEventListener("keydown", onKey); scheme.removeEventListener?.("change", onScheme); window.removeEventListener("brain-look", onScheme); },
+    path(a, b) {   // 🧭 shortest chain of links from a to b (with the current filters), or null
+      const A = byId.get(a), B = byId.get(b); routeSet = routeE = null;
+      if (!A || !B || !visSet.has(A) || !visSet.has(B)) return null;
+      const prev = new Map([[A, null]]), queue = [A];
+      while (queue.length && !prev.has(B)) { const n = queue.shift(); for (const m of adj.get(n) || []) if (!prev.has(m)) { prev.set(m, n); queue.push(m); } }
+      if (!prev.has(B)) { kick(); return null; }
+      const chain = []; for (let n = B; n; n = prev.get(n)) chain.unshift(n);
+      routeSet = new Set(chain);
+      routeE = new Set(edges.filter(e => chain.some((n, i) => i && ((chain[i - 1] === e.s && n === e.t) || (chain[i - 1] === e.t && n === e.s)))));
+      kick(); return chain.map(n => n.id);
+    },
+    clearPath() { if (routeSet) { routeSet = routeE = null; kick(); } },
+    link(a, b) { const s = byId.get(a), t = byId.get(b); if (s && t && s !== t) { allEdges.push({ s, t, auto: false }); rebuild(false); } },
+    log(text) { if (scan) { logMsg = { text, at: performance.now() }; kick(); } },
+    frames: () => frameN,
     set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color" && k !== "names")); },  // colour and names don't move nodes
     state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
     zoom(f) { const k = Math.max(.1, Math.min(6, view.k * f)); flyTo(-view.x / view.k, -view.y / view.k, k, 250); },
@@ -2196,7 +2364,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
   if (S.graph) S.graph.stop();
   const saved = JSON.parse(store.get("brain.gstate") || "{}");
   const state = { showAuto: saved.showAuto ?? true, showOrphans: saved.showOrphans ?? true, showPrivate: saved.showPrivate ?? true, hidden: new Set(saved.hidden || []), color: saved.color || "topic",
-                  three: galaxy || !!saved.three, spin: saved.spin ?? true, names: saved.names ?? true, core: saved.core ?? true, worm: !!saved.worm, comets: saved.comets ?? true, today: saved.today ?? true };
+                  three: galaxy || !!saved.three, scan: !!saved.scan, spin: saved.spin ?? true, names: saved.names ?? true, core: saved.core ?? true, worm: !!saved.worm, comets: saved.comets ?? true, today: saved.today ?? true };
   const persist = () => store.set("brain.gstate", JSON.stringify({ ...g.state, hidden: [...g.state.hidden], local: undefined }));
   const card = $("#gCard");
   let g = null;  // assigned below; callbacks may run while it's being created
@@ -2212,6 +2380,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
     card.hidden = true;
     const old = $("#graph"), fresh = old.cloneNode(false); old.replaceWith(fresh);   // a 2D and a 3D canvas can't share one context
     $(".gwrap").classList.toggle("galaxy", !!st.three);
+    $(".gwrap").classList.toggle("scan", !!st.scan && !st.three);
     $("#gSpin").style.display = st.three ? "" : "none";
     $("#gAskBtn").style.display = st.three && S.info.chat ? "" : "none";
     $("#gTourBtn").style.display = st.three ? "" : "none";
@@ -2254,7 +2423,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
     show();
   };
   const graphOpts = (state, focus) => ({
-    focus, state,
+    focus, state, look: state.scan && !state.three ? "scan" : "",
     topSpace: () => { const t = document.querySelector(".g-top"); return t ? t.getBoundingClientRect().height + 12 : 0; },
     bottomSpace: () => { const a = $("#gAsk"), w = $(".gwrap"); return a && w && !a.hidden ? Math.max(0, w.getBoundingClientRect().bottom - a.getBoundingClientRect().top) : 0; },
     onStats: (n, e) => { const s = $("#gStats"); if (s) s.textContent = `${n} notes · ${e} links`; },
@@ -2265,8 +2434,10 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
       pickFrom = null; g?.clearPath?.();
       const local = g?.state.local?.id === n.id, worms = g?.state.worm && g.wormsOf ? g.wormsOf(n.id) : [];
       card.hidden = false;
-      card.innerHTML = `<h4><i style="background:${folderColor(n.folder)}"></i><b title="${esc(n.title)}">${esc(n.title)}</b><button class="x" aria-label="Close">×</button></h4>
-        <div class="gm"><span>${esc(n.folder || "notes")}</span><span>${n.deg} link${n.deg === 1 ? "" : "s"}</span>${n.level === 2 ? "<span>🔒 private</span>" : n.level === 1 ? "<span>🏠 local AI</span>" : ""}</div>
+      const sc = g?.state.scan && !g.state.three, stat = scanStatus(n.edited);   // 📡 Scan shows a PROFILE card
+      card.innerHTML = (sc ? `<div class="pf">PROFILE // NOTE</div>` : "") + `<h4><i style="background:${sc ? "#ff7ae0" : folderColor(n.folder)}"></i><b title="${esc(n.title)}">${esc(n.title)}</b><button class="x" aria-label="Close">×</button></h4>
+        ${sc ? `<dl class="ptab"><dt>ID</dt><dd>${scanId(n.id)}</dd><dt>FOLDER</dt><dd>${esc(n.folder || "notes")}</dd><dt>LINKS</dt><dd>${n.deg}</dd><dt>WRITTEN</dt><dd>${esc(n.born || "—")}</dd><dt>STATUS</dt><dd class="st-${stat}">${stat}</dd>${n.level ? `<dt>ACCESS</dt><dd>${n.level === 2 ? "🔒 PRIVATE" : "🏠 LOCAL AI"}</dd>` : ""}</dl>`
+        : `<div class="gm"><span>${esc(n.folder || "notes")}</span><span>${n.deg} link${n.deg === 1 ? "" : "s"}</span>${n.level === 2 ? "<span>🔒 private</span>" : n.level === 1 ? "<span>🏠 local AI</span>" : ""}</div>`}
         <p id="gSnip">…</p>
         <div class="row"><button class="btn primary" id="gOpen">Open note</button><button class="btn" id="gLocal">${local ? "Show everything" : "Focus on this"}</button>${g?.path ? `<button class="btn" id="gPath" title="Show how this note connects to another one">🧭 Path to…</button>` : ""}</div>
         ${n.deg === 0 && g?.isComet?.(n.id) ? `<div class="g-worms" id="gLonely"><small>☄ A lonely note: no links yet. Looking for where it belongs…</small></div>` : ""}
@@ -2281,7 +2452,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
       wire();
       const wireLinks = () => card.querySelectorAll("[data-link]").forEach(b => b.onclick = async () => {
         b.disabled = true;
-        try { await api("POST", "graph/link", { a: n.id, b: b.dataset.link }); g.link(n.id, b.dataset.link); wormPairs = wormPairs?.filter(w => !(new Set([w.a, w.b]).has(n.id) && new Set([w.a, w.b]).has(b.dataset.link)));
+        try { await api("POST", "graph/link", { a: n.id, b: b.dataset.link }); g.link(n.id, b.dataset.link); g.log?.(`LINK ESTABLISHED // ${n.title} ⇄ ${b.closest("div")?.querySelector(".lnk")?.textContent || ""}`.toUpperCase()); wormPairs = wormPairs?.filter(w => !(new Set([w.a, w.b]).has(n.id) && new Set([w.a, w.b]).has(b.dataset.link)));
               toast("Linked ✓"); g.select(n.id, false); }
         catch (e) { b.disabled = false; if (e.message !== "auth") toast(e.message); }
       });
@@ -2309,7 +2480,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
     card.querySelector(".x").onclick = () => g.select(null, false);
     card.querySelectorAll("[data-go]").forEach(x => x.onclick = () => g.select(x.dataset.go));
     if ($("#gJoin")) $("#gJoin").onclick = async () => {
-      try { await api("POST", "graph/link", { a: a.id, b: b.id }); g.link(a.id, b.id); toast("Linked ✓"); showPath(a, b); }
+      try { await api("POST", "graph/link", { a: a.id, b: b.id }); g.link(a.id, b.id); g.log?.(`LINK ESTABLISHED // ${a.title} ⇄ ${b.title}`.toUpperCase()); toast("Linked ✓"); showPath(a, b); }
       catch (e) { if (e.message !== "auth") toast(e.message); }
     };
   };
@@ -2317,7 +2488,9 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
   // filter chips
   const renderFilters = () => {
     const st = g.state;
-    $("#gFilters").innerHTML = `<button class="fchip mode" id="g3d" title="Switch between the flat map and a 3D galaxy you can fly through">${st.three ? "◎ 2D map" : "🌌 3D galaxy"}</button><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}${st.three ? `<button class="fchip ${st.core ? "" : "off"}" data-t="core" title="Put your most-linked note in the middle as a glowing sun">☀ Core</button><button class="fchip ${st.worm ? "" : "off"}" data-t="worm" title="Dashed lines between notes that seem related but aren't linked yet">🌀 Wormholes</button><button class="fchip ${st.comets ? "" : "off"}" data-t="comets" title="Notes with no links fly around the edge as comets: click one to find where it belongs">☄ Comets</button><button class="fchip ${st.today ? "" : "off"}" data-t="today" title="Join today's notes with a thin line, in the order you wrote them">✧ Today</button>` : ""}<span class="fsep"></span>` +
+    const mode = st.three ? "galaxy" : st.scan ? "scan" : "map";
+    $("#gFilters").innerHTML = `<span class="fseg" role="group" aria-label="View">${[["map", "◎ Map", "The flat map of your notes"], ["scan", "📡 Scan", "The map as a violet network scanner"], ["galaxy", "🌌 Galaxy", "A 3D galaxy you can fly through"]]
+      .map(([m, l, t]) => `<button class="fchip mode ${mode === m ? "on" : ""}" data-mode="${m}" aria-pressed="${mode === m}" title="${t}">${l}</button>`).join("")}</span><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}${st.three ? `<button class="fchip ${st.core ? "" : "off"}" data-t="core" title="Put your most-linked note in the middle as a glowing sun">☀ Core</button><button class="fchip ${st.worm ? "" : "off"}" data-t="worm" title="Dashed lines between notes that seem related but aren't linked yet">🌀 Wormholes</button><button class="fchip ${st.comets ? "" : "off"}" data-t="comets" title="Notes with no links fly around the edge as comets: click one to find where it belongs">☄ Comets</button><button class="fchip ${st.today ? "" : "off"}" data-t="today" title="Join today's notes with a thin line, in the order you wrote them">✧ Today</button>` : ""}<span class="fsep"></span>` +
       g.folders.map(f => `<button class="fchip ${st.hidden.has(f) ? "off" : ""}" data-f="${esc(f)}" title="Show or hide ${esc(f)}"><i style="background:${st.color === "folder" ? folderColor(f === "other" ? "" : f) : "var(--muted)"}"></i>${esc(f)} <small>${g.count(f)}</small></button>`).join("") +
       `<span class="fsep"></span>
        <button class="fchip ${st.showAuto ? "" : "off"}" data-t="showAuto" title="Links the brain added automatically">✦ Auto links</button>
@@ -2329,7 +2502,10 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
       if (b.dataset.t === "worm" && g.state.worm) loadWorms().then(() => { if (!wormPairs.length) toast("No wormholes yet: they need meaning search (embeddings) to be set up"); });
     });
     $("#gColor").onclick = () => { g.set({ color: g.state.color === "topic" ? "folder" : "topic" }); persist(); renderFilters(); };
-    $("#g3d").onclick = () => { const st = { ...g.state, local: null, three: !g.state.three }; make(st, null); persist(); renderFilters(); };
+    $("#gFilters").querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+      const m = b.dataset.mode; if (m === mode) return;
+      make({ ...g.state, local: null, three: m === "galaxy", scan: m === "scan" }, null); persist(); renderFilters();
+    });
   };
   renderFilters();
   // the options bar folds away so the galaxy isn't crowded (remembered per device)
@@ -2404,9 +2580,16 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
   // ✨ supernovas: every 20 s, look for notes saved on another device and let them appear in the galaxy
   const poll = setInterval(async () => {
     if (S.view !== "graph" || !document.body.contains(card)) return clearInterval(poll);
-    if (document.hidden || !g?.add) return;
+    const scanLog = g?.log && g.state.scan && !g.state.three;
+    if (document.hidden || !(g?.add || scanLog)) return;
     try {
       const fresh = forYou(await graphData(true));
+      if (!g.add) {   // 📡 Scan: report new notes in the log line; they join the map on the next visit
+        const have = new Set(data.nodes.map(n => n.id)), added = fresh.nodes.filter(n => !have.has(n.id));
+        added.forEach(n => g.log(`NEW NODE // ${n.title}`.toUpperCase()));
+        if (added.length) data = fresh;
+        return;
+      }
       const born = g.add(fresh);
       if (born.length && !playing && $("#gDay").value === $("#gDay").max) timeBar();   // keep "Today · N notes" right (unless you're scrubbing)
       if (born.length) { data = fresh; toast(born.length === 1 ? `✨ New star: ${born[0].title}` : `✨ ${born.length} new stars`); }
