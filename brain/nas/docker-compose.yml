@@ -48,7 +48,7 @@ services:
       - TZ=${TZ:-Etc/UTC}
       - BRAIN_TOKEN=${BRAIN_TOKEN:?set BRAIN_TOKEN (run install.sh, or see .env.example)}
       - BRAIN_LOCAL_AI_TOKEN=${BRAIN_LOCAL_AI_TOKEN:-}   # optional: AI on your own PC also sees 🏠 local notes
-      - BRAIN_OLLAMA=http://ollama:11434                  # meaning search + NAS chat model
+      - BRAIN_OLLAMA=${BRAIN_OLLAMA:-http://ollama:11434}   # meaning search + NAS chat model (or another computer's Ollama)
       - BRAIN_EMBED_MODEL=${BRAIN_EMBED_MODEL:-nomic-embed-text}   # or qwen3-embedding:0.6b (finds notes better, slower)
       - BRAIN_AUTOLINK=${BRAIN_AUTOLINK:-1}               # add "Related" links to notes (0 = off)
       - BRAIN_LINK_MAX=${BRAIN_LINK_MAX:-5}
@@ -93,8 +93,6 @@ services:
       - PIP_NO_CACHE_DIR=1
       - PIP_DISABLE_PIP_VERSION_CHECK=1
       - HOME=/brain/.brain
-    depends_on:
-      - ollama
     volumes:
       - ${BRAIN_PATH:-/volume1/brain}:/brain
       - ${BRAIN_BACKUP_PATH:-./backups}:/backups               # ideally a USB drive, e.g. /mnt/@usb/sdb1/brain-backups
@@ -107,6 +105,7 @@ services:
   ollama:
     image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
     container_name: brain-ollama
+    profiles: ["ollama"]           # only when BRAIN_OLLAMA is this container (not another computer)
     restart: unless-stopped
     environment:
       - OLLAMA_KEEP_ALIVE=30m       # unload models after 30 idle minutes to free RAM

@@ -104,11 +104,12 @@ fi
 # Optional containers (voice notes, web search, reminders) only run when they're turned on.
 dc() {
   _prof=""
+  [ "${BRAIN_OLLAMA:-http://ollama:11434}" = "http://ollama:11434" ] && _prof="$_prof --profile ollama"   # unless search runs on another computer
   [ "${BRAIN_VOICE:-no}" = yes ] && _prof="$_prof --profile voice"
   [ "${BRAIN_SEARCH_URL:-}" = "http://searxng:8080" ] && _prof="$_prof --profile search"   # only when they run on the NAS
   [ "${BRAIN_BROWSER_URL:-}" = "http://browser:3000" ] && _prof="$_prof --profile browser"
   [ "${BRAIN_REMINDERS:-no}" = yes ] && _prof="$_prof --profile notify"
-  [ "$1" = down ] && _prof="--profile voice --profile search --profile browser --profile notify"   # always remove everything on uninstall
+  [ "$1" = down ] && _prof="--profile ollama --profile voice --profile search --profile browser --profile notify"   # always remove everything on uninstall
   # shellcheck disable=SC2086
   (cd "$DATA" && $DC -p brain --env-file "$ENV" $_prof "$@")
 }
@@ -376,6 +377,7 @@ dc up -d --remove-orphans
 # Containers that are switched off, or moved to another computer, are stopped so they free their memory.
 [ "${BRAIN_SEARCH_URL:-}" = "http://searxng:8080" ] || docker rm -f brain-searxng >/dev/null 2>&1 || true
 [ "${BRAIN_BROWSER_URL:-}" = "http://browser:3000" ] || docker rm -f brain-browser >/dev/null 2>&1 || true
+[ "${BRAIN_OLLAMA:-http://ollama:11434}" = "http://ollama:11434" ] || docker rm -f brain-ollama >/dev/null 2>&1 || true
 
 PORT=${BRAIN_PORT:-8765}
 printf '  Waiting for the brain to answer'
