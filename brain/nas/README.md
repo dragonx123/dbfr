@@ -419,6 +419,7 @@ itself after 2 minutes of silence. Recordings aren't kept.
 - **Speech to text on another computer** (a NAS without voice notes, or to keep it fast). In `~/apps/brain-web` on that
   computer (get the newest `docker-compose.yml` with the `curl` line in "Web search on another computer"):
   ```bash
+  mkdir -p whisper    # make it yourself first: a folder Docker makes is owned by root, and Whisper can't save models in it
   sudo docker compose --profile voice up -d
   sudo ufw allow from <nas-ip> to any port 8882 proto tcp
   ```
