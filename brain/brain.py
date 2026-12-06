@@ -986,6 +986,57 @@ def graph(con) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
+def wormholes(con, limit: int = 40) -> list[dict]:
+    """🌀 Pairs of notes that are similar in meaning but not linked in any way (for the galaxy).
+    Looser than the automatic Related links, so these are "maybe connected" hints. Private notes stay out."""
+    vecs = load_vectors(con)
+    if not vecs:
+        return []
+    lv = levels(con)
+    vecs = {p: v for p, v in vecs.items() if lv.get(p, 0) < PRIVATE}
+    lm = link_map(con)
+    linked = set()
+    for src, dst in con.execute("SELECT src, dst FROM links"):
+        d = resolve(lm, dst)
+        if d:
+            linked |= {(src, d), (d, src)}
+    pairs = {}
+    for p, hits in neighbours(vecs, list(vecs), 4, cutoff(LINK_MIN, 0.62)).items():
+        for q, sc in hits:
+            key = tuple(sorted((p, q)))
+            if (p, q) not in linked and sc > pairs.get(key, 0):
+                pairs[key] = sc
+    best, per = [], {}
+    for (a, b), sc in sorted(pairs.items(), key=lambda x: (-x[1], x[0])):
+        if per.get(a, 0) < 3 and per.get(b, 0) < 3:   # at most 3 per note, so one busy corner doesn't turn into a web
+            best.append({"a": a, "b": b, "score": round(sc, 3)})
+            per[a], per[b] = per.get(a, 0) + 1, per.get(b, 0) + 1
+            if len(best) >= limit:
+                break
+    return best
+
+
+def link_notes(a: str, b: str) -> dict:
+    """Add a 'See also' link from note a to note b (kept above the automatic Related section)."""
+    pa, pb = safe_path(a), safe_path(b)
+    if not pa.exists() or not pb.exists():
+        raise ValueError("both notes must exist")
+    if pa == pb:
+        raise ValueError("a note can't link to itself")
+    with _lock:
+        text = read_raw(pa)
+        nl = "\r\n" if "\r\n" in text else "\n"
+        target = rel(pb)[:-3] if rel(pb).endswith(".md") else rel(pb)
+        title = re.sub(r"[\[\]|]", "", title_of(read_raw(pb), pb))
+        line = f"See also: [[{target}|{title}]]"
+        m = RELATED_RE.search(text)
+        head, tail = (text[:m.start()], text[m.start():]) if m else (text, "")
+        new = head.rstrip("\r\n") + nl + nl + line + nl + tail
+        snapshot(rel(pa))
+        write_raw(pa, new)
+    return {"path": rel(pa), "linked": rel(pb)}
+
+
 def connections(path: str, max_level: int = OWNER) -> dict:
     con = reindex()
     p = rel(safe_path(path))
@@ -1285,6 +1336,13 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             raise ApiError(503, str(e))
     if route == "graph" and method == "GET":
         return graph(reindex())
+    if route == "graph/wormholes" and method == "GET":
+        return {"pairs": wormholes(reindex())}
+    if route == "graph/link" and method == "POST":
+        try:
+            return link_notes(str(body.get("a") or ""), str(body.get("b") or ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
     if route == "chat/status" and method == "GET":
         return chat_status()
     if route == "chat/save" and method == "POST":
