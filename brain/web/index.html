@@ -1748,6 +1748,7 @@ function createGalaxy(canvas, data, opts = {}) {
     const focus = hover || selected, nb = near();
     ctx.globalCompositeOperation = "lighter";
     // nebulae: a soft cloud of colour around each topic
+    const names = [];   // ✦ each topic's name, written across its nebula (drawn after the stars)
     if (st.color === "topic") {
       const groups = new Map();
       for (const n of visible) if (n.topic >= 0 && n.topic < 8 && n.on > .5) { const g = groups.get(n.topic) || groups.set(n.topic, { x: 0, y: 0, z: 0, c: 0, list: [] }).get(n.topic); g.x += n.x; g.y += n.y; g.z += n.z; g.c++; g.list.push(n); }
@@ -1759,6 +1760,10 @@ function createGalaxy(canvas, data, opts = {}) {
         const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad), col = TOPIC_DARK[t];
         gr.addColorStop(0, col + "1c"); gr.addColorStop(.5, col + "0a"); gr.addColorStop(1, col + "00");
         ctx.globalAlpha = 1 - dim * .6; ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 7); ctx.fill();
+        if (g.c >= 3) {   // named after its most-connected note
+          const hub = g.list.reduce((a, b) => b.deg > a.deg ? b : a);
+          names.push({ t, text: hub.title.length > 26 ? hub.title.slice(0, 24) + "…" : hub.title, x: p.x, y: p.y - R * .55 * p.s - 10, s: p.s, d: p.d });
+        }
       }
     }
     // links: light trails that fade into the distance
@@ -1804,6 +1809,19 @@ function createGalaxy(canvas, data, opts = {}) {
         ctx.setLineDash(n.level === 1 ? [2, 3] : []); ctx.stroke(); ctx.setLineDash([]);
       }
       if (n === selected) { ctx.beginPath(); ctx.arc(p.x, p.y, rr + 7, 0, 7); ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
+    // topic names: big, spaced-out letters floating over each cluster, like constellation names
+    if (names.length) {
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      for (const nm of names.sort((a, b) => b.d - a.d)) {
+        const size = Math.max(11, Math.min(26, 15 * nm.s * 2.2)), a = Math.min(.55, 700 / nm.d * .5) * (1 - dim * .85);
+        if (a < .04 || nm.x < -200 || nm.x > W + 200 || nm.y < 0 || nm.y > H) continue;
+        ctx.font = `600 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.letterSpacing = `${(size * .22).toFixed(1)}px`;
+        ctx.globalAlpha = a; ctx.fillStyle = TOPIC_DARK[nm.t]; ctx.shadowColor = "rgba(0,0,0,.8)"; ctx.shadowBlur = 8;
+        ctx.fillText(nm.text.toUpperCase(), nm.x, nm.y);
+      }
+      ctx.shadowBlur = 0; ctx.letterSpacing = "0px"; ctx.globalAlpha = 1;
     }
     // labels: focused star and its neighbours, then hubs and near stars; never overlapping
     const degs = visible.map(n => n.deg).sort((a, b) => b - a), hubDeg = Math.max(3, degs[Math.floor(degs.length * .15)] || 3);
