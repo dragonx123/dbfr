@@ -727,7 +727,7 @@ function closeDrawer() { $("#left")?.classList.remove("open"); $("#scrim")?.clas
 function go(hash) { if (location.hash === hash || (hash === "#" && !location.hash)) route(); else location.hash = hash; }
 
 const LAYERS = ["sources", "wiki", "schema"];
-const AI_ONLY = ["skills"];   // folders written for the AI to read: kept out of the sidebar and the graph
+const AI_ONLY = ["skills", "schema"];   // folders written for the AI to read: kept out of the sidebar and the graph
 const forYou = d => { const keep = n => !AI_ONLY.includes(folderOf(n.id)); const nodes = d.nodes.filter(keep), ids = new Set(nodes.map(n => n.id));
   return { ...d, nodes, edges: d.edges.filter(e => ids.has(e.s) && ids.has(e.t)) }; };
 const LAYER_INFO = { sources: ["Source", "the AI reads it but never changes it"], wiki: ["Wiki page", "written and kept up to date by the AI"],
@@ -779,7 +779,7 @@ function renderSidebar() {
         <summary>${ICON.chev}<span class="dot" style="background:${folderColor(f)}"></span><span class="nm">${esc(f === "(root)" ? "Other" : f)}</span><span class="count">${groups[f].length}</span></summary>
         <div class="kids">${sideTree(groups[f], f, open)}</div>
       </details>`;
-  const layers = LAYERS.filter(f => groups[f]);
+  const layers = LAYERS.filter(f => groups[f] && !AI_ONLY.includes(f));
   $("#left").innerHTML = `<nav class="side-nav">
       ${link("#", ICON.today, "Today", v === "home")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}
     </nav>
