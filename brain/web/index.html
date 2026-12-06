@@ -727,6 +727,9 @@ function closeDrawer() { $("#left")?.classList.remove("open"); $("#scrim")?.clas
 function go(hash) { if (location.hash === hash || (hash === "#" && !location.hash)) route(); else location.hash = hash; }
 
 const LAYERS = ["sources", "wiki", "schema"];
+const AI_ONLY = ["skills"];   // folders written for the AI to read: kept out of the sidebar and the graph
+const forYou = d => { const keep = n => !AI_ONLY.includes(folderOf(n.id)); const nodes = d.nodes.filter(keep), ids = new Set(nodes.map(n => n.id));
+  return { ...d, nodes, edges: d.edges.filter(e => ids.has(e.s) && ids.has(e.t)) }; };
 const LAYER_INFO = { sources: ["Source", "the AI reads it but never changes it"], wiki: ["Wiki page", "written and kept up to date by the AI"],
                      schema: ["Schema", "rules the AI follows when it writes the wiki"] };
 const DIR_NAME = { things: "Things & people", ideas: "Ideas", patterns: "Patterns & how-tos", summaries: "Summaries",
@@ -767,7 +770,7 @@ function sideTree(notes, top, open) {  // a folder's notes, with its subfolders 
 function renderSidebar() {
   const groups = {};
   S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
-  const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f) && !LAYERS.includes(f)).sort()];
+  const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f) && !LAYERS.includes(f)).sort()].filter(f => !AI_ONLY.includes(f));
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true}');
   const v = S.view;
   const link = (h, ic, label, on, title) => `<a href="${h}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}>${ic}${label}</a>`;
@@ -1341,6 +1344,12 @@ function createGraph(canvas, data, opts = {}) {
           const x = n.x - m.x, y = n.y - m.y, d2 = x * x + y * y + .01; if (d2 > 62500) continue;
           const d = Math.sqrt(d2), f = rep / d2 * alpha; n.vx += x / d * f; n.vy += y / d * f;
           const min = n.r + m.r + (mini ? 6 : 16); if (d < min) { const push = (min - d) / d * .35; n.vx += x * push; n.vy += y * push; }
+          if (!mini) {   // each note's name needs room too: dot + label boxes push apart, mostly up and down
+            const hw = (n.lw || (n.lw = Math.min(31, n.title.length) * 3.4 + 8)) + (m.lw || (m.lw = Math.min(31, m.title.length) * 3.4 + 8));
+            const ox = hw - Math.abs(x), oy = n.r + m.r + 26 - Math.abs(y);
+            if (ox > 0 && oy > 0) { const w = .06 * Math.min(1, alpha * 5 + .1);
+              if (oy * 2.2 < ox) n.vy += Math.sign(y || seeded(n.id) - .5) * oy * w; else n.vx += Math.sign(x || seeded(n.id) - .5) * ox * w * .6; }
+          }
         }
       }
     }
@@ -1369,7 +1378,8 @@ function createGraph(canvas, data, opts = {}) {
   function fit(animate = true) {
     if (!visible.length || !W) return;
     const b = bounds(visible), pad = mini ? 30 : 70, top = mini ? 0 : (opts.topSpace?.() || 0);  // room under the toolbar
-    const k = Math.max(.15, Math.min(mini ? 1.6 : 2.2, Math.min(W / (b.x1 - b.x0 + pad * 2), (H - top) / (b.y1 - b.y0 + pad * 2 + 20))));
+    const k = Math.max(!mini && W < 600 ? .95 : .15,   // phones start closer in so every name has room; pinch out for the rest
+      Math.min(mini ? 1.6 : 2.2, Math.min(W / (b.x1 - b.x0 + pad * 2), (H - top) / (b.y1 - b.y0 + pad * 2 + 20))));
     const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2 - top / 2 / k;
     if (animate) flyTo(cx, cy, k); else { view.k = k; view.x = -cx * k; view.y = -cy * k; kick(); }
   }
@@ -1407,7 +1417,27 @@ function createGraph(canvas, data, opts = {}) {
     const onScreen = n => n.x > vx0 && n.x < vx1 && n.y > vy0 && n.y < vy1;
     const base = C.dark ? .30 : .26;
     const degs = visible.map(n => n.deg).sort((a, b) => b - a), hubDeg = Math.max(4, degs[Math.floor(degs.length * .12)] || 4);
+    // topic clouds: a soft wash of colour behind each group of linked notes, named after its biggest note
+    const names = [];
+    if (!mini && st.color === "topic") {
+      const groups = new Map();
+      for (const n of visible) if (n.topic >= 0 && n.topic < 8) { const g = groups.get(n.topic) || groups.set(n.topic, { x: 0, y: 0, c: 0, list: [] }).get(n.topic); g.x += n.x; g.y += n.y; g.c++; g.list.push(n); }
+      const pal = C.dark ? TOPIC_DARK : TOPIC_LIGHT;
+      for (const [t, g] of groups) {
+        if (g.c < 3) continue;
+        const cx = g.x / g.c, cy = g.y / g.c; let R = 0;
+        for (const n of g.list) R = Math.max(R, Math.hypot(n.x - cx, n.y - cy) + n.r);
+        R = R * .9 + 36;
+        const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+        gr.addColorStop(0, pal[t] + (C.dark ? "26" : "1f")); gr.addColorStop(.6, pal[t] + (C.dark ? "12" : "0e")); gr.addColorStop(1, pal[t] + "00");
+        ctx.globalAlpha = 1 - dim * .7; ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+        const hub = g.list.reduce((a, b) => b.deg > a.deg ? b : a);
+        names.push({ t, text: hub.title.length > 24 ? hub.title.slice(0, 22) + "…" : hub.title, x: cx, y: cy - R * .82 });
+      }
+      ctx.globalAlpha = 1;
+    }
     ctx.lineCap = "round";
+    const tint = !mini && edges.length < 1500;   // links take the colours of the notes they join
     // links: calm curves; the focused note's links glow and flow towards where they point
     for (const e of edges) {
       if (!onScreen(e.s) && !onScreen(e.t)) continue;
@@ -1419,7 +1449,9 @@ function createGraph(canvas, data, opts = {}) {
         ctx.strokeStyle = C.accent; ctx.globalAlpha = .9; ctx.lineWidth = 2 / Math.sqrt(k);
         ctx.setLineDash([7 / k, 7 / k]); ctx.lineDashOffset = -flow / k;
       } else {
-        ctx.strokeStyle = C.muted; ctx.globalAlpha = base * (e.auto ? .75 : 1) * (1 - dim * .8);
+        if (tint) { const g = ctx.createLinearGradient(sx, sy, tx, ty); g.addColorStop(0, colorOf(e.s)); g.addColorStop(1, colorOf(e.t)); ctx.strokeStyle = g; }
+        else ctx.strokeStyle = C.muted;
+        ctx.globalAlpha = base * (tint ? (C.dark ? 1.25 : 1.1) : 1) * (e.auto ? .75 : 1) * (1 - dim * .8);
         ctx.lineWidth = (e.auto ? .9 : 1.3) / Math.sqrt(k); ctx.setLineDash([]);
       }
       ctx.stroke();
@@ -1441,6 +1473,10 @@ function createGraph(canvas, data, opts = {}) {
       ctx.fillStyle = col; ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, 7); ctx.fill();
       ctx.shadowBlur = 0;
       ctx.lineWidth = 2 / k; ctx.strokeStyle = C.bg; ctx.stroke();       // crisp edge against overlaps
+      if (n.r * k > 3.5) {   // a little shine, like a bead catching the light
+        ctx.globalAlpha = a * (C.dark ? .28 : .38); ctx.fillStyle = "#ffffff";
+        ctx.beginPath(); ctx.arc(n.x - n.r * .3, n.y - n.r * .32, n.r * .42, 0, 7); ctx.fill(); ctx.globalAlpha = a;
+      }
       if (n.level) {                                                     // 🔒 solid ring, 🏠 dotted ring
         ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 3.5 / k, 0, 7); ctx.strokeStyle = C.text; ctx.globalAlpha = a * .55;
         ctx.lineWidth = 1.2 / k; ctx.setLineDash(n.level === 1 ? [2 / k, 2.5 / k] : []); ctx.stroke(); ctx.setLineDash([]);
@@ -1452,29 +1488,48 @@ function createGraph(canvas, data, opts = {}) {
     }
     // labels: most-connected first; a label that would overlap one already placed is skipped,
     // so names never pile up. More appear as you zoom in.
-    const fs = (mini ? 10.5 : 12) / k, placed = [];
+    const fs = (mini || W < 600 ? 10.5 : 12) / k, placed = [];
     ctx.font = `500 ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineJoin = "round";
     const cand = [];
     for (const n of visible) {
       if (!onScreen(n)) continue;
       let la, pri;
       if (n === focus) { la = 1; pri = 3; }
-      else if (n._lit) { la = 1; pri = 2; }
-      else if (focus) continue;
-      else if (mini) { la = n.id === st.local?.id || visible.length <= 9 ? 1 : 0; pri = n.id === st.local?.id ? 2 : 1; }
-      else { la = Math.max(0, Math.min(1, n.deg >= hubDeg ? (k - .35) / .25 : (k - .7) / .3)); pri = 1; }
-      la *= 1 - dim * (1 - n.hl) * .9;
+      else if (n._lit) { la = 1; pri = mini ? 2 : 3; }
+      else if (mini) { if (focus) continue; la = n.id === st.local?.id || visible.length <= 9 ? 1 : 0; pri = n.id === st.local?.id ? 2 : 1; }
+      else { la = 1; pri = n.deg >= hubDeg ? 2 : 1; }   // the full map names every note, always
+      la *= 1 - dim * (1 - n.hl) * (mini ? .9 : .7);   // while one note is in focus, the others step back but stay readable
       if (la >= .05) cand.push([pri, n.deg, n, la]);
+    }
+    // topic names first, so the notes' names make room for them
+    if (names.length && st.names !== false && !focus) {
+      const ts = Math.max(11, Math.min(18, 13 * Math.sqrt(k))) / k, pal = C.dark ? TOPIC_DARK : TOPIC_LIGHT;
+      ctx.font = `600 ${ts}px system-ui, -apple-system, "Segoe UI", sans-serif`; ctx.textBaseline = "middle";
+      ctx.letterSpacing = `${(ts * .22).toFixed(2)}px`;
+      for (const nm of names) {
+        const t = nm.text.toUpperCase(), w = ctx.measureText(t).width, box = [nm.x - w / 2, nm.y - ts, nm.x + w / 2, nm.y + ts];
+        placed.push(box); ctx.globalAlpha = (C.dark ? .55 : .7) * (1 - dim);
+        ctx.lineWidth = 3 / k; ctx.strokeStyle = C.bg; ctx.strokeText(t, nm.x, nm.y); ctx.fillStyle = pal[nm.t]; ctx.fillText(t, nm.x, nm.y);
+      }
+      ctx.letterSpacing = "0px"; ctx.textBaseline = "top";
     }
     cand.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
     for (const n of visible) if (onScreen(n)) { const r = n.r + 1 / k; placed.push([n.x - r, n.y - r, n.x + r, n.y + r]); }  // dots are obstacles too
-    for (const [pri, , n, la] of cand.slice(0, 400)) {
-      const t = n.title.length > 30 ? n.title.slice(0, 28) + "…" : n.title, y = n.y + n.r + 5 / k;
-      const w = (n._w && n._wk === k ? n._w : (n._wk = k, n._w = ctx.measureText(t).width)) + 6 / k, box = [n.x - w / 2, y - 1 / k, n.x + w / 2, y + fs * 1.25];
-      if (pri < 3 && placed.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+    for (const [pri, , n, la0] of cand.slice(0, mini ? 400 : 1500)) {
+      const t = n.title.length > 30 ? n.title.slice(0, 28) + "…" : n.title;
+      ctx.font = `${!mini && (n === focus || n.deg >= hubDeg) ? 600 : 500} ${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      const w = ctx.measureText(t).width + 6 / k, h = fs * 1.25, gap = n.r + 5 / k;
+      const hits = b => placed.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+      // try below the dot, then above, right and left; if all are taken, draw it anyway, a little fainter
+      const spots = [[n.x, n.y + gap, "center"], [n.x, n.y - gap - h, "center"], [n.x + gap + w / 2, n.y - h / 2, "center"], [n.x - gap - w / 2, n.y - h / 2, "center"]];
+      let pos = null, la = la0;
+      for (const [x, y] of (pri >= 3 ? spots.slice(0, 1) : spots)) { const b = [x - w / 2, y - 1 / k, x + w / 2, y + h]; if (pri >= 3 || !hits(b)) { pos = [x, y, b]; break; } }
+      if (!pos) { if (mini) continue; pos = [spots[0][0], spots[0][1], [0, 0, 0, 0]]; la *= .55; }
+      const [lx, y, box] = pos;
       placed.push(box);
-      ctx.globalAlpha = la; ctx.lineWidth = 3.5 / k; ctx.strokeStyle = C.bg; ctx.strokeText(t, n.x, y);
-      ctx.fillStyle = n === focus ? C.text : (C.dark ? "#c9ccd3" : "#3a3e45"); ctx.fillText(t, n.x, y);
+      const big = !mini && (n === focus || n.deg >= hubDeg);
+      ctx.globalAlpha = la; ctx.lineWidth = 3.5 / k; ctx.strokeStyle = C.bg; ctx.strokeText(t, lx, y);
+      ctx.fillStyle = n === focus || big ? C.text : (C.dark ? "#b9bdc6" : "#4a4f57"); ctx.fillText(t, lx, y);
     }
     ctx.globalAlpha = 1;
   }
@@ -1561,7 +1616,7 @@ function createGraph(canvas, data, opts = {}) {
 
   return {
     stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); scheme.removeEventListener?.("change", onScheme); window.removeEventListener("brain-look", onScheme); },
-    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color")); },  // colour changes don't move nodes
+    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color" && k !== "names")); },  // colour and names don't move nodes
     state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
     zoom(f) { const k = Math.max(.1, Math.min(6, view.k * f)); flyTo(-view.x / view.k, -view.y / view.k, k, 250); },
     find(q) { q = q.trim().toLowerCase(); return q ? visible.filter(n => n.title.toLowerCase().includes(q)).sort((a, b) => b.deg - a.deg).slice(0, 8) : []; },
@@ -2136,7 +2191,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
     <div class="glass g-time" id="gTime" style="display:none"><button id="gPlay" title="Watch your brain grow">▶</button><input type="range" id="gDay" min="0" max="0" value="0" aria-label="Show notes written up to this day"><span id="gDayLbl"></span></div>
     <div class="glass g-card" id="gCard" hidden></div>
   </div>`;
-  let data; try { data = await graphData(true); } catch { return; }
+  let data; try { data = forYou(await graphData(true)); } catch { return; }
   if (S.view !== "graph") return;
   if (S.graph) S.graph.stop();
   const saved = JSON.parse(store.get("brain.gstate") || "{}");
@@ -2262,7 +2317,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
   // filter chips
   const renderFilters = () => {
     const st = g.state;
-    $("#gFilters").innerHTML = `<button class="fchip mode" id="g3d" title="Switch between the flat map and a 3D galaxy you can fly through">${st.three ? "◎ 2D map" : "🌌 3D galaxy"}</button><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.three && st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}${st.three ? `<button class="fchip ${st.core ? "" : "off"}" data-t="core" title="Put your most-linked note in the middle as a glowing sun">☀ Core</button><button class="fchip ${st.worm ? "" : "off"}" data-t="worm" title="Dashed lines between notes that seem related but aren't linked yet">🌀 Wormholes</button><button class="fchip ${st.comets ? "" : "off"}" data-t="comets" title="Notes with no links fly around the edge as comets: click one to find where it belongs">☄ Comets</button><button class="fchip ${st.today ? "" : "off"}" data-t="today" title="Join today's notes with a thin line, in the order you wrote them">✧ Today</button>` : ""}<span class="fsep"></span>` +
+    $("#gFilters").innerHTML = `<button class="fchip mode" id="g3d" title="Switch between the flat map and a 3D galaxy you can fly through">${st.three ? "◎ 2D map" : "🌌 3D galaxy"}</button><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}${st.three ? `<button class="fchip ${st.core ? "" : "off"}" data-t="core" title="Put your most-linked note in the middle as a glowing sun">☀ Core</button><button class="fchip ${st.worm ? "" : "off"}" data-t="worm" title="Dashed lines between notes that seem related but aren't linked yet">🌀 Wormholes</button><button class="fchip ${st.comets ? "" : "off"}" data-t="comets" title="Notes with no links fly around the edge as comets: click one to find where it belongs">☄ Comets</button><button class="fchip ${st.today ? "" : "off"}" data-t="today" title="Join today's notes with a thin line, in the order you wrote them">✧ Today</button>` : ""}<span class="fsep"></span>` +
       g.folders.map(f => `<button class="fchip ${st.hidden.has(f) ? "off" : ""}" data-f="${esc(f)}" title="Show or hide ${esc(f)}"><i style="background:${st.color === "folder" ? folderColor(f === "other" ? "" : f) : "var(--muted)"}"></i>${esc(f)} <small>${g.count(f)}</small></button>`).join("") +
       `<span class="fsep"></span>
        <button class="fchip ${st.showAuto ? "" : "off"}" data-t="showAuto" title="Links the brain added automatically">✦ Auto links</button>
@@ -2351,7 +2406,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
     if (S.view !== "graph" || !document.body.contains(card)) return clearInterval(poll);
     if (document.hidden || !g?.add) return;
     try {
-      const fresh = await graphData(true);
+      const fresh = forYou(await graphData(true));
       const born = g.add(fresh);
       if (born.length && !playing && $("#gDay").value === $("#gDay").max) timeBar();   // keep "Today · N notes" right (unless you're scrubbing)
       if (born.length) { data = fresh; toast(born.length === 1 ? `✨ New star: ${born[0].title}` : `✨ ${born.length} new stars`); }
@@ -2378,6 +2433,7 @@ async function miniGraph(path) {
   const boxes = [...document.querySelectorAll(".mini-graph")].filter(b => b.offsetParent !== null);
   if (!boxes.length) return;
   let data; try { data = await graphData(); } catch { return; }
+  if (!AI_ONLY.includes(folderOf(path))) data = forYou(data);   // a skill's own page still shows its links
   if (S.current?.path !== path || !boxes[0].isConnected) return;
   S.mini = createGraph(boxes[0].querySelector("canvas"), data, {
     mini: true, focus: path, local: { id: path, depth: 1 },
