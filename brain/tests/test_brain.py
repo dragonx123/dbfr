@@ -2353,6 +2353,30 @@ class TestSaveWatchVideoBackup(VaultTest):
         self.assertNotIn(" #notatag", transcript)
         self.assertIn("isn't a YouTube", b.run_chat_tool("video_to_note", {"url": "https://example.org"}, b.CHAT_LEVEL, False))
 
+    def test_video_request_in_chat_is_handled_by_the_brain(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        self.assertIsNone(b.video_request("transcript https://youtu.be/abc"))          # no TranscriptDock yet
+        b.web_api("POST", "connections/api", {}, {"name": "TranscriptDock", "base": AI_URL + "/transcriptdock",
+                                                   "key": "td_live_x", "prefix": "Bearer", "post": "/v1/jobs"})
+        write(self.vault, "notes/Canon 50D Film Recipes.md", "# Canon 50D Film Recipes\n\nSettings.\n")
+        ask = ("https://www.youtube.com/watch?v=abc transcript this video using transcriptdock highlight important "
+               "key points and summarize fluently and link it to Canon 50D Film Recipes")
+        self.assertEqual(b.video_request(ask), {"url": "https://www.youtube.com/watch?v=abc", "link_to": "Canon 50D Film Recipes"})
+        self.assertIsNone(b.video_request("what is https://youtu.be/abc about"))      # no notes asked for
+        self.assertIsNone(b.video_request("transcript of my meeting"))                 # no video link
+        # the generic API tool no longer offers TranscriptDock (small models polled it and gave up)
+        call = next(t for t in b.live_tools() if t["name"] == "call_api") if any(t["name"] == "call_api" for t in b.live_tools()) else None
+        self.assertTrue(call is None or "transcriptdock" not in call["description"].lower())
+        self.assertIn("video_to_note", b.run_live_tool("call_api", {"name": "transcriptdock", "path": "/v1/jobs"}))
+        LIVE_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": ask}], "pc"))
+        tools = [e for e in events if e["type"] == "tool"]
+        self.assertEqual(tools[0]["name"], "video_to_note")
+        p = next(self.vault.glob("sources/transcripts/*.md"))
+        self.assertTrue(self.wait_for(lambda: "See also: [[notes/Canon 50D Film Recipes|Canon 50D Film Recipes]]" in p.read_text()))
+        self.assertIn("## Transcript", p.read_text())
+        self.assertNotIn("tools", CHAT_LOG[-1])                                          # the model only confirms
+
     def test_arduino_project_template(self):
         b = self.brain
         r = b.web_api("POST", "new", {}, {"template": "arduino", "title": "Parking sensor", "text": "Beep when close."})

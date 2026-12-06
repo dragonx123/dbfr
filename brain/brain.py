@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.22.0"
+VERSION = "0.22.1"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -968,6 +968,12 @@ def resolve(lm: dict, target: str) -> str | None:
     return lm.get(target.strip().lower().removesuffix(".md"))
 
 
+def find_note(name: str) -> str | None:
+    """A note's path from its title, file name or path (as the user or the AI wrote it), or None."""
+    name = re.sub(r"^\[\[|\]\]$", "", name.strip().strip("\"'“”‘’ ")).split("|")[0]
+    return resolve(link_map(reindex()), name) if name else None
+
+
 def graph(con) -> dict:
     """All notes and the links between them (for the web graph view)."""
     lm = link_map(con)
@@ -1460,8 +1466,11 @@ WATCH_TOOL = {"name": "watch_page", "description": "Keep an eye on a web page fo
                   "hours": {"type": "integer"}}, "required": ["url", "kind"]}}
 VIDEO_TOOL = {"name": "video_to_note", "description": "Turn a video (YouTube, TikTok, Instagram Reel) into a note with a summary, "
               "key points, flashcards and the transcript. Takes a minute or two; the note appears in the inbox. "
-              "Only when the user asks for notes from a video.",
-              "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}
+              "Use it whenever the user wants a video transcribed, summarised or turned into notes.",
+              "inputSchema": {"type": "object", "properties": {
+                  "url": {"type": "string"},
+                  "link_to": {"type": "string", "description": "title of an existing note to link the video note to, "
+                                                               "only if the user asks"}}, "required": ["url"]}}
 
 
 def chat_tools(web: bool = False, teach: bool = False) -> list[dict]:
@@ -1670,8 +1679,11 @@ def run_chat_tool(name: str, args: dict, level: int, web: bool, teach: bool = Fa
         url = str(args.get("url", "")).strip()
         if not is_video_url(url):
             return "That isn't a YouTube, TikTok or Instagram video link."
-        p = save_share(url=url)
-        return f"Making the video note at {rel(p)}: summary, key points, flashcards and transcript. It takes a minute or two."
+        want = str(args.get("link_to") or "").strip()
+        target = find_note(want) if want else None
+        p = save_share(url=url, link_to=target or "")
+        return (f"Making the video note at {rel(p)}: summary, key points, flashcards and transcript. It takes a minute or two."
+                + (f" It will link to {target}." if target else f" There's no note called “{want}”, so it won't be linked." if want else ""))
     if name in {t["name"] for t in live_tools()}:
         return run_live_tool(name, args)
     if name not in CHAT_TOOLS:
@@ -2075,6 +2087,22 @@ def _same_search(a: str, b: str) -> bool:
     return norm(a) == norm(b)
 
 
+VIDEO_ASK_RE = re.compile(r"\b(transcri\w*|notes?|summar\w*|key ?points?|flashcards?|tl;?dr)\b", re.I)
+LINK_TO_RE = re.compile(r"\blink (?:it|this|that|them|the note)?\s*(?:to|with)\s+(?:my |the )?(?:note )?[\"“'\[]*(.+?)[\"”'\]]*\s*(?:note)?\s*[.!?]*\s*$",
+                        re.I | re.S)
+
+
+def video_request(text: str) -> dict | None:
+    """A chat message asking for notes or a transcript of a video link: the video_to_note arguments, else None."""
+    if not text or not video_connection() or not VIDEO_ASK_RE.search(text):
+        return None
+    url = next((u.rstrip(").,") for u in re.findall(r"https?://\S+", text) if is_video_url(u.rstrip(").,"))), None)
+    if not url:
+        return None
+    m = LINK_TO_RE.search(text)
+    return {"url": url, **({"link_to": m.group(1).strip()} if m else {})}
+
+
 def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, teach: bool = False):
     """Yield chat events (dicts). `want`: "auto" (PC, else laptop, else NAS), "pc", "laptop", "nas",
     "pc:<model>", "laptop:<model>", or "claude:<model>".
@@ -2132,6 +2160,18 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         history[-1] = {"role": "user", "content": [{"type": "text", "text": history[-1]["content"] or "What's in this picture?"}] +
                        [{"type": "image_url", "image_url": {"url": u}} for u in images]}
     use_tools = chosen["tools"]
+    ask = history[-1]["content"] if history and history[-1]["role"] == "user" and isinstance(history[-1]["content"], str) else ""
+    vid = video_request(ask)
+    if vid:   # 🎬 small models get this wrong, so the brain starts the video note itself
+        yield {"type": "tool", "name": "video_to_note", "args": vid}
+        try:
+            done = run_chat_tool("video_to_note", vid, CHAT_LEVEL, web, teach)
+        except Exception as e:
+            done = f"Error: {e}"
+        system += ("\n\nThe brain already handled the video in the user's last message (don't call any tool for it): "
+                   + done + " Tell the user this in one or two short sentences, and that the note appears under "
+                   "sources/transcripts when it's ready.")
+        use_tools = False
     found, query = "", web_query(history[-1]["content"]) if web and history and history[-1]["role"] == "user" \
         and isinstance(history[-1]["content"], str) and not images else ""
     if query.replace(" /no_think", "").strip():  # 🌐 on: always search first, so the answer doesn't hang on the model choosing to
@@ -3560,7 +3600,7 @@ def save_attachment(name: str, data_b64: str, folder: str = "attachments") -> st
 
 
 def save_share(title: str = "", text: str = "", url: str = "", file: dict | None = None, privacy=None,
-               keep: bool = True) -> Path:
+               keep: bool = True, link_to: str = "") -> Path:
     """Something shared from a phone or browser: a link, text, or a photo/file. Lands in the inbox
     (links kept with a saved copy, and videos, go to sources/: the raw material the wiki is built from).
     keep: also save the page's whole text in the note, so it's still there if the site changes or disappears."""
@@ -3585,7 +3625,7 @@ def save_share(title: str = "", text: str = "", url: str = "", file: dict | None
             write_raw(p, t.replace("\n---\n", f"\nsource: {url}\n---\n", 1))
     picture = attach if attach and Path(attach).suffix.lower() in IMAGE_EXT and VISION_MODEL else ""
     if url and is_video_url(url) and video_connection():
-        threading.Thread(target=video_note_into, args=(rel(p), url), daemon=True).start()
+        threading.Thread(target=video_note_into, args=(rel(p), url, link_to), daemon=True).start()
     elif url or len(text) > 200 or picture:
         threading.Thread(target=enrich_share, args=(rel(p), url, picture, keep), daemon=True).start()
     return p
@@ -4764,9 +4804,21 @@ def video_transcript(url: str, log=lambda m: None, wait: float = 300) -> str:
     return text if isinstance(text, str) else json.dumps(text)
 
 
-def video_note_into(path: str, url: str) -> None:
-    """Turn a shared video link's note into a video note: summary, key points, flashcards and the transcript."""
+def video_note_into(path: str, url: str, link_to: str = "") -> None:
+    """Turn a shared video link's note into a video note: summary, key points, flashcards and the transcript.
+    link_to: a note to link it to when it's done (the user asked for it)."""
     log = lambda m: print(f"[brain] {m}", file=sys.stderr, flush=True)
+    try:
+        _video_note(path, url, log)
+    finally:
+        if link_to:
+            try:
+                link_notes(path, link_to)
+            except (ValueError, OSError) as e:
+                log(f"couldn't link {path} to {link_to}: {e}")
+
+
+def _video_note(path: str, url: str, log) -> None:
     try:
         transcript = re.sub(r"[ \t]+", " ", video_transcript(url, log)).strip()
     except Exception as e:
@@ -5003,9 +5055,11 @@ def live_tools() -> list[dict]:
          "inputSchema": {"type": "object", "properties": {"coins": {"type": "string", "description": "CoinGecko ids, e.g. bitcoin,ethereum"},
                                                            "currency": {"type": "string", "description": "e.g. usd, eur"}}, "required": ["coins"]}},
     ]
-    if c["apis"]:
+    video = video_connection()
+    apis = [a for a in c["apis"] if not (video and a["id"] == video["id"])]   # videos: use video_to_note instead
+    if apis:
         listing = "; ".join(f"{a['id']}: {a.get('desc') or a['name']} (base {a['base']}"
-                            + (f"; POST allowed on {', '.join(post_paths(a))}" if post_paths(a) else "") + ")" for a in c["apis"])
+                            + (f"; POST allowed on {', '.join(post_paths(a))}" if post_paths(a) else "") + ")" for a in apis)
         tools.append({"name": "call_api", "description": "Use one of the user's own connected services: a GET request, or a POST "
                                                         "with a JSON body where POST is allowed. Available: " + listing,
                       "inputSchema": {"type": "object", "properties": {
@@ -5034,6 +5088,9 @@ def run_live_tool(name: str, a: dict) -> str:
         if name == "define_word":
             return define_word(str(a["word"]))
         if name == "call_api":
+            video = video_connection()
+            if video and str(a.get("name", "")).strip().lower() in (video["id"].lower(), video["name"].lower()):
+                return "Don't call TranscriptDock directly: use the video_to_note tool with the video's link."
             return call_api(str(a["name"]), str(a.get("path") or ""), a.get("params") if isinstance(a.get("params"), dict) else None,
                             a["body"] if isinstance(a.get("body"), dict) else None)
     except (urllib.error.URLError, TimeoutError, OSError) as e:
