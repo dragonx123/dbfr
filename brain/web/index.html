@@ -180,16 +180,23 @@ textarea.editor:focus { border-color: var(--accent); }
   border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: 14px; box-shadow: 0 8px 28px rgba(0,0,0,.10); }
 .g-top { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; pointer-events: none; z-index: 2; }
 .g-top > * { pointer-events: auto; }
-.g-find { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 12px; width: 250px; height: 40px; color: var(--muted); }
-.g-find input { border: 0; background: transparent; outline: none; flex: 1; min-width: 0; font-size: 14px; color: var(--text); }
-.g-results { position: absolute; top: 46px; left: 0; right: 0; padding: 4px; display: none; max-height: 320px; overflow-y: auto; }
-.g-results.open { display: block; }
-.g-results button { display: flex; gap: 9px; align-items: center; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 9px; font-size: 14px; color: var(--text); }
-.g-results button:hover, .g-results button.sel { background: var(--accent-soft); }
-.g-results i, .fchip i, .g-card h4 i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.fchip i, .g-card h4 i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .g-filters { display: flex; gap: 2px; padding: 4px; flex-wrap: wrap; align-items: center; }
 .g-bar { border: 0; height: 40px; padding: 0 14px; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text); white-space: nowrap; }
 .g-bar.on { color: var(--accent); }
+.g-ask { position: absolute; left: 12px; bottom: 66px; width: min(420px, calc(100% - 90px)); max-height: calc(100% - 200px); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; z-index: 3; animation: gIn .18s ease-out; }
+.g-ask[hidden] { display: none; }
+.g-ask-top { display: flex; align-items: center; font-size: 14px; }
+.g-ask .x { margin-left: auto; border: 0; background: transparent; font-size: 20px; line-height: 1; color: var(--muted); padding: 0 2px; }
+.g-ask-row { display: flex; gap: 8px; }
+.g-ask-row input { flex: 1; min-width: 0; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 10px; padding: 8px 11px; font-size: 14px; outline: none; }
+.g-ask-row .btn { padding: 6px 14px; }
+.g-ask-out { overflow-y: auto; font-size: 13.5px; line-height: 1.5; }
+.g-ask-out:empty { display: none; }
+.g-ask-out .md > :first-child { margin-top: 0; } .g-ask-out .md > :last-child { margin-bottom: 0; }
+.g-ask-out .muted { color: var(--muted); }
+.g-ask-src { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.g-ask-src button { border: 1px solid rgba(255,214,140,.45); background: transparent; color: var(--text); border-radius: 99px; padding: 2px 10px; font-size: 12px; }
 .fchip { border: 0; background: transparent; padding: 6px 10px; border-radius: 10px; font-size: 13px; display: inline-flex; gap: 7px; align-items: center; color: var(--text); white-space: nowrap; transition: opacity .15s, background .15s; }
 .fchip[data-f] { text-transform: capitalize; }
 .fchip.mode { background: var(--panel-2); }
@@ -210,7 +217,9 @@ textarea.editor:focus { border-color: var(--accent); }
 .g-time input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .g-time span { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 118px; text-align: right; }
 @media (max-width: 760px) { .g-time { right: 64px; width: auto; min-width: 0; } .g-time span { min-width: 0; }
-  .gwrap:has(.g-card:not([hidden])) .g-time { display: none !important; } }
+  .gwrap:has(.g-card:not([hidden])) .g-time { display: none !important; }
+  .g-ask { left: 12px; right: 12px; width: auto; bottom: calc(60px + env(safe-area-inset-bottom)); max-height: 45%; }
+  .gwrap:has(.g-card:not([hidden])) .g-ask { display: none; } }
 .g-stats { position: absolute; left: 14px; bottom: 14px; font-size: 12px; color: var(--muted); pointer-events: none; font-variant-numeric: tabular-nums; z-index: 1; }
 .g-card { position: absolute; right: 64px; bottom: 12px; width: 320px; padding: 14px 16px; z-index: 3; animation: gIn .18s ease-out; }
 @keyframes gIn { from { opacity: 0; transform: translateY(8px) scale(.98); } }
@@ -226,7 +235,6 @@ textarea.editor:focus { border-color: var(--accent); }
 .mini-graph canvas { width: 100%; height: 100%; display: block; cursor: default; touch-action: pan-y; }
 .mini-graph a { position: absolute; right: 8px; bottom: 8px; font-size: 12px; text-decoration: none; padding: 3px 9px; border-radius: 99px; }
 @media (max-width: 900px) {
-  .g-find { width: auto; flex: 1; min-width: 0; }
   .g-filters { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
   .g-filters::-webkit-scrollbar { display: none; }
   .g-card { left: 12px; right: 12px; width: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
@@ -1570,7 +1578,7 @@ function createGalaxy(canvas, data, opts = {}) {
   const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: null, color: "topic", spin: !calm, names: true, ...(opts.state || {}) };
   let until = null;   // timeline: only notes written by this day are shown
   const meteors = []; let nextMeteor = performance.now() + 2500;
-  let edges = [], visible = [], adj = new Map(), alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0;
+  let edges = [], visible = [], adj = new Map(), alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0, lit = new Set();   // lit = stars an answer used (Ask the galaxy)
   const cam = { tx: 0, ty: 0, tz: 0, yaw: .6, pitch: .32, dist: 600 }; let tween = null, W = 0, H = 0, dpr = 1, F = 600, CY = 0;
   let lastTouch = -1e9, t0 = performance.now();
 
@@ -1810,6 +1818,10 @@ function createGalaxy(canvas, data, opts = {}) {
         ctx.beginPath(); ctx.arc(p.x, p.y, rr + 3, 0, 7); ctx.strokeStyle = "rgba(230,232,245,.45)"; ctx.lineWidth = 1;
         ctx.setLineDash(n.level === 1 ? [2, 3] : []); ctx.stroke(); ctx.setLineDash([]);
       }
+      if (lit.has(n)) {   // a soft golden pulse around the stars the answer came from
+        const k = calm ? .5 : .5 + .5 * Math.sin(time * 3 + n.tw);
+        ctx.beginPath(); ctx.arc(p.x, p.y, rr + 9 + k * 5, 0, 7); ctx.strokeStyle = `rgba(255,214,140,${.35 + .4 * k})`; ctx.lineWidth = 1.5; ctx.stroke();
+      }
       if (n === selected) { ctx.beginPath(); ctx.arc(p.x, p.y, rr + 7, 0, 7); ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 1.5; ctx.stroke(); }
     }
     // topic names: big, spaced-out letters floating over each cluster, like constellation names
@@ -1871,10 +1883,10 @@ function createGalaxy(canvas, data, opts = {}) {
       const len = Math.max(W, H) * (.25 + Math.random() * .2);
       meteors.push({ x: Math.random() * W, y: Math.random() * H * .6, dx: Math.cos(ang) * len, dy: Math.abs(Math.sin(ang)) * len, t0: now, ms: 900 + Math.random() * 600 });
     }
-    const focus = hover || selected, nb = near(), want = focus ? 1 : 0;
+    const focus = hover || selected, nb = near(), want = focus || lit.size ? 1 : 0;
     dim += (want - dim) * .15; if (Math.abs(want - dim) > .01) busy = true; else dim = want;
     for (const n of visible) {
-      const h = focus && (n === focus || nb.has(n)) ? 1 : 0;
+      const h = focus ? (n === focus || nb.has(n) ? 1 : 0) : lit.has(n) ? 1 : 0;
       if (n.hl !== h) { n.hl += (h - n.hl) * .2; if (Math.abs(h - n.hl) < .01) n.hl = h; else busy = true; }
     }
     if (!calm) busy = true;   // stars twinkle and pulses flow; paused by the browser when the tab is hidden
@@ -1953,6 +1965,17 @@ function createGalaxy(canvas, data, opts = {}) {
     set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => k !== "color" && k !== "spin" && k !== "names")); },
     state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
     zoom(f) { tween = null; lastTouch = performance.now(); cam.dist = Math.max(40, Math.min(8000, cam.dist / f)); kick(); },
+    light(ids, fly = true) {   // light up these notes' stars and fly to frame them; [] clears
+      lit = new Set(ids.map(id => byId.get(id)).filter(n => n && visible.includes(n)));
+      if (fly && lit.size) {
+        const ls = [...lit]; let cx = 0, cy = 0, cz = 0; for (const n of ls) { cx += n.x; cy += n.y; cz += n.z; }
+        cx /= ls.length; cy /= ls.length; cz /= ls.length;
+        const R = Math.max(60, ...ls.map(n => Math.hypot(n.x - cx, n.y - cy, n.z - cz) + n.r));
+        const half = Math.max(80, Math.min(W, H - (opts.topSpace?.() || 0)) / 2 - 30);
+        flyTo(cx, cy, cz, Math.min(6000, Math.max(260, R * F / half + R * .3)), 1100);
+      }
+      kick(); return lit.size;
+    },
     days: () => [...new Set(nodes.map(n => n.born).filter(Boolean))].sort(),
     until(day) { until = day || null; if (selected && until && selected.born > until) select(null); kick(); },
     find(q) { q = q.trim().toLowerCase(); return q ? visible.filter(n => n.title.toLowerCase().includes(q)).sort((a, b) => b.deg - a.deg).slice(0, 8) : []; },
@@ -1965,10 +1988,15 @@ async function showGraph(focus) {
   $("#content").innerHTML = `<div class="gwrap">
     <canvas id="graph" aria-label="Graph of your notes"></canvas>
     <div class="g-top">
-      <div class="glass g-find">${ICON.search}<input id="gFind" placeholder="Find a note…" autocomplete="off" aria-label="Find a note"><div class="glass g-results" id="gResults"></div></div>
       <button class="glass g-bar" id="gBar" aria-expanded="false" title="Show or hide the view options">☰ Options</button>
+      <button class="glass g-bar" id="gAskBtn" title="Ask a question: the notes the answer uses light up" style="display:none">✨ Ask</button>
       <div class="glass g-filters" id="gFilters"></div>
     </div>
+    <form class="glass g-ask" id="gAsk" hidden>
+      <div class="g-ask-top"><b>✨ Ask the galaxy</b><button type="button" class="x" id="gAskX" aria-label="Close">×</button></div>
+      <div class="g-ask-row"><input id="gAskIn" placeholder="What do I know about…" autocomplete="off" aria-label="Ask a question"><button class="btn primary" id="gAskGo">Ask</button></div>
+      <div class="g-ask-out" id="gAskOut"></div>
+    </form>
     <div class="glass g-zoom"><button id="gIn" title="Zoom in">+</button><button id="gOut" title="Zoom out">−</button><button id="gFit" title="Show everything">⤢</button><button id="gSpin" title="Slowly orbit" style="display:none">⟳</button></div>
     <div class="g-stats" id="gStats"></div>
     <div class="glass g-time" id="gTime" style="display:none"><button id="gPlay" title="Watch your brain grow">▶</button><input type="range" id="gDay" min="0" max="0" value="0" aria-label="Show notes written up to this day"><span id="gDayLbl"></span></div>
@@ -1983,12 +2011,15 @@ async function showGraph(focus) {
   const persist = () => store.set("brain.gstate", JSON.stringify({ ...g.state, hidden: [...g.state.hidden], local: undefined }));
   const card = $("#gCard");
   let g = null;  // assigned below; callbacks may run while it's being created
+  let closeAsk = null;   // set up with ✨ Ask below
   const make = (st, at) => {   // 2D map or 🌌 3D galaxy: same data, filters and card
     if (g) g.stop();
     card.hidden = true;
     const old = $("#graph"), fresh = old.cloneNode(false); old.replaceWith(fresh);   // a 2D and a 3D canvas can't share one context
     $(".gwrap").classList.toggle("galaxy", !!st.three);
     $("#gSpin").style.display = st.three ? "" : "none";
+    $("#gAskBtn").style.display = st.three && S.info.chat ? "" : "none";
+    if (!st.three) closeAsk?.();
     g = S.graph = (st.three ? createGalaxy : createGraph)(fresh, data, graphOpts(st, at));
     timeBar();
   };
@@ -2066,20 +2097,55 @@ async function showGraph(focus) {
   };
   showBar(store.get("brain.gbar") === "open");
   barBtn.onclick = () => { const open = $("#gFilters").style.display === "none"; store.set("brain.gbar", open ? "open" : "closed"); showBar(open); };
-  // find a note
-  const find = $("#gFind"), res = $("#gResults"); let hits = [], sel = 0;
-  const showHits = () => {
-    res.innerHTML = hits.map((n, i) => `<button class="${i === sel ? "sel" : ""}" data-i="${i}"><i style="background:${folderColor(n.folder)}"></i>${esc(n.title)}</button>`).join("") || (find.value ? `<div class="empty" style="padding:8px 10px">No match</div>` : "");
-    res.classList.toggle("open", !!find.value);
-    res.querySelectorAll("button").forEach(b => b.onclick = () => pick(hits[+b.dataset.i]));
-  };
-  const pick = n => { if (!n) return; g.select(n.id); find.value = ""; hits = []; showHits(); find.blur(); };
-  find.oninput = () => { hits = g.find(find.value); sel = 0; showHits(); };
-  find.onkeydown = e => {
-    if (e.key === "ArrowDown") { sel = Math.min(hits.length - 1, sel + 1); showHits(); e.preventDefault(); }
-    else if (e.key === "ArrowUp") { sel = Math.max(0, sel - 1); showHits(); e.preventDefault(); }
-    else if (e.key === "Enter") pick(hits[sel]);
-    else if (e.key === "Escape") { find.value = ""; hits = []; showHits(); }
+  // ✨ Ask the galaxy: a question goes to the brain's chat; the notes the answer used light up as stars
+  const askBox = $("#gAsk"), askIn = $("#gAskIn"), askOut = $("#gAskOut"), askBtn = $("#gAskBtn");
+  let askCtl = null;
+  closeAsk = () => { askCtl?.abort(); askCtl = null; askBox.hidden = true; askBtn.classList.remove("on"); g?.light?.([], false); };
+  askBtn.onclick = () => { if (!askBox.hidden) return closeAsk(); askBox.hidden = false; askBtn.classList.add("on"); askIn.focus(); };
+  $("#gAskX").onclick = closeAsk;
+  askBox.onkeydown = e => { if (e.key === "Escape") closeAsk(); };
+  askBox.onsubmit = async e => {
+    e.preventDefault();
+    const text = askIn.value.trim(); if (!text) return;
+    askCtl?.abort(); const ctl = askCtl = new AbortController();
+    let answer = "", used = [], err = "";
+    const paths = new Set();
+    const paint = () => {
+      const body = splitThink(answer).answer;
+      askOut.innerHTML = (body ? `<div class="md">${md(body)}</div>` : `<div class="muted">${err ? esc(err) : "Thinking…"}</div>`) +
+        (used.length ? `<div class="g-ask-src">${used.map(s => `<button type="button" data-p="${esc(s.path)}" title="Fly to this star">✦ ${esc(s.title)}</button>`).join("")}</div>` : "");
+      askOut.querySelectorAll("[data-p]").forEach(b => b.onclick = () => g.select(b.dataset.p));
+      askOut.scrollTop = askOut.scrollHeight;
+    };
+    const use = (path, title) => {
+      if (!path || paths.has(path)) return; paths.add(path); used.push({ path, title: title || titleOf(path) || path });
+      g.light?.([...paths]);
+    };
+    g.light?.([], false); askIn.value = ""; paint();
+    try {
+      const headers = { "Content-Type": "application/json" };
+      if (S.token) headers.Authorization = "Bearer " + S.token;
+      const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: [{ role: "user", content: text }] }), signal: ctl.signal });
+      if (r.status === 401) { showLogin("Please unlock again."); return; }
+      if (!r.ok || !r.body) throw new Error("Server error " + r.status);
+      const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "", queued = false;
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true }); let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
+          if (!line.startsWith("data:")) continue;
+          let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+          if (ev.type === "sources") ev.items.forEach(s => use(s.path, s.title));
+          else if (ev.type === "tool" && ["read_note", "connections", "linked"].includes(ev.name)) use(ev.args?.path);
+          else if (ev.type === "text") answer += ev.text;
+          else if (ev.type === "error") err = ev.message;
+        }
+        if (!queued && askCtl === ctl) { queued = true; requestAnimationFrame(() => { queued = false; if (askCtl === ctl) paint(); }); }
+      }
+      if (!answer && !err) err = "No answer came back.";
+    } catch (e2) { if (e2.name === "AbortError") return; err = "Connection problem: " + e2.message; }
+    if (askCtl === ctl) { askCtl = null; paint(); if (!paths.size && answer) askOut.insertAdjacentHTML("beforeend", `<div class="muted" style="margin-top:6px">No notes were used for this answer.</div>`); }
   };
   $("#gIn").onclick = () => g.zoom(1.4); $("#gOut").onclick = () => g.zoom(1 / 1.4); $("#gFit").onclick = () => g.fit();
   const spinBtn = () => $("#gSpin").classList.toggle("on", !!g.state.spin);
