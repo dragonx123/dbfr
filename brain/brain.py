@@ -411,7 +411,8 @@ def reindex() -> sqlite3.Connection:
     """Incrementally sync the search index with files on disk."""
     con = db()
     known = dict(con.execute("SELECT path, mtime FROM files"))
-    redo = con.execute("SELECT v FROM meta WHERE k='born'").fetchone() is None   # once: read every note again (named links, dates)
+    flags = {k for (k,) in con.execute("SELECT k FROM meta WHERE k IN ('typed_links', 'born')")}
+    redo = len(flags) < 2   # once: read every note again (for named links, and for note dates)
     if redo:
         con.execute("INSERT OR REPLACE INTO meta VALUES('typed_links', '1')")
         con.execute("INSERT OR REPLACE INTO meta VALUES('born', '1')")
