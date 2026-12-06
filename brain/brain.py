@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.22.1"
+VERSION = "0.22.2"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -525,11 +525,17 @@ def embed_prefix(kind: str) -> str:
     return ""   # e.g. bge-m3: none
 
 
+EMBED_PIECE = 8   # texts per request: a NAS's processor is slow, and one huge request timed out every time
+
+
 def embed(texts: list[str], kind: str) -> list[array]:
     """Embed texts with Ollama; returns unit-length float32 vectors."""
     pre = embed_prefix(kind)
     texts = [pre + t for t in texts]
-    vecs = ollama("/api/embed", {"model": EMBED_MODEL, "input": texts})["embeddings"]
+    vecs = []
+    for i in range(0, len(texts), EMBED_PIECE):   # notes get more time than a search question
+        vecs += ollama("/api/embed", {"model": EMBED_MODEL, "input": texts[i:i + EMBED_PIECE]},
+                       timeout=300 if kind == "document" else 120)["embeddings"]
     out = []
     for v in vecs:
         n = sum(x * x for x in v) ** 0.5 or 1.0
@@ -637,11 +643,11 @@ def embed_pending(batch: int = 16, log=None) -> list[str]:
         try:
             vecs = iter(embed([c for *_, cs in group for c in cs], "document"))  # slow: outside any transaction
             per_note = None
-        except urllib.error.HTTPError:
-            # Is it Ollama/the model, or one bad note? If a tiny test works, embed notes one by one
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError):
+            # Is it Ollama/the model, or one bad or slow note? If a tiny test works, embed notes one by one
             # and skip the ones that fail, so a single odd note can't block everything after it.
             embed(["test"], "document")  # raises if Ollama or the model itself is the problem
-            vecs, per_note = None, {}
+            vecs, per_note, slow = None, {}, set()
             for p, *_, cs in group:
                 try:
                     per_note[p] = embed(cs, "document")
@@ -649,7 +655,13 @@ def embed_pending(batch: int = 16, log=None) -> list[str]:
                     per_note[p] = None
                     if log:
                         log(f"skipped {p}: Ollama couldn't process it ({e.code}); it's retried when the note changes")
+                except (urllib.error.URLError, TimeoutError):
+                    slow.add(p)   # too slow this time: left as it is, tried again next round
+                    if log:
+                        log(f"embedding {p} timed out; trying again later")
         for p, m, h, cs in group:
+            if per_note is not None and p in slow:
+                continue
             if per_note is not None and per_note.get(p) is None:
                 con.execute("DELETE FROM chunks WHERE path=?", (p,))
                 con.execute("DELETE FROM notevecs WHERE path=?", (p,))

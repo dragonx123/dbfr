@@ -716,6 +716,35 @@ class TestShareVoiceMemoriesDigest(VaultTest):
         self.assertIn("[[notes/garden|Garden]]", t)
 
 
+class TestSlowEmbedding(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL}
+
+    def test_a_slow_nas_embeds_in_small_pieces_and_one_slow_note_cannot_block_the_rest(self):
+        b = self.brain
+        real = b.ollama
+        def slow(path, payload, timeout=120):   # like a NAS: big requests time out, and so does one odd note
+            if path == "/api/embed" and (len(payload["input"]) > 8 or any("SLOWNOTE" in t for t in payload["input"])):
+                raise TimeoutError("timed out")
+            return real(path, payload, timeout)
+        b.ollama = slow
+        long = "# Long\n\n" + "\n\n".join(f"Paragraph {i} " + "words " * 300 for i in range(30))
+        write(self.vault, "memory/long.md", long)
+        for i in range(20):
+            write(self.vault, f"notes/n{i}.md", f"# Note {i}\nabout topic {i}")
+        write(self.vault, "notes/odd.md", "# Odd\nSLOWNOTE")
+        b.embed_pending()
+        con = b.reindex()
+        models = dict(con.execute("SELECT path, model FROM emb_files"))
+        self.assertEqual(models.get("memory/long.md"), b.EMBED_MODEL)                      # 30 pieces, 8 at a time
+        self.assertGreaterEqual(con.execute("SELECT count(*) FROM chunks WHERE path='memory/long.md'").fetchone()[0], 20)
+        self.assertTrue(all(models.get(f"notes/n{i}.md") == b.EMBED_MODEL for i in range(20)))
+        self.assertNotIn("notes/odd.md", models)                                            # left for the next round
+        b.ollama = real
+        b.embed_pending()
+        self.assertTrue(b.embedding_complete(b.reindex()))
+        self.assertIn("notes/odd.md", dict(b.reindex().execute("SELECT path, model FROM emb_files")))
+
+
 class TestWormholes(VaultTest):
     env = {"BRAIN_OLLAMA": AI_URL}
 
