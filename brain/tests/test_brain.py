@@ -1352,9 +1352,14 @@ class TestServer(VaultTest):
         self.assertNotIn("sec.md", local)
 
     def test_save_conflict(self):
-        _, note = self.call("/api/note?path=notes/pub.md", "owner-token")
-        mtime = json.loads(note)["mtime"]
-        self.assertEqual(self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# A", "mtime": mtime}, "PUT")[0], 200)
+        for _ in range(5):   # the server's start-up Related-links pass can rewrite the note in between: read it again then
+            _, note = self.call("/api/note?path=notes/pub.md", "owner-token")
+            mtime = json.loads(note)["mtime"]
+            status = self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# A", "mtime": mtime}, "PUT")[0]
+            if status == 200:
+                break
+            time.sleep(0.3)
+        self.assertEqual(status, 200)
         self.assertEqual(self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# B", "mtime": mtime}, "PUT")[0], 409)
 
     def test_save_after_only_automatic_links_changed(self):
