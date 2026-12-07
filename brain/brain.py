@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.22.2"
+VERSION = "0.22.3"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -5522,7 +5522,8 @@ def doctor() -> list[dict]:
                 add("NAS chat model", "ok" if has(CHAT_NAS_MODEL) else "warn",
                     CHAT_NAS_MODEL + (" ready" if has(CHAT_NAS_MODEL) else " not downloaded yet (it downloads after the search model)"))
         except Exception as e:
-            add("Ollama", "fail", f"can't reach {OLLAMA}: {e}", "Is the brain-ollama container running? sudo docker ps")
+            add("Ollama", "fail", f"can't reach {OLLAMA}: {e}", "Is the brain-ollama container running? sudo docker ps" if "//ollama:" in OLLAMA else
+                "Is that computer on, with Ollama listening on the network (OLLAMA_HOST=0.0.0.0) and port 11434 open?")
     if AUTOLINK and OLLAMA:
         add("Automatic links", "ok" if np is not None or n < 2000 else "warn",
             "on" + (" (fast mode)" if np is not None else ""),

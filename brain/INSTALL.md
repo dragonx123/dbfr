@@ -171,6 +171,9 @@ Everything works except the two parts that need lots of memory:
   - In Obsidian, tap the 🎤 on the keyboard (Gboard on the Pixel, Samsung Keyboard on the S24) and just talk.
   - Or record in **Pixel Recorder** / **Samsung Voice Recorder**, which both make a transcript, then share the text to your brain.
 - Meaning search still runs on the NAS. The first indexing of all your notes takes longer, then it's quick.
+- **Or run meaning search on another computer that stays on** (e.g. a mini PC with Ollama listening on the network):
+  `sudo sh install.sh --set 'BRAIN_OLLAMA=http://<its address>:11434'`. The brain stays on the NAS and the NAS's own
+  Ollama is removed, freeing its memory. Search waits while that computer is off.
 - To see what's using memory: `free -h` and `sudo docker stats --no-stream` over SSH.
 
 ## If something goes wrong
