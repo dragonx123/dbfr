@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.22.3"
+VERSION = "0.22.4"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -2113,6 +2113,54 @@ def video_request(text: str) -> dict | None:
         return None
     m = LINK_TO_RE.search(text)
     return {"url": url, **({"link_to": m.group(1).strip()} if m else {})}
+
+
+KEEP_ALIVE_EVERY = 10   # seconds of quiet before the chat stream sends a "still working" line
+
+
+def keep_alive(events, every: float | None = None):
+    """Pass on a generator's events, yielding None whenever it's quiet for a while, so phones and mobile
+    networks don't drop a chat that waits a long time for a slow model's first word.
+    Stops the generator when the caller stops reading (the user pressed Stop or left)."""
+    import queue
+    every = KEEP_ALIVE_EVERY if every is None else every
+    q, stop, end = queue.Queue(maxsize=64), threading.Event(), object()
+
+    def put(x) -> bool:   # False once the reader has gone
+        while not stop.is_set():
+            try:
+                q.put(x, timeout=1)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def run():
+        try:
+            for ev in events:
+                if not put(ev):
+                    break
+        except Exception as e:   # handed to the reader, which raises it
+            put(e)
+        finally:
+            events.close()
+            put(end)
+
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        while True:
+            try:
+                ev = q.get(timeout=every)
+            except queue.Empty:
+                yield None
+                continue
+            if ev is end:
+                return
+            if isinstance(ev, Exception):
+                raise ev
+            yield ev
+    finally:
+        stop.set()
 
 
 def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, teach: bool = False):
@@ -6094,8 +6142,9 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             self._cors()
             self.end_headers()
             try:
-                for ev in chat_stream(body.get("messages", []), body.get("backend", "auto"), bool(body.get("web")), bool(body.get("teach"))):
-                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+                for ev in keep_alive(chat_stream(body.get("messages", []), body.get("backend", "auto"),
+                                                 bool(body.get("web")), bool(body.get("teach")))):
+                    self.wfile.write(b": still working\n\n" if ev is None else f"data: {json.dumps(ev)}\n\n".encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
                 pass  # user pressed Stop / closed the page
