@@ -716,6 +716,37 @@ class TestShareVoiceMemoriesDigest(VaultTest):
         self.assertIn("[[notes/garden|Garden]]", t)
 
 
+class TestChatKeepAlive(VaultTest):
+    def test_a_slow_model_gets_still_working_lines_and_stop_ends_it(self):
+        b = self.brain
+        closed = threading.Event()
+        def slow():
+            try:
+                time.sleep(0.35)
+                yield {"type": "text", "text": "hi"}
+                yield {"type": "text", "text": " there"}
+                time.sleep(1)
+                yield {"type": "text", "text": "never read"}
+            finally:
+                closed.set()
+        got, it = [], b.keep_alive(slow(), every=0.1)
+        for ev in it:
+            got.append(ev)
+            if ev and ev["text"] == " there":
+                break
+        self.assertGreaterEqual(got.count(None), 2)       # quiet while the model was thinking
+        self.assertEqual([e["text"] for e in got if e], ["hi", " there"])
+        it.close()                                         # the user pressed Stop
+        self.assertTrue(closed.wait(4))
+
+    def test_errors_still_reach_the_chat(self):
+        def bad():
+            yield {"type": "text", "text": "a"}
+            raise ValueError("model fell over")
+        with self.assertRaises(ValueError):
+            list(self.brain.keep_alive(bad(), every=0.1))
+
+
 class TestSlowEmbedding(VaultTest):
     env = {"BRAIN_OLLAMA": AI_URL}
 
