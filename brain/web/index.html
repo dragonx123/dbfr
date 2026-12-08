@@ -346,6 +346,9 @@ textarea.field { min-height: 130px; resize: vertical; }
 .due.today { background: var(--accent-soft); color: var(--accent); }
 .group-h { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 4px; }
 .resurface { border-left: 3px solid var(--accent); }
+.today .brief { margin-bottom: 14px; border-left: 3px solid #f5b83d; }
+.today .brief .md p:first-child { margin-top: 0; }
+#briefRedo { padding: 2px 9px; min-height: 0; font-size: 13px; }
 .check { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .check:last-child { border-bottom: 0; }
 .check .ic { font-size: 16px; line-height: 1.4; width: 20px; text-align: center; flex: none; }
@@ -866,6 +869,7 @@ async function home() {
   $("#content").innerHTML = `<div class="today">
     <h1>${greet} 👋</h1>
     <p class="sub">${esc(o.weekday)}, ${new Date(o.date + "T12:00").toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })} · ${S.notes.length} notes · ${T.open} open tasks</p>
+    ${S.info.chat ? `<div class="card brief" id="brief"><h3>☀️ Your brief</h3><p class="empty">Loading…</p></div>` : ""}
     <div class="cards">
       <div class="card"><h3>☑ Due ${T.overdue.length ? `<span class="due over">${T.overdue.length} overdue</span>` : ""}<span class="n"><a href="#tasks">all tasks →</a></span></h3>
         ${due.length ? due.map(t => taskRow(t)).join("") : `<p class="empty">Nothing due today 🎉</p>`}
@@ -885,10 +889,24 @@ async function home() {
         <a class="row-link" href="${noteHref(o.resurface.path)}"><b>${levelIcon(o.resurface.level)}${esc(o.resurface.title)}</b> <small>${esc(o.resurface.created)}</small></a></div>` : ""}
     </div></div>`;
   const c = $("#content");
-  wireTasks(c, home); wireQuickTask(c, home);
+  wireTasks(c, home); wireQuickTask(c, home); loadBrief();
   $("#jWrite").onclick = () => capture("journal");
   $("#askDay") && ($("#askDay").onclick = () => { CHAT.pending = "Look at my open tasks and recent notes, and help me plan today. Keep it short."; go("#chat"); });
   c.scrollTop = 0;
+}
+
+// ☀️ the morning brief on the Today page: the brain gathers today and your own AI writes it up once a day
+async function loadBrief(tries = 0) {
+  const box = $("#brief"); if (!box) return;
+  let b; try { b = await api("GET", "brief"); } catch { return; }
+  if (!$("#brief") || S.view !== "home") return;
+  const redo = `<button class="btn small" id="briefRedo" title="Write it again">↻</button>`;
+  box.innerHTML = b.status === "ready"
+    ? `<h3>☀️ Your brief <span class="n">${esc(b.via || "")}${b.at ? " · " + esc(b.at) : ""} ${redo}</span></h3><div class="md">${md(b.text)}</div>`
+    : b.status === "writing" ? `<h3>☀️ Your brief</h3><p class="empty">✍️ Your AI is writing today's brief…</p>`
+    : `<h3>☀️ Your brief <span class="n">${redo}</span></h3><p class="empty">${b.error ? "Couldn't write it: " + esc(b.error) : "No AI is on right now."}</p>`;
+  $("#briefRedo") && ($("#briefRedo").onclick = async () => { try { await api("POST", "brief"); } catch { return; } loadBrief(); });
+  if (b.status === "writing" && tries < 120) setTimeout(() => loadBrief(tries + 1), 4000);
 }
 
 async function showTasks() {
@@ -3290,8 +3308,6 @@ function showImport() {
 }
 
 /* ------------------------------------------------------------------ chat */
-// ☀️ the morning brief: the brain gathers today (tasks, weather, study, new notes) and the chat's AI writes it up
-const BRIEF_ASK = "☀️ Brief me on today";
 const CHAT = { pics: [], messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
   id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1" };
 const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
@@ -3537,7 +3553,7 @@ function renderMsgs(scroll = true) {
     (CHAT.teach ? `<div class="chat-empty"><h2>🎓 Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
      <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
     : `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
-     <div class="suggest">${[BRIEF_ASK, "What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
+     <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
@@ -3611,14 +3627,6 @@ function showChat() {
   $("#composer").onsubmit = e => { e.preventDefault(); CHAT.busy ? CHAT.abort?.abort() : sendChat(); };
   renderChatTop(); renderMsgs(); refreshChatStatus(); updateSendBtn();
   if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); }
-  else if (!CHAT.teach && !CHAT.busy) {   // ☀️ opening Brain Chat for the first time each morning starts with the brief
-    const t = new Date(), day = t.toDateString();
-    if (t.getHours() >= 4 && t.getHours() < 12 && store.get("brain.briefDay") !== day) {
-      store.set("brain.briefDay", day);
-      const brief = () => { if (S.view !== "chat" || CHAT.busy) return; if (CHAT.messages.length) newChat(); $("#chatInput").value = BRIEF_ASK; sendChat(); };
-      CHAT.messages.length ? storeChat().then(brief) : setTimeout(brief, 0);   // yesterday's chat is kept in 🕘 Chats first
-    }
-  }
   const addPics = async files => {
     for (const f of files.filter(f => f.type.startsWith("image/")).slice(0, 4 - CHAT.pics.length)) {
       try { CHAT.pics.push(await shrinkImage(f)); } catch (e) { toast(e.message); }

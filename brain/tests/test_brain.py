@@ -1496,6 +1496,26 @@ class TestServer(VaultTest):
         self.call("/api/chat", "owner-token", {"messages": [{"role": "user", "content": "how do briefs work in law?"}]})
         self.assertNotIn("Due today:", CHAT_LOG[-1]["messages"][0]["content"])   # only when asked for the brief
 
+    def test_brief_on_the_today_page_is_written_once_a_day(self):
+        today = self.brain.now().date().isoformat()
+        write(self.vault, "notes/chores.md", f"# Chores\n- [ ] Call the vet 📅 {today} ⏰ 14:30\n")
+        CHAT_LOG.clear()
+        code, out = self.call("/api/brief", "owner-token")
+        self.assertEqual((code, json.loads(out)["status"]), (200, "writing"))
+        for _ in range(50):
+            b = json.loads(self.call("/api/brief", "owner-token")[1])
+            if b["status"] != "writing":
+                break
+            time.sleep(0.1)
+        self.assertEqual(b["status"], "ready")
+        self.assertTrue(b["text"])
+        sent = json.dumps(CHAT_LOG[-1]["messages"])
+        self.assertIn("Call the vet at 14:30", sent)
+        n = len(CHAT_LOG)
+        self.assertEqual(json.loads(self.call("/api/brief", "owner-token")[1])["status"], "ready")
+        self.assertEqual(len(CHAT_LOG), n)                  # kept for the day, not written again
+        self.assertEqual(self.call("/api/brief", "local-token")[0], 401)   # owner only
+
     def test_auto_model_choice_skips_embedding_models(self):
         b = self.brain
         real = b.http_json

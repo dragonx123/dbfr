@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.23.0"
+VERSION = "0.23.1"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1340,6 +1340,11 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             return {"path": rel(save_review(int(body.get("offset", 0)), body.get("reflection", "")))}
     if route == "today" and method == "GET":
         return today_overview()
+    if route == "brief" and method == "GET":   # ☀️ today's brief, written in the background the first time it's asked for
+        st = brief_state()
+        return start_brief() if st["status"] == "none" and not st["error"] and chat_backends() else st
+    if route == "brief" and method == "POST":  # ↻ write it again
+        return start_brief(force=True)
     if route == "move" and method == "POST":
         with _lock:
             return {"path": rel(move_note(body["path"], body.get("folder", "")))}
@@ -2202,6 +2207,59 @@ def brief_facts(level: int = CHAT_LEVEL) -> str:
     if r and seen(r["path"]):
         out.append(f"An older note worth another look: {r['title']}")
     return "\n".join(out)
+
+
+BRIEF_PROMPT = ("Here is today, straight from my notes (use only this, invent nothing):\n{facts}\n\n"
+                "Write my morning brief: a one-line greeting with the day and weather, then what matters today "
+                "(overdue first, then today's tasks with times), then anything else worth a glance in a few bullets. "
+                "If nothing is due, say so and suggest one small thing from the list. Under 150 words, no preamble.")
+_brief_lock, _brief_writing = threading.Lock(), {"date": None}
+
+
+def brief_state() -> dict:
+    """Today's ☀️ brief for the Today page: ready (with its text), writing, or none (maybe with an error)."""
+    today = now().date().isoformat()
+    row = last_job("brief")
+    info = json.loads(row[1]) if row else {}
+    if info.get("date") != today:
+        info = {}
+    if info.get("text"):
+        return {"status": "ready", **info}
+    if _brief_writing["date"] == today:
+        return {"status": "writing", "date": today}
+    return {"status": "none", "date": today, "error": info.get("error", "")}
+
+
+def write_brief(force: bool = False) -> None:
+    """Have the local AI write today's brief (PC if it's on, else the mini PC or NAS) and keep it for the day."""
+    today = now().date().isoformat()
+    with _brief_lock:
+        if _brief_writing["date"] == today or (not force and brief_state()["status"] == "ready"):
+            return
+        _brief_writing["date"] = today
+    try:
+        try:
+            b, why = pick_backend("auto")
+            if not b:
+                raise RuntimeError(f"no AI is on right now ({why})")
+            text = chat_complete([{"role": "system", "content": "You write a person's short, friendly morning brief."},
+                                  {"role": "user", "content": BRIEF_PROMPT.format(facts=brief_facts(CHAT_LEVEL))}],
+                                 max_tokens=500)
+            if not text:
+                raise RuntimeError("the AI sent back an empty answer")
+            info = {"date": today, "text": text, "via": " · ".join(x for x in (b["label"], b["model"]) if x),
+                    "at": now().strftime("%H:%M")}
+        except Exception as e:
+            info = {"date": today, "text": "", "error": str(e)}
+        hdb().execute("INSERT OR REPLACE INTO jobs VALUES('brief', ?, ?)", (time.time(), json.dumps(info)))
+        hdb().commit()
+    finally:
+        _brief_writing["date"] = None
+
+
+def start_brief(force: bool = False) -> dict:
+    threading.Thread(target=write_brief, args=(force,), daemon=True).start()
+    return {"status": "writing", "date": now().date().isoformat()}
 
 
 def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, teach: bool = False):
@@ -4530,6 +4588,8 @@ def housekeeping_worker(interval: int = 20) -> None:
     while True:
         run("history", history_scan)
         run("reminders", reminder_scan)
+        if chat_backends() and briefing_window() and brief_state() == {"status": "none", "date": now().date().isoformat(), "error": ""}:
+            start_brief()   # ☀️ have today's brief ready on the Today page
         if ntfy_ready() and BRIEFING_TIME.lower() not in ("off", "no", "none", ""):
             last = last_job("briefing")
             if _due(BRIEFING_TIME, last[0] if last else None, 20) and briefing_window():
