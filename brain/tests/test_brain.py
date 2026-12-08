@@ -1321,7 +1321,7 @@ class TestTasks(VaultTest):
 
 
 class TestServer(VaultTest):
-    env = {"BRAIN_TOKEN": "owner-token", "BRAIN_LOCAL_AI_TOKEN": "local-token",
+    env = {"BRAIN_TOKEN": "owner-token", "BRAIN_LOCAL_AI_TOKEN": "local-token", "BRAIN_AGENT_TOKEN": "agent-token",
            "BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_NAS_MODEL": "fake-model", "BRAIN_QUIET_LOG": "1"}
 
     def setUp(self):
@@ -1355,6 +1355,14 @@ class TestServer(VaultTest):
     def mcp_search(self, token):
         return self.call("/mcp", token, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "search_brain", "arguments": {"query": "graphics card zebra flamingo", "mode": "keyword"}}})
+
+    def test_agent_token_is_mcp_only_and_sees_normal_notes_only(self):
+        code, body = self.mcp_search("agent-token")
+        self.assertEqual(code, 200)
+        self.assertIn("pub.md", body)
+        self.assertNotIn("loc.md", body)
+        self.assertNotIn("sec.md", body)
+        self.assertEqual(self.call("/api/notes", "agent-token")[0], 401)
 
     def test_auth(self):
         self.assertEqual(self.call("/api/notes")[0], 401)
