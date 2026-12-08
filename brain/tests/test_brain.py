@@ -1478,6 +1478,24 @@ class TestServer(VaultTest):
         self.assertNotIn("flamingo", system)    # private notes never go to any AI
         self.assertTrue(all(m["content"] for m in CHAT_LOG[-1]["messages"]))  # no empty messages sent
 
+    def test_morning_brief_gives_the_ai_today_without_private_notes(self):
+        today = self.brain.now().date().isoformat()
+        write(self.vault, "notes/chores.md", f"# Chores\n- [ ] Call the vet 📅 {today} ⏰ 14:30\n")
+        write(self.vault, "notes/secret.md", f"---\nprivate: true\n---\n# Secret\n- [ ] Buy flamingo ring 📅 {today}\n")
+        CHAT_LOG.clear()
+        code, out = self.call("/api/chat", "owner-token", {"messages": [{"role": "user", "content": "☀️ Brief me on today"}]})
+        self.assertEqual(code, 200)
+        events = [json.loads(l[5:]) for l in out.splitlines() if l.startswith("data:")]
+        self.assertIn({"type": "tool", "name": "today", "args": {}}, events)
+        system = CHAT_LOG[-1]["messages"][0]["content"]
+        self.assertIn("Due today: Call the vet at 14:30", system)
+        self.assertIn("a task in a private note", system)
+        self.assertNotIn("flamingo", system)               # private notes never go to any AI
+        self.assertNotIn("tools", CHAT_LOG[-1])            # a quick answer: no tool rounds
+        CHAT_LOG.clear()
+        self.call("/api/chat", "owner-token", {"messages": [{"role": "user", "content": "how do briefs work in law?"}]})
+        self.assertNotIn("Due today:", CHAT_LOG[-1]["messages"][0]["content"])   # only when asked for the brief
+
     def test_auto_model_choice_skips_embedding_models(self):
         b = self.brain
         real = b.http_json
