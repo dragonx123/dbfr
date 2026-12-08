@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.23.1"
+VERSION = "0.24.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -129,6 +129,7 @@ PUBLIC, LOCAL, PRIVATE = 0, 1, 2
 LEVEL_NAMES = {PUBLIC: "normal", LOCAL: "local", PRIVATE: "private"}
 OWNER = PRIVATE  # what you see in the web app / CLI: everything
 LOCAL_AI_TOKEN = os.environ.get("BRAIN_LOCAL_AI_TOKEN", "")  # MCP clients using this see "local" notes
+AGENT_TOKEN = os.environ.get("BRAIN_AGENT_TOKEN", "")  # MCP only, normal notes only: for always-on agents (e.g. Hermes)
 CHAT_LEVEL = LOCAL if os.environ.get("BRAIN_CHAT_CLOUD", "0") in ("0", "", "false", "no") else PUBLIC
 
 try:
@@ -6284,6 +6285,8 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             auth = self.headers.get("Authorization", "")
             if LOCAL_AI_TOKEN and hmac.compare_digest(auth, f"Bearer {LOCAL_AI_TOKEN}"):
                 level = LOCAL       # an AI running on your own hardware
+            elif AGENT_TOKEN and hmac.compare_digest(auth, f"Bearer {AGENT_TOKEN}"):
+                level = PUBLIC      # an agent: normal notes only, and this key can't open the web app
             elif self._authed():
                 level = PUBLIC      # any other AI app (could be a cloud AI): normal notes only
             else:

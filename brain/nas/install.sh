@@ -151,7 +151,7 @@ if [ -f "$ENV" ]; then
         offsite|off-site|cloud) CHANGE_KEYS="$CHANGE_KEYS BRAIN_OFFSITE_PATH" ;;
         token|tokens)
           ask SURE "Make a NEW token? Your current one stops working in the web app, Obsidian and your phones. (yes/no)" "no"
-          case "$SURE" in y|Y|yes|YES|Yes) BRAIN_TOKEN="" BRAIN_LOCAL_AI_TOKEN="" NEW_TOKEN=yes ;; *) say "Keeping your token." ;; esac ;;
+          case "$SURE" in y|Y|yes|YES|Yes) BRAIN_TOKEN="" BRAIN_LOCAL_AI_TOKEN="" BRAIN_AGENT_TOKEN="" NEW_TOKEN=yes ;; *) say "Keeping your token." ;; esac ;;
         *) warn "\"$w\" isn't one of the choices; ignored." ;;
       esac
     done
@@ -179,6 +179,7 @@ if true; then
   PUID=${PUID:-$OWNER_UID} PGID=${PGID:-$OWNER_GID}
   BRAIN_TOKEN=${BRAIN_TOKEN:-$(newtoken)}
   BRAIN_LOCAL_AI_TOKEN=${BRAIN_LOCAL_AI_TOKEN:-$(newtoken)}
+  BRAIN_AGENT_TOKEN=${BRAIN_AGENT_TOKEN:-$(newtoken)}
   TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || echo Etc/UTC)}
   [ -n "$TZ" ] || TZ=Etc/UTC
 
@@ -285,6 +286,7 @@ PGID="$PGID"
 TZ="$TZ"
 BRAIN_TOKEN="$BRAIN_TOKEN"
 BRAIN_LOCAL_AI_TOKEN="$BRAIN_LOCAL_AI_TOKEN"
+BRAIN_AGENT_TOKEN="$BRAIN_AGENT_TOKEN"
 BRAIN_CHAT_PC_URL="$BRAIN_CHAT_PC_URL"
 BRAIN_CHAT_LAPTOP_URL="$BRAIN_CHAT_LAPTOP_URL"
 BRAIN_CHAT_NAS_MODEL="$BRAIN_CHAT_NAS_MODEL"
@@ -410,6 +412,8 @@ say " Connect Claude Code on your PC:"
 say "   claude mcp add --transport http brain http://$NAS_IP:$PORT/mcp --header \"Authorization: Bearer $BRAIN_TOKEN\""
 say " For AI apps running on your own PC (they may also see 🏠 local notes), use this key instead:"
 say "   $BRAIN_LOCAL_AI_TOKEN"
+say " For always-on agents like Hermes (normal notes only, can't open the web app):"
+say "   $BRAIN_AGENT_TOKEN"
 say ""
 say " Daily backups go to: ${BRAIN_BACKUP_PATH:-$DATA/backups} (at 03:30)."
 if [ -n "${BRAIN_OFFSITE_PATH:-}" ]; then

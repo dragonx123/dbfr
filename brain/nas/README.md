@@ -126,7 +126,7 @@ Claude Desktop, LM Studio, and other apps that only start local servers can reac
 docker exec -it hermes hermes mcp add brain --url http://<nas-ip>:8765/mcp
 docker restart hermes
 ```
-Answer **yes** when it asks if the server needs authentication and paste your `BRAIN_TOKEN`. Hermes keeps it in its own `.env`. At the tool list, `select` lets you leave out `write_note` and `append_note` if Hermes should only read. With this token Hermes sees 🌐 normal notes only, which is right if it ever uses a cloud model. Every change it makes can be undone from History.
+Answer **yes** when it asks if the server needs authentication and paste your `BRAIN_AGENT_TOKEN` (the installer prints it; `sudo grep AGENT /volume1/docker/brain/.env` shows it again). It works only for MCP, so Hermes can't use it to open the web app. Hermes keeps it in its own `.env`. At the tool list, `select` lets you leave out `write_note` and `append_note` if Hermes should only read. With this token Hermes sees 🌐 normal notes only, which is right if it ever uses a cloud model. Every change it makes can be undone from History.
 
 **Or on the device itself (works offline):** because Syncthing puts a copy on each device, you can also run the brain locally:
 ```json
@@ -268,6 +268,7 @@ What the brain guarantees:
 Which AI gets which level:
 - **Brain Chat** (your PC / NAS models): local level. If you ever point Brain Chat at a cloud API, set `BRAIN_CHAT_CLOUD=1` and it drops to normal only.
 - **MCP with `BRAIN_TOKEN`** (Claude, ChatGPT, anything): normal notes only.
+- **MCP with `BRAIN_AGENT_TOKEN`** (Hermes and other always-on agents): normal notes only. This key can't open the web app.
 - **MCP with `BRAIN_LOCAL_AI_TOKEN`** (LM Studio on your PC): normal + local. This key can't open the web app.
 - **`brain.py mcp` on a device**: normal only, unless you set `BRAIN_MCP_LEVEL=local`.
 
