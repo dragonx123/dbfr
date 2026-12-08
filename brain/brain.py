@@ -42,7 +42,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.22.4"
+VERSION = "0.23.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -2163,6 +2163,47 @@ def keep_alive(events, every: float | None = None):
         stop.set()
 
 
+BRIEF_RE = re.compile(r"\b(?:morning|daily|today'?s) brief(?:ing)?\b|\bbrief me\b", re.I)
+BRIEF_NOTE = ("\n\nThe user wants their morning brief. Here is today, straight from their brain (use only this, "
+              "invent nothing, and don't call any tools):\n{facts}\n\nWrite a short, friendly brief: a one-line greeting "
+              "with the day and weather, then what matters today (overdue first, then today's tasks with times), "
+              "then anything else worth a glance in a few bullets. If nothing is due, say so and suggest one small thing "
+              "from the list. Keep it under 150 words.")
+
+
+def brief_facts(level: int = CHAT_LEVEL) -> str:
+    """Today's facts for the morning brief in Brain Chat: what an AI with this clearance may see."""
+    ov = today_overview()
+    lv = levels(reindex())
+    seen = lambda path: lv.get(path, 0) <= level
+    def task(t):
+        if not seen(t["path"]):
+            return "🔒 a task in a private note"
+        m = TIME_RE.search(t["raw"])
+        return _task_label(t, lv) + (f" at {int(m.group(1)):02d}:{m.group(2)}" if m else "")
+    T = ov["tasks"]
+    out = [f"Today: {ov['weekday']} {ov['date']}"]
+    wl = weather_line()
+    out += [f"Weather: {wl}"] if wl else []
+    out += [f"Overdue: {task(t)} (was due {t['due']})" for t in T["overdue"][:8]]
+    out += [f"Due today: {task(t)}" for t in T["today"][:12]]
+    out += [f"Coming up: {task(t)} (due {t['due']})" for t in T["soon"][:6]]
+    if not (T["overdue"] or T["today"]):
+        out.append("Nothing is due today.")
+    sl = study_due_line()
+    out += [f"Study: {sl}"] if sl else []
+    if ov["inbox_count"]:
+        out.append(f"Inbox: {ov['inbox_count']} note(s) waiting to be sorted")
+    new = [n["title"] for n in ov["new"] if seen(n["path"])][:6]
+    out += [f"Notes added or changed since yesterday: {', '.join(new)}"] if new else []
+    past = [n["title"] for n in ov["on_this_day"] if seen(n["path"])][:3]
+    out += [f"On this day in past years: {', '.join(past)}"] if past else []
+    r = ov["resurface"]
+    if r and seen(r["path"]):
+        out.append(f"An older note worth another look: {r['title']}")
+    return "\n".join(out)
+
+
 def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, teach: bool = False):
     """Yield chat events (dicts). `want`: "auto" (PC, else laptop, else NAS), "pc", "laptop", "nas",
     "pc:<model>", "laptop:<model>", or "claude:<model>".
@@ -2232,6 +2273,10 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                    + done + " Tell the user this in one or two short sentences, and that the note appears under "
                    "sources/transcripts when it's ready.")
         use_tools = False
+    if ask and BRIEF_RE.search(ask):   # ☀️ the morning brief: today's facts from the brain, written up by the AI
+        yield {"type": "tool", "name": "today", "args": {}}
+        system += BRIEF_NOTE.format(facts=brief_facts(CHAT_LEVEL))
+        use_tools, web = False, False
     found, query = "", web_query(history[-1]["content"]) if web and history and history[-1]["role"] == "user" \
         and isinstance(history[-1]["content"], str) and not images else ""
     if query.replace(" /no_think", "").strip():  # 🌐 on: always search first, so the answer doesn't hang on the model choosing to

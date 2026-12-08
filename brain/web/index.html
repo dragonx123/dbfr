@@ -3290,6 +3290,8 @@ function showImport() {
 }
 
 /* ------------------------------------------------------------------ chat */
+// ☀️ the morning brief: the brain gathers today (tasks, weather, study, new notes) and the chat's AI writes it up
+const BRIEF_ASK = "☀️ Brief me on today";
 const CHAT = { pics: [], messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
   id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1" };
 const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
@@ -3535,7 +3537,7 @@ function renderMsgs(scroll = true) {
     (CHAT.teach ? `<div class="chat-empty"><h2>🎓 Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
      <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
     : `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
-     <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
+     <div class="suggest">${[BRIEF_ASK, "What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
@@ -3609,6 +3611,14 @@ function showChat() {
   $("#composer").onsubmit = e => { e.preventDefault(); CHAT.busy ? CHAT.abort?.abort() : sendChat(); };
   renderChatTop(); renderMsgs(); refreshChatStatus(); updateSendBtn();
   if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); }
+  else if (!CHAT.teach && !CHAT.busy) {   // ☀️ opening Brain Chat for the first time each morning starts with the brief
+    const t = new Date(), day = t.toDateString();
+    if (t.getHours() >= 4 && t.getHours() < 12 && store.get("brain.briefDay") !== day) {
+      store.set("brain.briefDay", day);
+      const brief = () => { if (S.view !== "chat" || CHAT.busy) return; if (CHAT.messages.length) newChat(); $("#chatInput").value = BRIEF_ASK; sendChat(); };
+      CHAT.messages.length ? storeChat().then(brief) : setTimeout(brief, 0);   // yesterday's chat is kept in 🕘 Chats first
+    }
+  }
   const addPics = async files => {
     for (const f of files.filter(f => f.type.startsWith("image/")).slice(0, 4 - CHAT.pics.length)) {
       try { CHAT.pics.push(await shrinkImage(f)); } catch (e) { toast(e.message); }
@@ -3677,7 +3687,7 @@ async function sendChat() {
         else if (ev.type === "tool") {
           const a = ev.args || {};
           ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
-            remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`, linked: `🔗 Looked at what ${esc(a.path || "a note")} is linked to`, briefing: `📋 Gathered a briefing on ${esc(a.topic || "")}`, use_skill: `🧰 Used the ${esc(a.name || "")} skill`,
+            remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`, linked: `🔗 Looked at what ${esc(a.path || "a note")} is linked to`, briefing: `📋 Gathered a briefing on ${esc(a.topic || "")}`, today: `☀️ Gathered today: tasks, weather and new notes`, use_skill: `🧰 Used the ${esc(a.name || "")} skill`,
             web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
             exchange_rate: `💱 Checked ${esc(a.base || "")} → ${esc(a.to || "")}`, crypto_price: `₿ Checked ${esc(a.coins || "")} prices`,
