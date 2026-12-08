@@ -3611,10 +3611,12 @@ function showChat() {
   $("#composer").onsubmit = e => { e.preventDefault(); CHAT.busy ? CHAT.abort?.abort() : sendChat(); };
   renderChatTop(); renderMsgs(); refreshChatStatus(); updateSendBtn();
   if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); }
-  else if (!CHAT.messages.length && !CHAT.teach && !CHAT.busy) {   // the first empty chat of a morning starts with the brief
+  else if (!CHAT.teach && !CHAT.busy) {   // ☀️ opening Brain Chat for the first time each morning starts with the brief
     const t = new Date(), day = t.toDateString();
     if (t.getHours() >= 4 && t.getHours() < 12 && store.get("brain.briefDay") !== day) {
-      store.set("brain.briefDay", day); inp.value = BRIEF_ASK; setTimeout(sendChat, 0);
+      store.set("brain.briefDay", day);
+      const brief = () => { if (S.view !== "chat" || CHAT.busy) return; if (CHAT.messages.length) newChat(); $("#chatInput").value = BRIEF_ASK; sendChat(); };
+      CHAT.messages.length ? storeChat().then(brief) : setTimeout(brief, 0);   // yesterday's chat is kept in 🕘 Chats first
     }
   }
   const addPics = async files => {
