@@ -1322,6 +1322,7 @@ class TestTasks(VaultTest):
 
 class TestServer(VaultTest):
     env = {"BRAIN_TOKEN": "owner-token", "BRAIN_LOCAL_AI_TOKEN": "local-token", "BRAIN_AGENT_TOKEN": "agent-token",
+           "BRAIN_BRIEFING_TIME": "off",   # the worker would write the ☀️ brief by itself in the morning
            "BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_NAS_MODEL": "fake-model", "BRAIN_QUIET_LOG": "1"}
 
     def setUp(self):
@@ -2668,10 +2669,12 @@ class TestLiveListen(VaultTest):
 
     def test_listen_returns_text_and_saves_nothing(self):
         b = self.brain
-        before = sorted(p.name for p in self.vault.rglob("*"))
+        files = lambda: sorted(p.name for p in self.vault.rglob("*")   # the database's own -wal/-shm files come and go
+                               if not p.name.endswith(("-wal", "-shm", "-journal")))
+        before = files()
         r = b.web_api("POST", "listen", {}, {"name": "live.webm", "data": "data:audio/webm;base64,AAAA"})
         self.assertEqual(r["text"], "Remind me to buy milk tomorrow and call the vet.")
-        self.assertEqual(sorted(p.name for p in self.vault.rglob("*")), before)
+        self.assertEqual(files(), before)
 
     def test_listen_errors_and_ghosts(self):
         b = self.brain
