@@ -42,7 +42,7 @@ Anything else, Nexus explains and writes the commands out for you to run yoursel
 
 ## Good to know
 
-- **Minecraft** runs as a background service now. To see its console, run `tmux attach -t minecraft`; to leave without stopping it, press Ctrl+B, then D. To start it yourself: `systemctl --user start nexus-minecraft`.
+- **Minecraft** runs as a background service now. To see its console, run `tmux -L nexus-minecraft attach -t minecraft`; to leave without stopping it, press Ctrl+B, then D. To start it yourself: `systemctl --user start nexus-minecraft`.
 - **Log:** every request is saved locally in `~/.local/share/nexus/log.jsonl` and never leaves the PC. To turn it off, put `log = false` in `~/.config/nexus/config.toml`.
 - **Command line:** `~/.local/bin/nexus ask "how's my pc"` or `~/.local/bin/nexus chat`.
 - **Not responding:** run `systemctl --user status nexus` and `journalctl --user -u nexus -n 30`.

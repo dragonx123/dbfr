@@ -84,7 +84,8 @@ def test_kill_app(procs):
     assert "Closed" in call("fix_kill_app", {"name": "steam"})
     assert procs == [(11, signal.SIGTERM)]
     t, a = check("fix_kill_app", {"name": "blender"})
-    assert t.describe(**a) == "Nothing called blender is running."
+    with pytest.raises(ToolError, match="Nothing called blender is running."):
+        t.describe(**a)
     assert call("fix_kill_app", {"name": "blender"}) == "Nothing called blender is running."
     assert procs == [(11, signal.SIGTERM)]
 
@@ -118,7 +119,8 @@ def test_system_update_preview_and_run(fake_run):
     assert fake_run.calls[-1] == ["konsole", "--hold", "-e", "paru", "-Syu"]
     fake_run.on(["checkupdates"], code=2)
     fake_run.on(["paru", "-Qua"], code=1)
-    assert t.describe() == "Everything is up to date."
+    with pytest.raises(ToolError, match="Everything is up to date."):
+        t.describe()
 
 
 def test_system_update_without_paru(fake_run):

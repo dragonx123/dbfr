@@ -159,3 +159,22 @@ def test_show_not_running(tmp_home):
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
     p = subprocess.run([sys.executable, "-m", "nexus", "show"], env=env, capture_output=True, text=True)
     assert p.returncode == 1 and "isn't running" in p.stdout + p.stderr
+
+
+def test_late_button_yes_runs_nothing(ai, fake_run, monkeypatch):
+    fake_run.on(["systemctl"])
+    ai(msg(calls=[("fix_restart_audio", {})]))
+    ai.assistant.ask("audio broke")
+    real = time.monotonic()
+    monkeypatch.setattr(assistant.time, "monotonic", lambda: real + 1200)
+    assert ai.assistant.confirm(True).text == "That expired; ask again."
+    assert fake_run.calls == [] and ai.assistant.pending is None
+
+
+def test_nothing_to_do_asks_nothing(ai, fake_run):
+    fake_run.on(["checkupdates"], code=2)
+    ai(msg(calls=[("fix_system_update", {})]), msg("You're up to date."))
+    r = ai.assistant.ask("update my pc")
+    assert r.pending is None and r.text == "You're up to date."
+    assert "Everything is up to date" in tool_msgs(Ollama.requests[-1])[-1]["content"]
+    assert not any(c[0] == "konsole" for c in fake_run.calls)

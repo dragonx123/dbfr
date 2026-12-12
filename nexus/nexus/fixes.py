@@ -76,7 +76,7 @@ def _matches(name: str) -> list[int]:
 def _describe_kill(name: str) -> str:
     pids = _matches(name)
     if not pids:
-        return f"Nothing called {name} is running."
+        raise ToolError(f"Nothing called {name} is running.")   # nothing to ask a yes for
     return f"Close {name} (PIDs {', '.join(map(str, pids))})? Unsaved work in it is lost."
 
 
@@ -178,7 +178,7 @@ def _pending_updates() -> list[str]:
 def _describe_update() -> str:
     names = _pending_updates()
     if not names:
-        return "Everything is up to date."
+        raise ToolError("Everything is up to date.")   # nothing to ask a yes for
     shown = ", ".join(names[:15]) + (", …" if len(names) > 15 else "")
     return f"Update {len(names)} packages ({shown})? A terminal opens; answer its questions there."
 

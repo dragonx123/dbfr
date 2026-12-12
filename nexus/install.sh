@@ -67,7 +67,7 @@ ask() {  # ask NAME "question" -> sets REPLY_VALUE
 ask brain_url "Brain address (the one you open in the browser, e.g. https://…:8443)"; brain_url="$REPLY_VALUE"
 had_key=no; [ -n "$(current agent_key)" ] && had_key=yes
 read -rs -p "Agent key (BRAIN_AGENT_TOKEN from the NAS; Enter keeps the saved one; hidden): " key; echo
-if command -v ollama >/dev/null; then echo "Models you have:"; ollama list | awk 'NR>1{print "  " $1}'; fi
+if command -v ollama >/dev/null; then echo "Models you have:"; ollama list 2>/dev/null | awk 'NR>1{print "  " $1}' || true; fi
 ask model "Ollama model"; model="${REPLY_VALUE:-qwen3:8b}"
 ask minecraft_dir "Minecraft server folder (blank to skip)"; mc_dir="$REPLY_VALUE"
 mc_script=""
@@ -128,7 +128,7 @@ if command -v ollama >/dev/null; then
 else
     echo "Ollama isn't installed: sudo pacman -S ollama-cuda; and sudo systemctl enable --now ollama"
 fi
-[ -n "$mc_script" ] && echo "Minecraft now runs as a service. Its console:  tmux attach -t minecraft   (leave with Ctrl+B then D)"
+[ -n "$mc_script" ] && echo "Minecraft now runs as a service. Its console:  tmux -L nexus-minecraft attach -t minecraft   (leave with Ctrl+B then D)"
 
 say "Nexus is ready: press $shortcut"
 echo "If the shortcut does nothing, log out and back in, or set it in System Settings → Shortcuts → Nexus."

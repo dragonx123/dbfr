@@ -64,6 +64,9 @@ class Assistant:
         p, self.pending = self.pending, None
         if not p:
             return Reply("There's nothing waiting for a yes.")
+        if time.monotonic() - p["at"] > PENDING_FOR:   # covers the Yes button and Ctrl+Y too
+            self._add({"role": "tool", "tool_name": p["name"], "content": "It expired before the user answered."})
+            return Reply("That expired; ask again.")
         if yes:
             try:
                 text = tools.call(p["name"], p["args"])

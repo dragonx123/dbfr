@@ -20,6 +20,16 @@ def test_installer_safety():
 def test_minecraft_stops_cleanly():
     unit = (HERE / "systemd" / "nexus-minecraft.service").read_text()
     assert "send-keys -t minecraft stop" in unit and "Type=forking" in unit
+    # its own tmux server: never the user's own tmux sessions
+    for use in re.findall(r"tmux [^;']*", unit):
+        assert "-L nexus-minecraft" in use, use
+    assert "tmux attach -t minecraft" not in INSTALL + (HERE / "README.md").read_text()
+
+
+def test_installer_survives_ollama_not_running():
+    for line in INSTALL.splitlines():
+        if "ollama list" in line:
+            assert "||" in line, line
 
 
 def test_no_addresses_in_repo_files():
