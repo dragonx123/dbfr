@@ -5,9 +5,9 @@ val hasAndroidSdk = System.getenv("ANDROID_HOME") != null || System.getenv("ANDR
 
 buildscript {
     repositories {
-        google()
         mavenCentral()
         gradlePluginPortal()
+        google()
     }
     dependencies {
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21")
