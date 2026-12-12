@@ -1463,6 +1463,12 @@ class TestServer(VaultTest):
         fn = page[page.index("async function takeAndroidShare"):]
         fn = fn[:fn.index("\n}\n")]
         self.assertIn('api("POST", "share"', fn)
+        # a share that arrives while the login screen is up waits for login instead of being lost
+        login = page[page.index("function showLogin"):]
+        login = login[:login.index("\n}\n")]
+        self.assertIn("S.ready = false", login)
+        self.assertIn('addEventListener("brainshare", () => { if (S.ready)', page)
+        self.assertIn("if (!S.ready", fn)
         jpeg = ("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP////////////////////////////////"
                 "//////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=")
         status, body = self.call("/api/share", "owner-token", {"title": "", "text": "caption",

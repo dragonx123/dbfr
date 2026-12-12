@@ -64,10 +64,22 @@ class MainActivity : Activity() {
         if (savedInstanceState == null) handleShare(intent)
         val url = Prefs.url(this)
         if (url == null) {
+            // Stay alive under Setup: the read permission for shared photos ends when this activity does.
+            // Setup comes back through onNewIntent(EXTRA_RELOAD), which builds the web view then.
             startActivity(Intent(this, SetupActivity::class.java))
-            finish()
             return
         }
+        showBrain(url, savedInstanceState)
+    }
+
+    /** Back out of Setup without an address: nothing to show, so close. */
+    override fun onRestart() {
+        super.onRestart()
+        if (!::web.isInitialized && Prefs.url(this) == null) finish()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun showBrain(url: String, savedInstanceState: Bundle?) {
         base = url
         web = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -97,7 +109,9 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_RELOAD, false) && ::web.isInitialized) {
+        if (intent.getBooleanExtra(EXTRA_RELOAD, false) && !::web.isInitialized) {
+            Prefs.url(this)?.let { showBrain(it, null) }
+        } else if (intent.getBooleanExtra(EXTRA_RELOAD, false)) {
             base = Prefs.url(this) ?: base
             errorView.visibility = View.GONE
             web.loadUrl(base)

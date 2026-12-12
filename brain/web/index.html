@@ -3761,6 +3761,7 @@ document.addEventListener("keydown", e => {
 
 /* ------------------------------------------------------------------ login + start */
 function showLogin(msg = "") {
+  S.ready = false;   // a share from the Android app waits for login (takeAndroidShare)
   if (S.graph) { S.graph.stop(); S.graph = null; }
   $("#root").innerHTML = `<form class="login" id="loginForm">
     <h2>🧠 Unlock your brain</h2>
@@ -3775,6 +3776,7 @@ async function start() {
   try {
     S.info = await api("GET", "info");
     shell(); await loadNotes(); route();
+    S.ready = true;
     // opened from the phone's share menu (installed app): ?title=…&text=…&url=…
     const sp = new URLSearchParams(location.search);
     // home-screen shortcuts (long-press the app icon): ?go=capture | task | chat | voice
@@ -3797,7 +3799,7 @@ async function start() {
 }
 // The Brain Android app holds what you shared (text, links, photos) until the web app asks for it.
 async function takeAndroidShare() {
-  if (!window.BrainAndroid || !window.BrainAndroid.takeShare) return;
+  if (!S.ready || !window.BrainAndroid || !window.BrainAndroid.takeShare) return;
   let sh;
   try { sh = JSON.parse(window.BrainAndroid.takeShare() || "null"); } catch { sh = null; }
   if (!sh) return;
@@ -3813,7 +3815,7 @@ async function takeAndroidShare() {
     await loadNotes(); if (S.view === "home") home();
   }
 }
-window.addEventListener("brainshare", () => { if (S.info) takeAndroidShare(); });
+window.addEventListener("brainshare", () => { if (S.ready) takeAndroidShare(); });
 start();
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
