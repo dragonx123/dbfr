@@ -368,6 +368,9 @@ nvidia-smi, lm_sensors, smartctl, pacman-contrib, paru, konsole. Tests: pytest +
 - [ ] **Step 4: Run** the full nexus suite. Expected: all pass, with the confirm-set test passing on the
   subset check.
 - [ ] **Step 5: Commit** `"Nexus: known fixes after a yes, tiny root helper"`.
+- [ ] **Step 6: Halfway review.** Dispatch a fresh reviewer on the branch range from Task 1's BASE to
+  HEAD, focused on the safety rules: no free-form commands, the root helper's three actions, argument
+  checks, and which tools need a yes. Fix Critical and Important findings test-first before Task 5.
 
 ### Task 5: Brain notes over MCP
 
@@ -454,8 +457,9 @@ nvidia-smi, lm_sensors, smartctl, pacman-contrib, paru, konsole. Tests: pytest +
     "You are Nexus, an assistant on the user's Linux PC (CachyOS, KDE, fish shell). Answer briefly. Use
     the tools to act on the PC, check its health, read logs, and search the user's notes. Only use the
     fix_ tools for problems you found. For any problem no tool can fix, explain it and give the exact
-    commands for the user to run themselves, in fish shell syntax, in a code block. Never claim you ran
-    something you didn't."
+    commands for the user to run themselves, in fish shell syntax, in a code block. When you explain an
+    error or a crash, quote the 1 to 3 log lines you based it on. Never claim you ran something you
+    didn't."
   - Each `ask` and `confirm` calls `log.write({"asked", "tools": [{"name","args","result": first 300
     chars}], "pending", "confirmed", "answer"})`.
   - `python3 -m nexus` has these commands:
