@@ -1,8 +1,8 @@
-# PC assistant ("Hey Jarvis") — design
+# Nexus, the PC assistant ("Hey Nexus") — design
 
 ## Intent
 
-The user wants a movie-style assistant that lives on their main PC: they talk to it (voice or a
+The user wants a movie-style assistant called **Nexus** that lives on their main PC: they talk to it (voice or a
 shortcut), it answers questions, knows their brain notes, does a few things on the PC, checks the PC's
 health, explains errors and crashes, and fixes common problems once they say yes. It is an
 **assistant, not automation**: nothing happens unless the user asked for it.
@@ -22,8 +22,10 @@ started with a script or command. Kokoro (text to speech) and possibly a GPU whi
 1. **Two ways to talk to it**, built in this order:
    - a **shortcut key** (a KDE global shortcut, e.g. Meta+Space) that opens a small popup: type, or
      hold to talk; the answer shows in the popup and can be spoken;
-   - a **"Hey Jarvis" wake word** (openWakeWord's ready-made `hey_jarvis` model, on the CPU), which
-     listens, takes one request and answers out loud.
+   - a **"Hey Nexus" wake word** (openWakeWord, on the CPU), which listens, takes one request and
+     answers out loud. There's no ready-made "hey nexus" model, so one is trained with openWakeWord's
+     synthetic-voice training (no recordings needed; about an hour on the PC's GPU), and the trained
+     model ships with the assistant.
 2. **Answer questions** with the local AI (Ollama on the PC), and **about the user's notes** through
    the brain's MCP endpoint (`/mcp`) with the **agent key** (`BRAIN_AGENT_TOKEN`): normal notes only.
    It may read and search any normal note; it may **add a task** (`add_task`) or **save a memory**
@@ -106,7 +108,7 @@ started with a script or command. Kokoro (text to speech) and possibly a GPU whi
 - **C. OpenJarvis / Open Interpreter-style agents.** Real and runnable, but they're agent frameworks
   that run code, overlap with the brain and Hermes, and don't do the voice/popup/app-control part.
 
-The user picked A because it's the only one with "Hey Jarvis" plus a popup while keeping the AI to
+The user picked A because it's the only one with a wake word plus a popup while keeping the AI to
 safe actions.
 
 ## Decided by the user
@@ -124,7 +126,8 @@ safe actions.
 
 ## My calls (correctable)
 
-- Wake word "Hey Jarvis" via openWakeWord's existing model; no custom training.
+- The assistant is called **Nexus** (the user's choice); wake word "Hey Nexus", custom-trained as
+  above. Folder name `nexus/`.
 - Speech to text: reuse the GPU whisper server if `BRAIN_STT_PC_URL` is set up, otherwise run
   faster-whisper in the assistant itself on the GPU. Audio never leaves the PC.
 - Speech: the existing Kokoro server.
