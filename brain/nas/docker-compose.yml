@@ -42,7 +42,8 @@ services:
     working_dir: /brain
     # numpy makes automatic linking fast for big vaults; if the install fails it still works, just slower.
     # The Python packages are pinned to fixed versions too (changed on purpose, like the images).
-    command: ["sh", "-c", "pip install --quiet --user --retries 1 --timeout 15 numpy==2.5.5 anthropic==2.14.0 cryptography==50.0.2 || true; exec python3 /brain/brain.py serve --port 8765"]
+    # linecast (🌌 night sky in Brain Chat) installs on its own, so a problem with it can't stop the others.
+    command: ["sh", "-c", "pip install --quiet --user --retries 1 --timeout 15 numpy==2.5.5 anthropic==2.14.0 cryptography==50.0.2 || true; pip install --quiet --user --retries 1 --timeout 15 linecast==2.14.1 || true; exec python3 /brain/brain.py serve --port 8765"]
     environment:
       - BRAIN_DIR=/brain
       - TZ=${TZ:-Etc/UTC}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Minecraft server (console: tmux -L nexus-minecraft attach -t minecraft)
+
+[Service]
+Type=forking
+WorkingDirectory=@MC_DIR@
+ExecStart=/usr/bin/tmux -L nexus-minecraft new-session -d -s minecraft -c "@MC_DIR@" "@MC_SCRIPT@"
+# A clean stop: type "stop" in the server console, wait up to 60 s for it to save and exit.
+ExecStop=/bin/sh -c 'tmux -L nexus-minecraft send-keys -t minecraft stop Enter; i=0; while tmux -L nexus-minecraft has-session -t minecraft 2>/dev/null && [ $$i -lt 60 ]; do sleep 1; i=$$((i+1)); done; tmux -L nexus-minecraft kill-session -t minecraft 2>/dev/null; exit 0'
+TimeoutStopSec=90

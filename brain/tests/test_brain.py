@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -69,11 +70,20 @@ class FakeAI(BaseHTTPRequestHandler):
         if self.path.startswith("/v1/forecast?"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             LIVE_LOG.append(q)
-            return self._json(200, {"current": {"time": "2026-12-02T10:00", "temperature_2m": 6.1, "apparent_temperature": 3.2,
-                                                "relative_humidity_2m": 81, "precipitation": 0.2, "weather_code": 61, "wind_speed_10m": 14},
+            if "hourly" in q:   # 🌌 night_sky: sunset + hourly clouds for a date and the next
+                if q.get("start_date") == ["2027-06-01"]:
+                    return self._json(400, {"error": True, "reason": "out of range"})
+                hours = [f"2026-12-0{d}T{h:02d}:00" for d in (2, 3) for h in range(24)]
+                return self._json(200, {"timezone": "Europe/London", "utc_offset_seconds": 0,
+                                        "daily": {"time": ["2026-12-02", "2026-12-03"], "sunset": ["2026-12-02T15:44", "2026-12-03T15:43"]},
+                                        "hourly": {"time": hours, "cloud_cover": [10] * 48}})
+            return self._json(200, {"utc_offset_seconds": 0, "current": {"time": "2026-12-02T10:00", "temperature_2m": 6.1, "apparent_temperature": 3.2,
+                                                "relative_humidity_2m": 81, "precipitation": 0.2, "weather_code": 61, "wind_speed_10m": 14,
+                                                "uv_index": 1.2, "cloud_cover": 88},
                                     "daily": {"time": ["2026-12-02"], "weather_code": [61], "temperature_2m_max": [8.4],
                                               "temperature_2m_min": [3.9], "precipitation_probability_max": [70],
-                                              "sunrise": ["2026-12-02T07:58"], "sunset": ["2026-12-02T15:44"]}})
+                                              "sunrise": ["2026-12-02T07:58"], "sunset": ["2026-12-02T15:44"],
+                                              "uv_index_max": [6.5], "cloud_cover_mean": [74]}})
         if self.path.startswith("/w/rest.php/v1/search/page?"):  # Wikipedia search
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)["q"][0]
             if q == "nothingatall":
@@ -1764,6 +1774,48 @@ class TestChatsImportReminders(VaultTest):
         self.assertFalse(info["reminders"])
 
 
+FAKE_LINECAST = {
+    "linecast/__init__.py": "",
+    "linecast/sky/__init__.py": "",
+    "linecast/sky/view.py": (
+        "import argparse\n"
+        "def sky_parser():\n"
+        "    p = argparse.ArgumentParser()\n"
+        "    p.add_argument('--location'); p.add_argument('--json', action='store_true'); p.add_argument('--lang')\n"
+        "    return p\n"
+        "class RuntimeConfig:\n"
+        "    @staticmethod\n"
+        "    def from_sources(args):\n"
+        "        return args\n"),
+    "linecast/sky/json.py": (
+        "def build_payload(t, lat, lng, rt, location=None):\n"
+        "    assert location, 'would look the place up online'\n"
+        "    return {'planets': [\n"
+        "        {'name': 'saturn', 'altitude': 44.6 + t.hour - t.hour, 'azimuth': 217.4, 'compass': 'SW', 'up': True, 'magnitude': 0.6, 'visible': True},\n"
+        "        {'name': 'venus', 'altitude': 12.0, 'azimuth': 250.0, 'compass': 'W', 'up': True, 'magnitude': -4.2, 'visible': t.hour < 20},\n"
+        "        {'name': 'uranus', 'altitude': 59.9, 'azimuth': 121.4, 'compass': 'SE', 'up': True, 'magnitude': 5.6, 'visible': False}]}\n"),
+    "linecast/moon/__init__.py": "",
+    "linecast/moon/json.py": (
+        "def build_payload(t, lat, lng, rt, location=None):\n"
+        "    assert location, 'would look the place up online'\n"
+        "    return {'phase': 'Waxing Crescent', 'illumination': 1.3, 'next_full': '2026-12-23', 'next_full_name': 'Cold',\n"
+        "            'events': [{'kind': 'rise', 'time': '2026-12-03T08:51'}, {'kind': 'set', 'time': '2026-12-02T17:50'}]}\n"),
+}
+
+
+def fake_linecast(folder: Path, broken: bool = False, south: bool = False, tzfail: bool = False) -> str:
+    if broken:   # a linecast that can't be imported, even where the real one is installed
+        write(folder, "linecast.py", "raise ImportError('No module named linecast.sky')")
+        return str(folder)
+    for path, text in FAKE_LINECAST.items():
+        if south and path == "linecast/moon/json.py":
+            text = text.replace("'next_full_name': 'Cold'", "'next_full_name': None")
+        if tzfail and path == "linecast/sky/json.py":
+            text = text.replace("    assert location", "    raise ModuleNotFoundError(\"No module named 'tzdata'\")\n    assert location")
+        write(folder, path, text)
+    return str(folder)
+
+
 class TestConnections(VaultTest):
     def live_brain(self):
         return load_brain(self.vault, BRAIN_WEATHER_URL=AI_URL, BRAIN_GEOCODE_URL=AI_URL, BRAIN_FX_URL=AI_URL,
@@ -1795,6 +1847,52 @@ class TestConnections(VaultTest):
         e = b._sun_elevation(0.0, 0.0, b.dt.datetime(2026, 3, 20, 12, 7, tzinfo=b.dt.timezone.utc))
         self.assertGreater(e, 88)                                                         # equinox noon at the equator
 
+    def test_night_sky(self):
+        b = load_brain(self.vault, BRAIN_WEATHER_URL=AI_URL, BRAIN_GEOCODE_URL=AI_URL,
+                       BRAIN_LINECAST_PATH=fake_linecast(Path(tempfile.mkdtemp(prefix="lc-"))))
+        self.assertIn("No home location", b.run_live_tool("night_sky", {}))
+        self.assertIn("night_sky", {t["name"] for t in b.chat_tools()})
+        s = b.run_live_tool("night_sky", {"place": "leeds", "date": "2026-12-02"})
+        self.assertIn("Waxing Crescent, 1% lit", s)
+        self.assertIn("rises 08:51 (next day)", s); self.assertIn("sets 17:50", s)
+        self.assertIn("next full moon 2026-12-23 (Cold Moon)", s)
+        self.assertIn("Evening (16:4", s)                                           # an hour after sunset (~15:44)
+        self.assertIn("Venus low in the W, Saturn in the SW", s)                     # brightest first
+        self.assertIn("Late (23:59): Saturn in the SW", s)
+        self.assertNotIn("Uranus", s)
+        self.assertIn("15:00 10%", s); self.assertIn("01:00 10%", s)
+        self.assertIn("clear, good for stargazing", s)
+        self.assertEqual(LIVE_LOG[-1]["start_date"], ["2026-12-02"]); self.assertEqual(LIVE_LOG[-1]["end_date"], ["2026-12-03"])
+        self.assertIn("YYYY-MM-DD", b.run_live_tool("night_sky", {"place": "leeds", "date": "tomorrow"}))
+        far = b.run_live_tool("night_sky", {"place": "leeds", "date": "2027-06-01"})
+        self.assertIn("No cloud forecast", far); self.assertIn("Saturn", far)
+        self.assertIn("Evening (21:", far)            # Leeds sunset on 1 June is ~20:3x UTC, worked out here, not 18:00
+        self.assertEqual(LIVE_LOG[-1].get("forecast_days"), ["1"])   # the place's time zone, asked for separately
+        b = load_brain(self.vault, BRAIN_WEATHER_URL=AI_URL, BRAIN_GEOCODE_URL=AI_URL,
+                       BRAIN_LINECAST_PATH=fake_linecast(Path(tempfile.mkdtemp(prefix="lcs-")), south=True))
+        s = b.run_live_tool("night_sky", {"place": "leeds", "date": "2026-12-02"})
+        self.assertIn("next full moon 2026-12-23", s); self.assertNotIn("None", s)
+        b = load_brain(self.vault, BRAIN_WEATHER_URL=AI_URL, BRAIN_GEOCODE_URL=AI_URL,
+                       BRAIN_LINECAST_PATH=fake_linecast(Path(tempfile.mkdtemp(prefix="lct-")), tzfail=True))
+        s = b.run_live_tool("night_sky", {"place": "leeds", "date": "2026-12-02"})
+        self.assertIn("linecast failed", s); self.assertNotIn("isn't installed", s)
+        b = load_brain(self.vault, BRAIN_WEATHER_URL=AI_URL, BRAIN_GEOCODE_URL=AI_URL,
+                       BRAIN_LINECAST_PATH=fake_linecast(Path(tempfile.mkdtemp(prefix="nolc-")), broken=True))
+        s = b.run_live_tool("night_sky", {"place": "leeds", "date": "2026-12-02"})
+        self.assertIn("Clouds:", s)
+        self.assertIn("Moon and planets: not available (linecast isn't installed)", s)
+
+    def test_night_sky_helper_is_isolated(self):
+        b = load_brain(self.vault, BRAIN_TOKEN="secret-token", BRAIN_LINECAST_PATH="x")
+        seen = {}
+        def run(cmd, **kw):
+            seen.update(cmd=cmd, **kw)
+            raise b.subprocess.TimeoutExpired(cmd, 20)
+        with unittest.mock.patch.object(b.subprocess, "run", run):
+            self.assertEqual(b.linecast_sky(1, 2, "X", 0, ["2026-12-02T18:00"]), "linecast took too long")
+        self.assertIn("-P", seen["cmd"])                           # no imports from the current folder
+        self.assertNotIn("BRAIN_TOKEN", seen["env"])               # secrets aren't handed to linecast
+
     def test_weather_location_and_units(self):
         b = self.live_brain()
         self.assertIn("No home location", b.run_live_tool("get_weather", {}))
@@ -1804,6 +1902,13 @@ class TestConnections(VaultTest):
         w = b.run_live_tool("get_weather", {"days": 3})
         self.assertIn("light rain", w)
         self.assertIn("°F", w)
+        self.assertIn("UV 1.2 (low)", w)
+        self.assertIn("clouds 88%", w)
+        self.assertIn("UV max 6.5 (high)", w)
+        self.assertIn("clouds 74%", w)
+        self.assertIn("uv_index", LIVE_LOG[-1]["current"][0])
+        self.assertIn("cloud_cover_mean", LIVE_LOG[-1]["daily"][0])
+        self.assertEqual([b.uv_label(x) for x in (None, 2.9, 3, 7.9, 10.9, 11)], ["", "low", "moderate", "high", "very high", "extreme"])
         self.assertEqual(LIVE_LOG[-1]["temperature_unit"], ["fahrenheit"])
         self.assertEqual(LIVE_LOG[-1]["forecast_days"], ["3"])
         self.assertNotIn("Leeds", json.dumps(b.live_tools()))  # the home town isn't told to the AI (or Claude)
