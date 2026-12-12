@@ -26,12 +26,18 @@ started with a script or command. Kokoro (text to speech) and possibly a GPU whi
      listens, takes one request and answers out loud.
 2. **Answer questions** with the local AI (Ollama on the PC), and **about the user's notes** through
    the brain's MCP endpoint (`/mcp`) with the **agent key** (`BRAIN_AGENT_TOKEN`): normal notes only.
+   It may read and search any normal note; it may **add a task** (`add_task`) or **save a memory**
+   (`remember`) right away; **writing or changing a note** (`write_note`, `append_note`) needs a yes.
 3. **PC actions** (run right away, they're harmless):
    - open an app (from the KDE menu's `.desktop` entries);
    - music: play/pause, next, previous, volume, "what's playing" (MPRIS, via `playerctl`, and
      PipeWire/`wpctl` for volume);
    - GPU status (`nvidia-smi`: temperature, load, VRAM, which processes use it);
-   - Minecraft server: start, status; stop needs a yes.
+   - Minecraft server: start, status; stop needs a yes. The server runs as a **user systemd service**
+     wrapping the user's existing start script, with its console inside a `tmux` session, so a clean
+     stop sends `stop` to the console (never a kill unless it hasn't exited after a timeout), and the
+     user can still attach to the console. The installer sets this up; the user no longer starts it in a
+     plain terminal.
 4. **Health and diagnosis (read-only):**
    - "How's my PC?": CPU/GPU temps and load, RAM/VRAM, disk space, SMART drive health, failed
      systemd units (system and user), uptime;
@@ -46,7 +52,10 @@ started with a script or command. Kokoro (text to speech) and possibly a GPU whi
    - kill a frozen app (by name, after showing which process);
    - restart a failed service (user service directly; system service via the root helper);
    - clear old package cache (`paccache -rk2`) when the disk is full;
-   - run a system update (`pacman -Syu`), showing what will change first;
+   - run a system update: first show what will change (official repos and AUR, e.g. `checkupdates`
+     and `paru -Qua`), then on a yes **open a Konsole window running `paru -Syu`** so the user watches
+     and answers its prompts. Nothing updates in the background; the root helper is not involved.
+     (The user can also keep using CachyOS Hello for updates.)
    - restart / stop the Minecraft server.
 6. **Anything not on the list:** the assistant writes the command for the user to run themselves, in
    **fish** syntax, with a one-line explanation of what it does. It never runs it.
@@ -80,7 +89,7 @@ started with a script or command. Kokoro (text to speech) and possibly a GPU whi
 - Every command shown to the user is fish syntax; one copy-paste install command for the PC.
 - Python, like the rest of the repo; no network in tests (fake Ollama/MCP/tools, as `brain/tests` do).
 - Admin rights: only a small root helper with a fixed set of actions (SMART read, restart a named
-  system service, package cache clean, system update), allowed through one sudoers/polkit rule for
+  system service, package cache clean), allowed through one sudoers/polkit rule for
   that helper only. The AI only ever picks an action name and checked arguments.
 - Every tool argument is checked against a list (app names from `.desktop` files, unit names from
   systemd, process names that exist) before anything runs; no shell strings built from AI text.
@@ -109,6 +118,9 @@ safe actions.
 - Health checks and crash diagnosis.
 - Fixes only from a known list, after a yes; anything else is written out for the user to run.
 - Unsloth later, not now.
+- Notes: read freely; add tasks and memories right away; writing or changing a note needs a yes.
+- Minecraft runs as a background service with its console in tmux, so it can be stopped cleanly.
+- System updates open a Konsole window running `paru` after showing what will change.
 
 ## My calls (correctable)
 
@@ -132,4 +144,4 @@ wrong tool or misreading logs.
 
 Package layout and folder name; the exact tool schemas; how journal/coredump output is trimmed before
 it reaches the model; popup styling; how the wake word pauses while the user is talking; install and
-uninstall details; how the Minecraft command is configured.
+uninstall details; how the Minecraft start script and folder are configured.
