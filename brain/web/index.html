@@ -3789,11 +3789,31 @@ async function start() {
       history.replaceState(null, "", location.pathname + location.hash);
       capture("link", { url: sp.get("url") || "", text: sp.get("text") || "", title: sp.get("title") || "" });
     }
+    takeAndroidShare();   // opened from the Android app's share menu
   } catch (e) {
     if (e.message !== "auth") $("#root").innerHTML = `<div class="login"><h2>Can't reach your brain</h2><p class="sub">${esc(e.message)}</p><button class="btn" id="retry">Try again</button></div>`;
     const rb = document.getElementById("retry"); if (rb) rb.onclick = () => start();
   }
 }
+// The Brain Android app holds what you shared (text, links, photos) until the web app asks for it.
+async function takeAndroidShare() {
+  if (!window.BrainAndroid || !window.BrainAndroid.takeShare) return;
+  let sh;
+  try { sh = JSON.parse(window.BrainAndroid.takeShare() || "null"); } catch { sh = null; }
+  if (!sh) return;
+  const files = (sh.files || []).filter(f => f && f.data);
+  if (!files.length) return capture("link", { url: sh.url || "", text: sh.text || "", title: sh.title || "" });
+  let saved = 0;
+  for (const [i, f] of files.entries()) {
+    try { await api("POST", "share", { title: sh.title || "", text: i === 0 ? (sh.text || "") : "", url: "", file: { name: f.name || "picture.jpg", data: f.data } }); saved++; }
+    catch (e) { if (e.message !== "auth") toast("Not saved: " + e.message); }
+  }
+  if (saved) {
+    toast(`Saved ${saved} picture${saved === 1 ? "" : "s"} to your inbox` + (sh.more ? ` (only the first ${files.length})` : ""));
+    await loadNotes(); if (S.view === "home") home();
+  }
+}
+window.addEventListener("brainshare", () => { if (S.info) takeAndroidShare(); });
 start();
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>

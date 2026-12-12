@@ -1455,6 +1455,25 @@ class TestServer(VaultTest):
         bad = self.call("/api/note", "owner-token", {"path": "notes/pub.md", "text": "# mine", "mtime": n["mtime"], "hash": json.loads(ok[1])["hash"]}, "PUT")
         self.assertEqual(bad[0], 409)
 
+    def test_web_app_takes_android_shares(self):
+        status, page = self.call("/")
+        self.assertEqual(status, 200)
+        self.assertIn("BrainAndroid.takeShare", page)
+        self.assertIn('"brainshare"', page)
+        fn = page[page.index("async function takeAndroidShare"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn('api("POST", "share"', fn)
+        jpeg = ("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP////////////////////////////////"
+                "//////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=")
+        status, body = self.call("/api/share", "owner-token", {"title": "", "text": "caption",
+                                                                "file": {"name": "p.jpg", "data": jpeg}})
+        self.assertEqual(status, 200)
+        path = json.loads(body)["path"]
+        self.assertTrue(path.startswith("inbox/"), path)
+        note = (self.vault / path).read_text()
+        self.assertIn("![[", note)
+        self.assertIn("caption", note)
+
     def test_history_share_and_memory_routes(self):
         tok = "owner-token"
         self.brain.history_scan()
