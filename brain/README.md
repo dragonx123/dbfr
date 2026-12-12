@@ -164,6 +164,8 @@ Pick one — the brain is just a folder, so they all work:
 
 On your phone, open the folder with **Obsidian** (or any Markdown app) to read and write notes; the search index rebuilds automatically on each device.
 
+**Android app:** there's a Brain app for Android, with Share to Brain for links, text and photos. See [android/README.md](../android/README.md).
+
 `brain sync` commits, pulls (rebase), and pushes. If two devices edit the same line it stops and leaves everything intact instead of guessing. Memories and notes are one-file-each to keep conflicts rare.
 
 Auto-sync every 15 min (Linux/macOS cron):

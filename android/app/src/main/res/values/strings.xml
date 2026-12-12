@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Brain</string>
+    <string name="share_label">Brain</string>
+    <string name="change_address">Change brain address</string>
+</resources>
