@@ -10,8 +10,7 @@ from .registry import ToolError, tool
 
 PROC = "/proc"
 ROOT_HELPER = ["sudo", "-n", "/usr/local/lib/nexus/nexus-root"]
-UNIT_RE = re.compile(r"^[A-Za-z0-9@._:-]+\.(service|socket|timer)$")
-_kill = os.kill
+UNIT_RE = re.compile(r"^[A-Za-z0-9@_:][A-Za-z0-9@._:-]*\.(service|socket|timer)$")
 
 
 def _done(r, ok: str) -> str:
@@ -33,10 +32,32 @@ def fix_restart_desktop() -> str:
 
 # ---------------------------------------------------------------- kill an app
 
+# Parts of the desktop session: closing these logs you out or breaks the desktop.
+PROTECTED = {"systemd", "kwin_wayland", "kwin_x11", "plasmashell", "ksmserver", "kded6", "pipewire",
+             "pipewire-pulse", "wireplumber", "dbus-daemon", "dbus-broker", "xwayland", "sddm", "startplasma-wayland"}
+MAX_PIDS = 20
+WAIT = 5.0
+_pidfd, _close = os.pidfd_open, os.close
+
+
+def _send(fd: int, sig: int) -> None:
+    signal.pidfd_send_signal(fd, sig)
+
+
+def _check_name(name: str) -> str:
+    q = name.strip().lower()
+    if len(q) < 2 or "/" in q:
+        raise ToolError("give the app's program name, e.g. steam")
+    if q in PROTECTED or q.startswith(("kwin", "pipewire", "dbus")):
+        raise ToolError(f"I won't close {name}: it's part of your desktop session")
+    return q
+
+
 def _matches(name: str) -> list[int]:
-    q, me, pids = name.strip().lower(), os.getuid(), []
+    q, me, mine = _check_name(name), os.getuid(), {os.getpid(), os.getppid()}
+    pids = []
     for d in Path(PROC).iterdir():
-        if not d.name.isdigit():
+        if not d.name.isdigit() or int(d.name) in mine:
             continue
         try:
             if d.stat().st_uid != me:
@@ -47,6 +68,8 @@ def _matches(name: str) -> list[int]:
             continue
         if q in (comm, os.path.basename(argv0).lower()):
             pids.append(int(d.name))
+    if len(pids) > MAX_PIDS:
+        raise ToolError(f"too many programs called {name} ({len(pids)}); close it from its own window")
     return sorted(pids)
 
 
@@ -57,26 +80,45 @@ def _describe_kill(name: str) -> str:
     return f"Close {name} (PIDs {', '.join(map(str, pids))})? Unsaved work in it is lost."
 
 
+def _alive(fd: int) -> bool:
+    try:
+        _send(fd, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
+
 @tool("fix_kill_app", "Close a frozen app by its program name, e.g. steam (asks the user first).",
       {"name": {"type": "string"}}, ["name"], confirm=True, describe=_describe_kill)
 def fix_kill_app(name: str) -> str:
-    pids = _matches(name)
-    if not pids:
-        return f"Nothing called {name} is running."
-    for pid in pids:
-        try:
-            _kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
+    fds = []
+    for pid in _matches(name):
+        try:   # a pidfd keeps pointing at THIS process even if its PID gets reused
+            fds.append(_pidfd(pid))
+        except OSError:
             pass
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and any(Path(PROC, str(p)).exists() for p in pids):
-        time.sleep(0.2)
-    for pid in pids:
-        if Path(PROC, str(pid)).exists():
+    if not fds:
+        return f"Nothing called {name} is running."
+    try:
+        for fd in fds:
             try:
-                _kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
+                _send(fd, signal.SIGTERM)
+            except OSError:
                 pass
+        deadline = time.monotonic() + WAIT
+        while time.monotonic() < deadline and any(_alive(fd) for fd in fds):
+            time.sleep(0.1)
+        for fd in fds:
+            if _alive(fd):
+                try:
+                    _send(fd, signal.SIGKILL)
+                except OSError:
+                    pass
+    finally:
+        for fd in fds:
+            _close(fd)
     return f"Closed {name}."
 
 
@@ -102,9 +144,9 @@ def _failed(user: bool) -> set[str]:
 def fix_restart_service(unit: str) -> str:
     unit = _unit(unit)
     if unit in _failed(user=True):
-        return _done(run.cmd(["systemctl", "--user", "restart", unit]), f"Restarted {unit}.")
+        return _done(run.cmd(["systemctl", "--user", "restart", "--", unit]), f"Restarted {unit}.")
     if unit in _failed(user=False):
-        return _done(run.cmd([*ROOT_HELPER, "restart-failed", unit], timeout=60), f"Restarted {unit}.")
+        return _done(run.cmd([*ROOT_HELPER, "restart-failed", unit], timeout=150), f"Restarted {unit}.")
     raise ToolError(f"{unit} isn't a failed service")
 
 

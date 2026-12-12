@@ -183,7 +183,7 @@ def why_crashed(app: str = "", since: str = "24h") -> str:
         sections.append("NVIDIA errors:\n" + _clip(xid.out))
     oom = run.cmd(["journalctl", "-k", *kernel_since, "-g", "Out of memory|oom-kill|Killed process",
                    "--no-pager", "-q", "-o", "short-iso"])
-    oomd = run.cmd(["journalctl", "-u", "systemd-oomd", *kernel_since, "--no-pager", "-q"])
+    oomd = run.cmd(["journalctl", "-u", "systemd-oomd", *kernel_since, "-g", "Killed|kill", "--no-pager", "-q"])
     if oom.out.strip() or oomd.out.strip():
         sections.append("Out of memory:\n" + _clip(oom.out + "\n" + oomd.out))
     if not sections:

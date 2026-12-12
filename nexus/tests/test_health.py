@@ -87,6 +87,8 @@ def test_why_crashed_sections(fake_run):
     assert out.count("Signal: 11") <= 60 and len(out) < 4 * 4200
     around = [c for c in fake_run.calls if c[:3] == ["journalctl", "-p", "warning"]][0]
     assert "2026-12-12 21:12:03" in around and "2026-12-12 21:16:03" in around
+    oomd = [c for c in fake_run.calls if c[:3] == ["journalctl", "-u", "systemd-oomd"]][0]
+    assert "-g" in oomd  # only its kill lines, not "Started systemd-oomd"
 
 
 def test_why_crashed_nothing(fake_run):

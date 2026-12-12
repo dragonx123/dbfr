@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
 import signal
 import types
 from pathlib import Path
@@ -43,23 +44,37 @@ def test_simple_fixes(fake_run):
 @pytest.fixture
 def procs(tmp_path, monkeypatch):
     for pid, comm, argv0 in ((11, "steam", "/usr/bin/steam"), (12, "steamwebhelper", "/x/steamwebhelper"),
-                             (13, "firefox", "/usr/lib/firefox/firefox")):
+                             (13, "firefox", "/usr/lib/firefox/firefox"), (14, "systemd", "/usr/lib/systemd/systemd"),
+                             (os.getpid(), "python3", "/usr/bin/python3")):
         d = tmp_path / str(pid)
         d.mkdir()
         (d / "comm").write_text(comm + "\n")
         (d / "cmdline").write_bytes(argv0.encode() + b"\0--flag\0")
-    (tmp_path / "self").mkdir()
-    killed = []
+    class Killed(list):
+        pass
+    killed = Killed()
+    state = {"alive": set()}
 
-    def fake_kill(pid, sig):
-        killed.append((pid, sig))
-        if sig == signal.SIGTERM:
-            for f in (tmp_path / str(pid)).iterdir():
-                f.unlink()
-            (tmp_path / str(pid)).rmdir()
+    def fake_open(pid):
+        state["alive"].add(pid)
+        return pid
+
+    def fake_send(fd, sig):
+        if sig == 0 and fd not in state["alive"]:
+            raise ProcessLookupError
+        if sig:
+            killed.append((fd, sig))
+        if sig == signal.SIGTERM and state.get("term_works", True):
+            state["alive"].discard(fd)
+        if sig == signal.SIGKILL and state.get("kill_denied"):
+            raise PermissionError
 
     monkeypatch.setattr(fixes, "PROC", str(tmp_path))
-    monkeypatch.setattr(fixes, "_kill", fake_kill)
+    monkeypatch.setattr(fixes, "_pidfd", fake_open)
+    monkeypatch.setattr(fixes, "_send", fake_send)
+    monkeypatch.setattr(fixes, "_close", lambda fd: None)
+    monkeypatch.setattr(fixes, "WAIT", 0.1)
+    killed.state = state
     return killed
 
 
@@ -80,7 +95,7 @@ def test_restart_service_rules(fake_run):
     fake_run.on(["systemctl", "--user", "restart"])
     fake_run.on(ROOT)
     call("fix_restart_service", {"unit": "syncthing"})
-    assert fake_run.calls[-1] == ["systemctl", "--user", "restart", "syncthing.service"]
+    assert fake_run.calls[-1] == ["systemctl", "--user", "restart", "--", "syncthing.service"]
     call("fix_restart_service", {"unit": "bluetooth.service"})
     assert fake_run.calls[-1] == [*ROOT, "restart-failed", "bluetooth.service"]
     with pytest.raises(ToolError, match="isn't a failed service"):
@@ -141,7 +156,7 @@ def test_root_helper(capsys):
     assert not any(c[:2] == ["systemctl", "restart"] for c in run.calls)
     run = fake_sub({("systemctl", "is-failed"): "failed\n"})
     assert h.main(["restart-failed", "sshd.service"], run=run) == 0
-    assert ["systemctl", "restart", "sshd.service"] in run.calls
+    assert ["systemctl", "restart", "--", "sshd.service"] in run.calls
     assert h.main(["restart-failed", "x;rm"], run=run) == 64
     assert h.main(["rm", "-rf", "/"], run=run) == 64
     assert h.main([], run=run) == 64
@@ -153,3 +168,49 @@ def test_root_helper(capsys):
     assert capsys.readouterr().out.splitlines() == ["nvme0n1 PASSED", "sda FAILED"]
     run = fake_sub({})
     assert h.main(["clean-cache"], run=run) == 0 and run.calls == [["paccache", "-rk2"]]
+
+
+def test_kill_app_refuses_risky_names(procs, tmp_path):
+    for bad in ("", " ", "x", "a/b"):
+        with pytest.raises(ToolError):
+            check("fix_kill_app", {"name": bad})[0].describe(name=bad)
+        with pytest.raises(ToolError):
+            call("fix_kill_app", {"name": bad})
+    with pytest.raises(ToolError, match="desktop session"):
+        call("fix_kill_app", {"name": "systemd"})
+    assert call("fix_kill_app", {"name": "python3"}) == "Nothing called python3 is running."  # never Nexus itself
+    for pid in range(100, 125):
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "comm").write_text("worker\n")
+        (d / "cmdline").write_bytes(b"worker\0")
+    with pytest.raises(ToolError, match="too many"):
+        call("fix_kill_app", {"name": "worker"})
+    assert procs == []
+
+
+def test_kill_app_survives_stubborn_and_denied(procs):
+    procs.state["term_works"] = False
+    procs.state["kill_denied"] = True
+    assert call("fix_kill_app", {"name": "steam"}) == "Closed steam."
+    assert procs == [(11, signal.SIGTERM), (11, signal.SIGKILL)]
+
+
+def test_unit_names_cant_be_options(fake_run):
+    with pytest.raises(ToolError):
+        call("fix_restart_service", {"unit": "--help.service"})
+    h = load_root_helper()
+    run = fake_sub({("systemctl", "is-failed"): "failed\n"})
+    assert h.main(["restart-failed", "--help.service"], run=run) == 64 and run.calls == []
+    h.main(["restart-failed", "sshd.service"], run=run)
+    assert run.calls == [["systemctl", "is-failed", "--", "sshd.service"],
+                         ["systemctl", "restart", "--", "sshd.service"]]
+
+
+def test_smart_skips_zram(capsys):
+    h = load_root_helper()
+    run = fake_sub({("lsblk",): "zram0 disk\nnvme0n1 disk\n",
+                    ("smartctl", "-H", "-j", "/dev/nvme0n1"): json.dumps({"smart_status": {"passed": True}})})
+    capsys.readouterr()
+    h.main(["smart"], run=run)
+    assert capsys.readouterr().out.splitlines() == ["nvme0n1 PASSED"]
