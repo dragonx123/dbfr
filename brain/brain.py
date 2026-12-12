@@ -28,6 +28,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -42,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.24.0"
+VERSION = "0.25.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -4848,6 +4849,114 @@ def _sun_elevation(lat: float, lon: float, t: dt.datetime) -> float:
     return math.degrees(math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha)))
 
 
+LINECAST_PATH = os.environ.get("BRAIN_LINECAST_PATH", "")   # tests only: a folder with a stand-in linecast
+# linecast (pinned in docker-compose.yml) works out the Moon and planets offline. Its command line only shows the
+# sky *now*, so this helper calls its JSON builders with the times we want. It uses linecast internals, which is
+# fine because the version is pinned: re-check this when bumping it. Passing location=<name> stops it looking
+# the place up online.
+LINECAST_HELPER = """
+import json, sys, datetime as dt
+from zoneinfo import ZoneInfo
+a = json.loads(sys.argv[1])
+if a.get("path"): sys.path.insert(0, a["path"])
+from linecast.sky import view as V
+from linecast.sky.json import build_payload as sky
+from linecast.moon.json import build_payload as moon
+rt = V.RuntimeConfig.from_sources(V.sky_parser().parse_args(["--location", f"{a['lat']},{a['lon']}", "--json", "--lang", "en"]))
+ts = [dt.datetime.fromisoformat(t).replace(tzinfo=ZoneInfo(a["tz"])) for t in a["times"]]
+print(json.dumps({"moon": moon(ts[0], a["lat"], a["lon"], rt, location=a["name"]),
+                  "skies": [sky(t, a["lat"], a["lon"], rt, location=a["name"]) for t in ts]}))
+"""
+
+
+def linecast_sky(lat: float, lon: float, name: str, tz: str, times: list[str]) -> dict | str:
+    """The Moon (at times[0]) and the sky at each local time ('2026-12-09T18:45'), or why not."""
+    args = json.dumps({"lat": lat, "lon": lon, "name": name or "Home", "tz": tz, "times": times, "path": LINECAST_PATH})
+    try:
+        r = subprocess.run([sys.executable, "-c", LINECAST_HELPER, args], capture_output=True, text=True,
+                           timeout=20, cwd=tempfile.gettempdir())
+    except subprocess.TimeoutExpired:
+        return "linecast took too long"
+    if r.returncode != 0:
+        if "ModuleNotFoundError" in r.stderr or "ImportError" in r.stderr:
+            return "linecast isn't installed"
+        return "linecast failed: " + ((r.stderr.strip().splitlines() or ["unknown error"])[-1])[:200]
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return "linecast failed: unreadable answer"
+
+
+def night_sky(place: str = "", date: str = "") -> str:
+    """Tonight's sky: moon, planets you can see after dark, and the clouds from sunset to 2 am."""
+    c = load_conn()
+    loc = geocode(place) if place.strip() else c["location"]
+    if not loc:
+        return "No home location is set. Ask the user for a place, or they can set one in 🔌 Connections."
+    if (date or "").strip():
+        try:
+            day = dt.date.fromisoformat(date.strip())
+        except ValueError:
+            return f"Couldn't read the date {date!r}: use YYYY-MM-DD."
+    else:
+        day = None
+    q = {"latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "daily": "sunset", "hourly": "cloud_cover"}
+    if day:
+        q.update(start_date=day.isoformat(), end_date=(day + dt.timedelta(days=1)).isoformat())
+    else:
+        q["forecast_days"] = 2
+    try:
+        d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode(q))
+        d = d if isinstance(d, dict) and d.get("hourly") else {}
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        d = {}
+    tz = d.get("timezone") or os.environ.get("TZ") or "UTC"
+    if day is None:
+        day = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=int(d.get("utc_offset_seconds") or 0))).date()
+    sunsets = (d.get("daily") or {}).get("sunset") or []
+    try:
+        sunset = dt.datetime.fromisoformat(sunsets[0]) if sunsets and sunsets[0] else None
+    except ValueError:
+        sunset = None
+    evening = (sunset + dt.timedelta(hours=1)) if sunset else dt.datetime(day.year, day.month, day.day, 18, 0)
+    late = dt.datetime(day.year, day.month, day.day, 23, 59)
+    times = [evening.strftime("%Y-%m-%dT%H:%M"), late.strftime("%Y-%m-%dT%H:%M")]
+    lines = [f"Tonight's sky over {loc['name']} ({day.isoformat()}):"]
+
+    sky = linecast_sky(loc["lat"], loc["lon"], loc["name"], tz, times)
+    if isinstance(sky, str):
+        lines.append(f"🌙 Moon and planets: not available ({sky})")
+    else:
+        m = sky.get("moon") or {}
+        def when(kind):
+            for e in m.get("events") or []:
+                if e.get("kind") == kind and e.get("time"):
+                    return e["time"][11:16] + ("" if e["time"][:10] == day.isoformat() else " (next day)")
+            return "not today"
+        lines.append(f"🌙 Moon: {m.get('phase', '?')}, {float(m.get('illumination') or 0):.0f}% lit, rises {when('rise')}, "
+                     f"sets {when('set')}; next full moon {m.get('next_full', '?')} ({m.get('next_full_name', '?')} Moon)")
+        for label, t, s in zip(("Evening", "Late"), times, sky.get("skies") or []):
+            seen = sorted((p for p in s.get("planets") or [] if p.get("up") and p.get("visible")), key=lambda p: p.get("magnitude", 99))
+            where = lambda p: str(p["name"]).capitalize() + (" low" if p["altitude"] < 20 else " high" if p["altitude"] >= 45 else "") + f" in the {p['compass']}"
+            lines.append(f"🪐 {label} ({t[11:16]}): " + (", ".join(where(p) for p in seen) or "no bright planets"))
+
+    h = d.get("hourly") or {}
+    cloud = dict(zip(h.get("time") or [], h.get("cloud_cover") or []))
+    start = (sunset or evening).replace(minute=0)
+    slots = [start + dt.timedelta(hours=i) for i in range(0, 13, 2)
+             if start + dt.timedelta(hours=i) <= dt.datetime(day.year, day.month, day.day, 2) + dt.timedelta(days=1)]
+    shown = [(t, cloud.get(t.strftime("%Y-%m-%dT%H:00"))) for t in slots]
+    shown = [(t, v) for t, v in shown if v is not None]
+    if not shown:
+        lines.append("☁️ Clouds: No cloud forecast for that date (only about 2 weeks ahead).")
+    else:
+        ev = [v for k, v in cloud.items() if v is not None and start.strftime("%Y-%m-%dT%H:00") <= k <= f"{day.isoformat()}T23:00"]
+        avg = sum(ev) / len(ev) if ev else shown[0][1]
+        verdict = "clear, good for stargazing" if avg <= 25 else "partly cloudy, gaps possible" if avg <= 60 else "mostly cloudy"
+        lines.append("☁️ Clouds: " + ", ".join(f"{t:%H}:00 {v}%" for t, v in shown) + f" → {verdict}")
+    return "\n".join(lines)
+
+
 def sun_times(place: str = "", date: str = "") -> str:
     """Sunrise, sunset, golden hour (sun from -4° to 6°) and blue hour (-6° to -4°) for a place and day, in local time."""
     c = load_conn()
@@ -5228,6 +5337,11 @@ def live_tools() -> list[dict]:
                                              "(leave place empty for the user's home" + ("" if c["location"] else ", not set yet") + ").",
          "inputSchema": {"type": "object", "properties": {"place": {"type": "string"},
                                                            "date": {"type": "string", "description": "YYYY-MM-DD, default today"}}}},
+        {"name": "night_sky", "description": "Tonight's sky for a place and date: moon phase and rise/set, planets visible after dark, "
+                                             "and cloud cover, i.e. whether it's a good night for stargazing. Leave place empty for the "
+                                             "user's home" + ("" if c["location"] else " (not set yet)") + ".",
+         "inputSchema": {"type": "object", "properties": {"place": {"type": "string"},
+                                                           "date": {"type": "string", "description": "YYYY-MM-DD, default tonight"}}}},
         {"name": "define_word", "description": "Dictionary: meanings, pronunciation, examples and synonyms of an English word.",
          "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"]}},
         {"name": "crypto_price", "description": "Live cryptocurrency prices and 24 h change.",
@@ -5264,6 +5378,8 @@ def run_live_tool(name: str, a: dict) -> str:
             return anime_info(str(a.get("query") or ""), str(a.get("kind") or "anime"))
         if name == "sun_times":
             return sun_times(str(a.get("place") or ""), str(a.get("date") or ""))
+        if name == "night_sky":
+            return night_sky(str(a.get("place") or ""), str(a.get("date") or ""))
         if name == "define_word":
             return define_word(str(a["word"]))
         if name == "call_api":
