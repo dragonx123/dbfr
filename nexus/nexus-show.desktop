@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nexus
+Comment=Open the Nexus assistant
+Exec=@HOME@/.local/bin/nexus show
+Icon=preferences-desktop-personal
+NoDisplay=true
+X-KDE-GlobalAccel-CommandShortcut=true
