@@ -4679,6 +4679,17 @@ def geocode(place: str) -> dict:
     return {"name": name, "lat": round(float(h["latitude"]), 4), "lon": round(float(h["longitude"]), 4)}
 
 
+def uv_label(uv) -> str:
+    if uv is None:
+        return ""
+    return "low" if uv < 3 else "moderate" if uv < 6 else "high" if uv < 8 else "very high" if uv < 11 else "extreme"
+
+
+def _uv_clouds(uv, cc, uv_word: str = "UV") -> str:
+    """', UV 1.2 (low), clouds 88%' (skipping what's missing)."""
+    return (f", {uv_word} {uv} ({uv_label(uv)})" if uv is not None else "") + (f", clouds {cc}%" if cc is not None else "")
+
+
 def weather(place: str = "", days: int = 1) -> str:
     c = load_conn()
     loc = geocode(place) if place.strip() else c["location"]
@@ -4687,8 +4698,8 @@ def weather(place: str = "", days: int = 1) -> str:
     days = max(1, min(int(days or 1), 7))
     imperial = c["units"] == "imperial"
     q = {"latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "forecast_days": days,
-         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
-         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"}
+         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,uv_index,cloud_cover",
+         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max,cloud_cover_mean"}
     if imperial:
         q.update(temperature_unit="fahrenheit", wind_speed_unit="mph", precipitation_unit="inch")
     d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode(q))
@@ -4697,12 +4708,14 @@ def weather(place: str = "", days: int = 1) -> str:
     lines = [f"Weather for {loc['name']} (now {cur.get('time', '').replace('T', ' ')}):",
              f"Now: {WEATHER_CODES.get(cur.get('weather_code'), 'unknown')}, {cur.get('temperature_2m')}{t} "
              f"(feels like {cur.get('apparent_temperature')}{t}), humidity {cur.get('relative_humidity_2m')}%, "
-             f"wind {cur.get('wind_speed_10m')} {w}, precipitation {cur.get('precipitation')} {pr}"]
+             f"wind {cur.get('wind_speed_10m')} {w}, precipitation {cur.get('precipitation')} {pr}"
+             + _uv_clouds(cur.get("uv_index"), cur.get("cloud_cover"))]
     dl = d.get("daily", {})
     for i, day in enumerate(dl.get("time", [])):
         g = lambda k: (dl.get(k) or [None] * (i + 1))[i]
         lines.append(f"{day}: {WEATHER_CODES.get(g('weather_code'), 'unknown')}, {g('temperature_2m_min')}–{g('temperature_2m_max')}{t}, "
-                     f"rain chance {g('precipitation_probability_max')}%, sunrise {str(g('sunrise'))[-5:]}, sunset {str(g('sunset'))[-5:]}")
+                     f"rain chance {g('precipitation_probability_max')}%, sunrise {str(g('sunrise'))[-5:]}, sunset {str(g('sunset'))[-5:]}"
+                     + _uv_clouds(g("uv_index_max"), g("cloud_cover_mean"), "UV max"))
     return "\n".join(lines)
 
 

@@ -70,10 +70,12 @@ class FakeAI(BaseHTTPRequestHandler):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             LIVE_LOG.append(q)
             return self._json(200, {"current": {"time": "2026-12-02T10:00", "temperature_2m": 6.1, "apparent_temperature": 3.2,
-                                                "relative_humidity_2m": 81, "precipitation": 0.2, "weather_code": 61, "wind_speed_10m": 14},
+                                                "relative_humidity_2m": 81, "precipitation": 0.2, "weather_code": 61, "wind_speed_10m": 14,
+                                                "uv_index": 1.2, "cloud_cover": 88},
                                     "daily": {"time": ["2026-12-02"], "weather_code": [61], "temperature_2m_max": [8.4],
                                               "temperature_2m_min": [3.9], "precipitation_probability_max": [70],
-                                              "sunrise": ["2026-12-02T07:58"], "sunset": ["2026-12-02T15:44"]}})
+                                              "sunrise": ["2026-12-02T07:58"], "sunset": ["2026-12-02T15:44"],
+                                              "uv_index_max": [6.5], "cloud_cover_mean": [74]}})
         if self.path.startswith("/w/rest.php/v1/search/page?"):  # Wikipedia search
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)["q"][0]
             if q == "nothingatall":
@@ -1804,6 +1806,13 @@ class TestConnections(VaultTest):
         w = b.run_live_tool("get_weather", {"days": 3})
         self.assertIn("light rain", w)
         self.assertIn("°F", w)
+        self.assertIn("UV 1.2 (low)", w)
+        self.assertIn("clouds 88%", w)
+        self.assertIn("UV max 6.5 (high)", w)
+        self.assertIn("clouds 74%", w)
+        self.assertIn("uv_index", LIVE_LOG[-1]["current"][0])
+        self.assertIn("cloud_cover_mean", LIVE_LOG[-1]["daily"][0])
+        self.assertEqual([b.uv_label(x) for x in (None, 2.9, 3, 7.9, 10.9, 11)], ["", "low", "moderate", "high", "very high", "extreme"])
         self.assertEqual(LIVE_LOG[-1]["temperature_unit"], ["fahrenheit"])
         self.assertEqual(LIVE_LOG[-1]["forecast_days"], ["3"])
         self.assertNotIn("Leeds", json.dumps(b.live_tools()))  # the home town isn't told to the AI (or Claude)
