@@ -4856,35 +4856,54 @@ LINECAST_PATH = os.environ.get("BRAIN_LINECAST_PATH", "")   # tests only: a fold
 # the place up online.
 LINECAST_HELPER = """
 import json, sys, datetime as dt
-from zoneinfo import ZoneInfo
 a = json.loads(sys.argv[1])
 if a.get("path"): sys.path.insert(0, a["path"])
-from linecast.sky import view as V
-from linecast.sky.json import build_payload as sky
-from linecast.moon.json import build_payload as moon
+try:
+    from linecast.sky import view as V
+    from linecast.sky.json import build_payload as sky
+    from linecast.moon.json import build_payload as moon
+except ImportError as e:
+    if "linecast" in str(e): sys.exit(3)   # not installed
+    raise
 rt = V.RuntimeConfig.from_sources(V.sky_parser().parse_args(["--location", f"{a['lat']},{a['lon']}", "--json", "--lang", "en"]))
-ts = [dt.datetime.fromisoformat(t).replace(tzinfo=ZoneInfo(a["tz"])) for t in a["times"]]
+zone = dt.timezone(dt.timedelta(seconds=a["offset"]))   # a fixed offset: needs no time-zone database
+ts = [dt.datetime.fromisoformat(t).replace(tzinfo=zone) for t in a["times"]]
 print(json.dumps({"moon": moon(ts[0], a["lat"], a["lon"], rt, location=a["name"]),
                   "skies": [sky(t, a["lat"], a["lon"], rt, location=a["name"]) for t in ts]}))
 """
 
 
-def linecast_sky(lat: float, lon: float, name: str, tz: str, times: list[str]) -> dict | str:
-    """The Moon (at times[0]) and the sky at each local time ('2026-12-09T18:45'), or why not."""
-    args = json.dumps({"lat": lat, "lon": lon, "name": name or "Home", "tz": tz, "times": times, "path": LINECAST_PATH})
-    try:
-        r = subprocess.run([sys.executable, "-c", LINECAST_HELPER, args], capture_output=True, text=True,
-                           timeout=20, cwd=tempfile.gettempdir())
+def linecast_sky(lat: float, lon: float, name: str, offset: int, times: list[str]) -> dict | str:
+    """The Moon (at times[0]) and the sky at each local time ('2026-12-09T18:45', `offset` seconds from UTC), or why not."""
+    args = json.dumps({"lat": lat, "lon": lon, "name": name or "Home", "offset": int(offset), "times": times, "path": LINECAST_PATH})
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BRAIN_", "ANTHROPIC_"))}   # no secrets for linecast
+    try:   # -P: never import from the current folder
+        r = subprocess.run([sys.executable, "-P", "-c", LINECAST_HELPER, args], capture_output=True, text=True,
+                           timeout=20, cwd=tempfile.gettempdir(), env=env)
     except subprocess.TimeoutExpired:
         return "linecast took too long"
+    if r.returncode == 3:
+        return "linecast isn't installed"
     if r.returncode != 0:
-        if "ModuleNotFoundError" in r.stderr or "ImportError" in r.stderr:
-            return "linecast isn't installed"
         return "linecast failed: " + ((r.stderr.strip().splitlines() or ["unknown error"])[-1])[:200]
     try:
-        return json.loads(r.stdout)
+        out = json.loads(r.stdout)
     except ValueError:
+        out = None
+    if not isinstance(out, dict) or not isinstance(out.get("moon"), dict) or not all(isinstance(x, dict) for x in out.get("skies") or []):
         return "linecast failed: unreadable answer"
+    return out
+
+
+def _local_sunset(lat: float, lon: float, day: dt.date, offset: int) -> dt.datetime | None:
+    """When the sun sets on `day`, in local time (None if it doesn't set after noon: polar day or night)."""
+    off = dt.timedelta(seconds=offset)
+    start = dt.datetime(day.year, day.month, day.day, tzinfo=dt.timezone.utc) - off   # local midnight, in UTC
+    up = lambda m: _sun_elevation(lat, lon, start + dt.timedelta(minutes=m)) >= -0.833
+    for m in range(12 * 60, 24 * 60):
+        if up(m) and not up(m + 1):
+            return dt.datetime(day.year, day.month, day.day) + dt.timedelta(minutes=m + 1)
+    return None
 
 
 def night_sky(place: str = "", date: str = "") -> str:
@@ -4900,52 +4919,58 @@ def night_sky(place: str = "", date: str = "") -> str:
             return f"Couldn't read the date {date!r}: use YYYY-MM-DD."
     else:
         day = None
-    q = {"latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "daily": "sunset", "hourly": "cloud_cover"}
-    if day:
-        q.update(start_date=day.isoformat(), end_date=(day + dt.timedelta(days=1)).isoformat())
-    else:
-        q["forecast_days"] = 2
-    try:
-        d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode(q))
-        d = d if isinstance(d, dict) and d.get("hourly") else {}
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        d = {}
-    tz = d.get("timezone") or os.environ.get("TZ") or "UTC"
+    q = {"latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "hourly": "cloud_cover"}
+    q.update({"start_date": day.isoformat(), "end_date": (day + dt.timedelta(days=1)).isoformat()} if day else {"forecast_days": 2})
+    def fetch(params):
+        try:
+            d = get_json(WEATHER_URL + "/v1/forecast?" + urllib.parse.urlencode(params))
+            return d if isinstance(d, dict) else {}
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return {}
+    d = fetch(q)
+    if "utc_offset_seconds" not in d:   # out of the forecast's range: still ask for the place's time zone
+        d = {**fetch({"latitude": loc["lat"], "longitude": loc["lon"], "timezone": "auto", "daily": "sunrise", "forecast_days": 1}),
+             "hourly": None}
+    if "utc_offset_seconds" in d:
+        offset = int(d["utc_offset_seconds"] or 0)
+    else:   # no weather service at all: the brain's own time zone
+        offset = int((dt.datetime.now().astimezone().utcoffset() or dt.timedelta()).total_seconds())
     if day is None:
-        day = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=int(d.get("utc_offset_seconds") or 0))).date()
-    sunsets = (d.get("daily") or {}).get("sunset") or []
-    try:
-        sunset = dt.datetime.fromisoformat(sunsets[0]) if sunsets and sunsets[0] else None
-    except ValueError:
-        sunset = None
-    evening = (sunset + dt.timedelta(hours=1)) if sunset else dt.datetime(day.year, day.month, day.day, 18, 0)
+        day = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=offset)).date()
+    sunset = _local_sunset(loc["lat"], loc["lon"], day, offset)
+    evening = min(sunset + dt.timedelta(hours=1), dt.datetime(day.year, day.month, day.day, 23)) if sunset \
+        else dt.datetime(day.year, day.month, day.day, 18, 0)
     late = dt.datetime(day.year, day.month, day.day, 23, 59)
     times = [evening.strftime("%Y-%m-%dT%H:%M"), late.strftime("%Y-%m-%dT%H:%M")]
     lines = [f"Tonight's sky over {loc['name']} ({day.isoformat()}):"]
 
-    sky = linecast_sky(loc["lat"], loc["lon"], loc["name"], tz, times)
+    sky = linecast_sky(loc["lat"], loc["lon"], loc["name"], offset, times)
     if isinstance(sky, str):
         lines.append(f"🌙 Moon and planets: not available ({sky})")
     else:
-        m = sky.get("moon") or {}
+        m = sky["moon"]
         def when(kind):
             for e in m.get("events") or []:
-                if e.get("kind") == kind and e.get("time"):
+                if isinstance(e, dict) and e.get("kind") == kind and isinstance(e.get("time"), str):
                     return e["time"][11:16] + ("" if e["time"][:10] == day.isoformat() else " (next day)")
             return "not today"
+        nm = m.get("next_full_name")
         lines.append(f"🌙 Moon: {m.get('phase', '?')}, {float(m.get('illumination') or 0):.0f}% lit, rises {when('rise')}, "
-                     f"sets {when('set')}; next full moon {m.get('next_full', '?')} ({m.get('next_full_name', '?')} Moon)")
+                     f"sets {when('set')}; next full moon {m.get('next_full', '?')}" + (f" ({nm} Moon)" if nm else ""))
         for label, t, s in zip(("Evening", "Late"), times, sky.get("skies") or []):
-            seen = sorted((p for p in s.get("planets") or [] if p.get("up") and p.get("visible")), key=lambda p: p.get("magnitude", 99))
-            where = lambda p: str(p["name"]).capitalize() + (" low" if p["altitude"] < 20 else " high" if p["altitude"] >= 45 else "") + f" in the {p['compass']}"
+            seen = sorted((p for p in s.get("planets") or [] if isinstance(p, dict) and p.get("up") and p.get("visible")),
+                          key=lambda p: p.get("magnitude", 99))
+            def where(p):
+                alt = p.get("altitude") or 0
+                return (str(p.get("name", "?")).capitalize() + (" low" if alt < 20 else " high" if alt >= 45 else "")
+                        + f" in the {p.get('compass', '?')}")
             lines.append(f"🪐 {label} ({t[11:16]}): " + (", ".join(where(p) for p in seen) or "no bright planets"))
 
     h = d.get("hourly") or {}
     cloud = dict(zip(h.get("time") or [], h.get("cloud_cover") or []))
     start = (sunset or evening).replace(minute=0)
-    slots = [start + dt.timedelta(hours=i) for i in range(0, 13, 2)
-             if start + dt.timedelta(hours=i) <= dt.datetime(day.year, day.month, day.day, 2) + dt.timedelta(days=1)]
-    shown = [(t, cloud.get(t.strftime("%Y-%m-%dT%H:00"))) for t in slots]
+    end = dt.datetime(day.year, day.month, day.day, 2) + dt.timedelta(days=1)
+    shown = [(t, cloud.get(t.strftime("%Y-%m-%dT%H:00"))) for t in (start + dt.timedelta(hours=i) for i in range(0, 13, 2)) if t <= end]
     shown = [(t, v) for t, v in shown if v is not None]
     if not shown:
         lines.append("☁️ Clouds: No cloud forecast for that date (only about 2 weeks ahead).")
