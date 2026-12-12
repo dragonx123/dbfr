@@ -1,0 +1,41 @@
+#!/usr/bin/python3 -I
+"""Nexus's admin helper: the ONLY things Nexus may do as root. Installed root-owned at
+/usr/local/lib/nexus/nexus-root and allowed by one sudoers line. Never add a free-form action."""
+import json
+import re
+import subprocess
+import sys
+
+UNIT_RE = re.compile(r"^[A-Za-z0-9@._:-]+\.(service|socket|timer)$")
+USAGE = "usage: nexus-root smart | restart-failed <unit> | clean-cache"
+
+
+def main(argv, run=subprocess.run) -> int:
+    def go(args):
+        return run(args, capture_output=True, text=True, timeout=120)
+
+    if argv == ["smart"]:
+        disks = [line.split()[0] for line in go(["lsblk", "-dno", "NAME,TYPE"]).stdout.splitlines()
+                 if line.split()[1:2] == ["disk"]]
+        for d in disks:
+            try:
+                passed = json.loads(go(["smartctl", "-H", "-j", f"/dev/{d}"]).stdout)["smart_status"]["passed"]
+                print(f"{d} {'PASSED' if passed else 'FAILED'}")
+            except (ValueError, KeyError, TypeError):
+                print(f"{d} unknown")
+        return 0
+    if len(argv) == 2 and argv[0] == "restart-failed" and UNIT_RE.match(argv[1]):
+        if go(["systemctl", "is-failed", argv[1]]).stdout.strip() != "failed":
+            print(f"{argv[1]} isn't failed", file=sys.stderr)
+            return 2
+        return go(["systemctl", "restart", argv[1]]).returncode
+    if argv == ["clean-cache"]:
+        r = go(["paccache", "-rk2"])
+        print(r.stdout.strip())
+        return r.returncode
+    print(USAGE, file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

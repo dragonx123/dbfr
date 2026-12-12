@@ -1,6 +1,6 @@
 import pytest
 
-from nexus import actions, registry
+from nexus import actions, fixes, health, registry  # noqa: F401
 from nexus.registry import REGISTRY, ToolError, call, schemas
 
 

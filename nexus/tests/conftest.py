@@ -31,6 +31,7 @@ class FakeRun:
 def fake_run(monkeypatch):
     f = FakeRun()
     monkeypatch.setattr(run, "cmd", f)
+    monkeypatch.setattr(run, "spawn", f)
     return f
 
 

@@ -20,3 +20,14 @@ def cmd(argv: list[str], timeout: float = 20, input: str | None = None) -> Resul
     except subprocess.TimeoutExpired:
         return Result(124, "", "timed out")
     return Result(p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace"))
+
+
+def spawn(argv: list[str]) -> Result:
+    """Start a program (e.g. a terminal window) and don't wait for it."""
+    argv = [str(a) for a in argv]
+    try:
+        subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return Result(127, "", f"{argv[0]} isn't installed")
+    return Result(0, "", "")
