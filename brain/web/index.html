@@ -3006,7 +3006,7 @@ function recordVoice() {
     ${canRecord ? `<div class="rec"><button class="rec-btn" id="recBtn" aria-label="Record">●</button><span class="rec-time" id="recTime">Tap to record</span></div>`
       : `<p class="hint">Record with your phone's recorder, or pick an audio file:</p>
          <input class="field" type="file" id="recFile" accept="audio/*" capture>`}
-    <p class="hint">Your NAS (or your PC) turns it into text with a local Whisper model. Nothing goes to the cloud. Anything you say you need to do becomes a task.</p>
+    <p class="hint">Your NAS (or your PC) turns it into text with a local speech model (NVIDIA Parakeet). Nothing goes to the cloud. Anything you say you need to do becomes a task.</p>
     <div class="row"><button class="btn" id="recCancel">Close</button></div>`, m => {
     $("#recCancel").onclick = () => { rec?.state === "recording" && rec.stop(); closeModal(); };
     const upload = async (blob, name) => {
@@ -3430,7 +3430,7 @@ async function speakMsg(i) {
 
 // 🎙 Live mode: talk, and the answer is read aloud, then it listens again. It hears when you stop talking
 // (about a second of quiet), so it's hands-free; tap the circle to finish early or to interrupt the answer.
-// What you say is turned into text by your own Whisper server and isn't kept.
+// What you say is turned into text by your own speech-to-text server (Parakeet) and isn't kept.
 const LIVE = { on: false };
 function liveState(text, cls = "") {
   const t = $("#liveState"), o = $("#liveOrb");

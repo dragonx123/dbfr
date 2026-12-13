@@ -974,6 +974,19 @@ class TestInstallerSettings(unittest.TestCase):
         self.assertEqual(text.count("BRAIN_CHAT_LAPTOP_URL="), 1)                       # replaced, not doubled
         self.assertIn('BRAIN_TOKEN="abc"', text)                                         # the rest is untouched
 
+    def test_voice_uses_parakeet(self):
+        import subprocess
+        src = (HERE / "nas" / "install.sh").read_text()
+        line = re.search(r'^  case "\$VOICE".*\n', src, re.M).group(0)
+        out = lambda v: subprocess.run(["sh", "-c", line + 'printf "%s" "$BRAIN_STT_URL"'], env={"PATH": os.environ["PATH"], "VOICE": v},
+                                       capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out("yes"), "http://parakeet:5092/v1")   # every update rewrites an old whisper URL
+        self.assertEqual(out("no"), "")
+        for f in ("nas/docker-compose.yml", "nas/web-host/docker-compose.yml"):
+            text = (HERE / f).read_text()
+            self.assertIn("ghcr.io/achetronic/parakeet:", text, f)
+            self.assertNotIn("speaches", text, f)
+
     def web_urls(self, host, search="yes", browser="yes"):
         import subprocess
         src = (HERE / "nas" / "install.sh").read_text()

@@ -63,7 +63,7 @@ On Windows and Linux, answers appear word by word. On phones they may arrive all
 
 ### Voice notes
 
-Turn on **Settings → Core plugins → Audio recorder**, then use the 🎙 button in the left ribbon (or the command "Start recording audio") while a note is open. When you stop, Obsidian puts the recording into the note. Shortly after, the NAS transcribes it with Whisper (locally, nothing goes to the cloud) and adds a folded **Transcript** right under the recording. Recordings dropped into the vault any other way get their own note in `inbox/`, with a summary and any to-dos you said out loud as tasks.
+Turn on **Settings → Core plugins → Audio recorder**, then use the 🎙 button in the left ribbon (or the command "Start recording audio") while a note is open. When you stop, Obsidian puts the recording into the note. Shortly after, the NAS transcribes it with NVIDIA Parakeet (locally, nothing goes to the cloud) and adds a folded **Transcript** right under the recording. Recordings dropped into the vault any other way get their own note in `inbox/`, with a summary and any to-dos you said out loud as tasks.
 
 ### History, deleted notes, memories, digest
 

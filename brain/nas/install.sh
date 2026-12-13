@@ -217,8 +217,8 @@ if true; then
   ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}   # Claude in Brain Chat: not asked; set ANTHROPIC_API_KEY in the settings file to use it
 
   if [ "${MEM_GB:-0}" -ge 6 ] 2>/dev/null; then VOICE_DEF=${BRAIN_VOICE:-yes}; else VOICE_DEF=${BRAIN_VOICE:-no}; fi
-  ask VOICE "Turn voice recordings into text on the NAS (local Whisper, about 1 GB of RAM while working)? (yes/no)" "$VOICE_DEF" BRAIN_VOICE
-  case "$VOICE" in y|Y|yes|YES|Yes) BRAIN_VOICE=yes; BRAIN_STT_URL="http://whisper:8000/v1" ;; *) BRAIN_VOICE=no; BRAIN_STT_URL="" ;; esac
+  ask VOICE "Turn voice recordings into text on the NAS (local NVIDIA Parakeet, about 2 GB of RAM while working)? (yes/no)" "$VOICE_DEF" BRAIN_VOICE
+  case "$VOICE" in y|Y|yes|YES|Yes) BRAIN_VOICE=yes; BRAIN_STT_URL="http://parakeet:5092/v1" ;; *) BRAIN_VOICE=no; BRAIN_STT_URL="" ;; esac
 
   ask WEBQ "Let Brain Chat search the web when you press 🌐? (private search engine on the NAS, about 150 MB of RAM) (yes/no)" "${BRAIN_WEB_SEARCH:-yes}" BRAIN_WEB_SEARCH
   case "$WEBQ" in y|Y|yes|YES|Yes) BRAIN_WEB_SEARCH=yes; BRAIN_SEARCH_URL="http://searxng:8080" ;; *) BRAIN_WEB_SEARCH=no; BRAIN_SEARCH_URL="" ;; esac

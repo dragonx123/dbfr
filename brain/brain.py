@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.26.0"
+VERSION = "0.27.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -85,9 +85,9 @@ UPDATE_BRANCH = os.environ.get("BRAIN_UPDATE_BRANCH", "main").strip()
 UPDATE_TIME = os.environ.get("BRAIN_UPDATE_TIME", "04:15")
 UPDATE_API = os.environ.get("BRAIN_UPDATE_API", "https://api.github.com").rstrip("/")
 UPDATE_DOWNLOAD = os.environ.get("BRAIN_UPDATE_DOWNLOAD", "https://codeload.github.com").rstrip("/")
-STT_URL = os.environ.get("BRAIN_STT_URL", "").rstrip("/")        # OpenAI-compatible speech-to-text, e.g. http://whisper:8000/v1
+STT_URL = os.environ.get("BRAIN_STT_URL", "").rstrip("/")        # OpenAI-compatible speech-to-text, e.g. http://parakeet:5092/v1
 STT_PC_URL = os.environ.get("BRAIN_STT_PC_URL", "").rstrip("/")  # optional, faster: one on the PC's graphics card
-STT_MODEL = os.environ.get("BRAIN_STT_MODEL", "Systran/faster-whisper-small")
+STT_MODEL = os.environ.get("BRAIN_STT_MODEL", "parakeet-tdt-0.6b-v3")
 DIGEST_DAY = os.environ.get("BRAIN_DIGEST_DAY", "sunday").lower()
 DIGEST_TIME = os.environ.get("BRAIN_DIGEST_TIME", "18:00")
 VISION_MODEL = os.environ.get("BRAIN_VISION_MODEL", "").strip()
@@ -4167,11 +4167,11 @@ def stt_backends() -> list[str]:
 
 
 def transcribe(p: Path) -> str:
-    """Speech to text with a local Whisper server (OpenAI-compatible /audio/transcriptions)."""
+    """Speech to text with a local server, NVIDIA Parakeet by default (OpenAI-compatible /audio/transcriptions)."""
     return transcribe_bytes(p.read_bytes(), p.name)
 
 
-# What Whisper often "hears" in a quiet or noisy clip: treated as nothing said (Live mode).
+# What speech models (Whisper especially) often "hear" in a quiet or noisy clip: treated as nothing said (Live mode).
 WHISPER_GHOSTS = {"", "you", "thank you", "thanks for watching", "thank you for watching", "bye", "okay", "so",
                   "please subscribe", "subtitles by the amara.org community"}
 
@@ -4195,7 +4195,7 @@ def transcribe_bytes(data: bytes, name: str, timeout: float = 900) -> str:
                     return (json.loads(r.read()).get("text") or "").strip()
             except urllib.error.HTTPError as e:
                 last = e
-                if e.code == 404 and attempt == 1:  # model not downloaded yet: ask the server to fetch it, once
+                if e.code == 404 and attempt == 1:  # (speaches/Whisper servers) model not downloaded yet: ask the server to fetch it, once
                     try:
                         urllib.request.urlopen(urllib.request.Request(f"{base}/models/{STT_MODEL}", b"", method="POST"), timeout=1800).read()
                         continue
@@ -6134,7 +6134,7 @@ def doctor() -> list[dict]:
         failed = hdb().execute("SELECT COUNT(*) FROM audio WHERE status='error'").fetchone()[0]
         add("Voice notes", "ok" if ok_any else "warn", ("speech-to-text reachable" if ok_any else "speech-to-text server not reachable") +
             (f" · {failed} recording(s) failed" if failed else ""),
-            "" if ok_any else "Is the brain-whisper container running? sudo docker ps")
+            "" if ok_any else "Is the brain-parakeet container running? sudo docker ps")
     else:
         add("Voice notes", "warn", "off", "Re-run install.sh and turn on voice notes to transcribe recordings.")
     if TTS_URL:
