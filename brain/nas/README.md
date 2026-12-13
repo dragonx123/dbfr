@@ -341,6 +341,8 @@ On each phone:
 
 Give a task a date **and a time** to be reminded: `- [ ] Call the vet 📅 2026-12-05 ⏰ 14:30`, or use the ⏰ box when adding a task, or tell Brain Chat "remind me tomorrow at 2 pm to call the vet". Every morning (08:00 by default, `BRAIN_BRIEFING_TIME`, or `off`) you get a briefing: what's due today, anything overdue, and how many notes wait in your inbox. Tasks from 🔒 private notes only say "a task in a private note".
 
+**🌪️ Severe weather warnings (US):** every 2 minutes the NAS asks the National Weather Service for alerts at your home (set in 🔌 Connections). A tornado warning or tornado emergency is sent at top priority; a tornado watch, severe thunderstorm warning or flash flood warning at high priority. Each is sent once, with an all clear when it ends. While one is on, a red banner shows at the top of the web app (tap it for what to do), and you can ask Brain Chat "any weather warnings?". Turn it off with `BRAIN_WEATHER_ALERTS="off"`. In ntfy, let the brain's topic override Do Not Disturb so a warning at night wakes you. Your phone's own emergency alerts are still the fastest and loudest; keep them on.
+
 ## Web search in Brain Chat
 
 Turn on **web search** in the installer. It starts SearXNG on the NAS: a private search engine with no account or tracking. In Brain Chat, press **🌐** to let the AI look things up (news, people, prices, "who is this character?"). It cites the links it used. With 🌐 off, answers come only from your notes. The AI writes the search words; your notes themselves are never sent anywhere.
