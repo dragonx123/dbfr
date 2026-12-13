@@ -70,3 +70,17 @@ jobs:
             gh release edit brain-android --notes "$notes"
           fi
           gh release upload brain-android Brain.apk --clobber
+
+      - name: Publish a test build (branches, before the signing key is set up)
+        if: github.ref != 'refs/heads/main' && env.SIGNED != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .
+        run: |
+          notes="Test build $BRAIN_APP_VERSION from a work branch, signed with a throwaway key. Uninstall it before installing the real Brain for Android release."
+          if ! gh release view brain-android-test >/dev/null 2>&1; then
+            gh release create brain-android-test --prerelease --latest=false --target "$GITHUB_SHA" --title "Brain for Android (test build)" --notes "$notes"
+          else
+            gh release edit brain-android-test --notes "$notes"
+          fi
+          gh release upload brain-android-test Brain.apk --clobber
