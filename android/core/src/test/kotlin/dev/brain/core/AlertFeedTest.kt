@@ -1,0 +1,32 @@
+package dev.brain.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AlertFeedTest {
+    @Test fun firstAskLearnsNowThenWaits() {
+        assertEquals("https://b.example:8443/api/alerts/events", AlertFeed.url("https://b.example:8443/", null, 50))
+        assertEquals("https://b.example:8443/api/alerts/events?after=7&wait=50", AlertFeed.url("https://b.example:8443/", 7, 50))
+    }
+
+    @Test fun readsEvents() {
+        val p = AlertFeed.parse("""{"seq": 9, "events": [
+            {"seq": 8, "title": "🌪️ TORNADO WARNING", "message": "Jefferson, AL\nuntil Mon 00:15\n\nTAKE COVER NOW!", "priority": 5},
+            {"seq": 9, "title": "✅ Tornado Warning ended", "message": "over", "priority": 3}]}""")
+        assertEquals(9L, p.seq)
+        assertEquals(2, p.events.size)
+        assertEquals("🌪️ TORNADO WARNING", p.events[0].title)
+        assertTrue(p.events[0].message.contains("TAKE COVER NOW!"))
+        assertEquals(AlertFeed.WARNING, AlertFeed.channel(p.events[0].priority))
+        assertEquals(AlertFeed.CLEAR, AlertFeed.channel(p.events[1].priority))
+        assertEquals(AlertFeed.WATCH, AlertFeed.channel(4))
+    }
+
+    @Test fun oddAnswersDontCrash() {
+        val p = AlertFeed.parse("""{"seq": 3, "events": [{"title": "x"}, "junk", {"seq": 3}]}""")
+        assertEquals(3L, p.seq)
+        assertEquals(listOf("x", "Weather alert"), p.events.map { it.title })   // never an empty title
+        assertEquals(0, AlertFeed.parse("""{"seq": 1}""").events.size)
+    }
+}

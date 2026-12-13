@@ -2115,6 +2115,41 @@ class TestWeatherAlerts(VaultTest):
         self.assertIn('api("GET", "alerts")', page)
 
 
+class TestAlertEvents(VaultTest):
+    """What the Android app listens to: the same once-each messages ntfy gets, even without ntfy."""
+    def test_events_without_ntfy_and_waiting(self):
+        b = load_brain(self.vault, BRAIN_ALERTS_URL=AI_URL)
+        c = b.load_conn(); c["location"] = {"name": "Leeds", "lat": 33.5, "lon": -86.5}; b.save_conn(c)
+        ALERT_FEED.clear(); NTFY_LOG.clear()
+        first = b.web_api("GET", "alerts/events", {}, {})
+        self.assertEqual(first["events"], [])                  # a new listener starts from now
+        seq = first["seq"]
+        t0 = time.time()
+        r = b.web_api("GET", "alerts/events", {"after": [str(seq)], "wait": ["1"]}, {})
+        self.assertGreaterEqual(time.time() - t0, 0.9)          # nothing new: it waits, then answers empty
+        self.assertEqual(r["events"], []); self.assertEqual(r["seq"], seq)
+        ALERT_FEED[:] = [nws_alert("w1", "Tornado Warning")]
+        got = {}
+        th = threading.Thread(target=lambda: got.update(b.web_api("GET", "alerts/events", {"after": [str(seq)], "wait": ["20"]}, {})))
+        th.start(); time.sleep(0.3)
+        t0 = time.time(); b.alerts_scan(min_gap=0); th.join(5)
+        self.assertLess(time.time() - t0, 3)                    # answered as soon as the warning came in
+        self.assertEqual(NTFY_LOG, [])                          # no ntfy set up: nothing sent there
+        ev = got["events"]
+        self.assertEqual(len(ev), 1)
+        self.assertIn("TORNADO WARNING", ev[0]["title"]); self.assertEqual(ev[0]["priority"], 5)
+        self.assertIn("TAKE COVER NOW", ev[0]["message"]); self.assertEqual(ev[0]["seq"], got["seq"])
+        b.alerts_scan(min_gap=0)
+        self.assertEqual(b.web_api("GET", "alerts/events", {"after": [str(got["seq"])]}, {})["events"], [])
+        ALERT_FEED.clear(); b.alerts_scan(min_gap=0)
+        ev = b.web_api("GET", "alerts/events", {"after": [str(got["seq"])]}, {})["events"]
+        self.assertIn("ended", ev[0]["title"]); self.assertEqual(ev[0]["priority"], 3)
+        self.assertEqual(b.web_api("GET", "alerts/events", {"after": ["999"]}, {})["events"], [])   # bad numbers are fine
+        self.assertEqual(b.web_api("GET", "alerts/events", {"after": ["x"], "wait": ["9999"]}, {})["events"], [])
+        page = (Path(b.__file__).parent / "web" / "index.html").read_text()
+        self.assertIn("BrainAndroid.setToken", page)
+
+
 class TestScanPage(unittest.TestCase):
     def test_page_has_scan_view(self):
         page = (HERE / "web/index.html").read_text()

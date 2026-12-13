@@ -1376,6 +1376,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return {"path": rel(save_chat(body.get("messages", []), body.get("title")))}
     if route == "connections" and method == "GET" and "path" in q:   # a note's links (not 🔌 Connections)
         return connections(arg("path", ""))
+    if route == "alerts/events" and method == "GET":   # 🌪️ the Brain Android app listens here
+        return alert_events(arg("after", ""), arg("wait", "0"))
     if route == "alerts" and method == "GET":   # 🌪️ the web app's warning banner
         return {"on": WEATHER_ALERTS and bool(load_conn()["location"]), "alerts": active_alerts()}
     if route == "watches" and method == "GET":
@@ -4734,6 +4736,8 @@ ALERT_LEVELS = {"Tornado Emergency": 5, "Tornado Warning": 5, "Extreme Wind Warn
                 "Tornado Watch": 4, "Severe Thunderstorm Warning": 4, "Flash Flood Warning": 4,
                 "Hurricane Warning": 4, "Blizzard Warning": 4, "Ice Storm Warning": 4}
 _alert_lock = threading.Lock()
+_alert_news = threading.Condition()   # wakes the Brain Android app's waiting request (alerts/events)
+ALERT_EVENTS_KEEP = 30
 
 
 def _alert_state() -> dict:
@@ -4742,7 +4746,42 @@ def _alert_state() -> dict:
     except (OSError, ValueError):
         st = {}
     st.setdefault("checked", 0); st.setdefault("active", []); st.setdefault("pushed", []); st.setdefault("error", "")
+    st.setdefault("events", []); st.setdefault("seq", 0)
     return st
+
+
+def _alert_event(st: dict, title: str, message: str, tags: list, priority: int) -> None:
+    """One message about an alert: to ntfy if it's set up, and to the Brain Android app (alerts/events)."""
+    if ntfy_ready():
+        try:
+            notify(title, message, tags, priority)
+        except Exception as e:   # ntfy down: the Android app still gets it
+            print(f"[brain] weather alert not sent to ntfy: {e}", file=sys.stderr, flush=True)
+    st["seq"] += 1
+    st["events"] = (st["events"] + [{"seq": st["seq"], "title": title, "message": message, "priority": priority,
+                                      "time": now().isoformat(timespec="minutes")}])[-ALERT_EVENTS_KEEP:]
+
+
+def alert_events(after: str = "", wait: str = "0") -> dict:
+    """Messages after `after` (a seq). With wait, hold the request up to that many seconds (max 55) until one comes.
+    Without a usable `after`, a new listener just learns where 'now' is."""
+    try:
+        after_n = int(after)
+    except (TypeError, ValueError):
+        return {"seq": _alert_state()["seq"], "events": []}
+    try:
+        secs = max(0.0, min(55.0, float(wait)))
+    except (TypeError, ValueError):
+        secs = 0.0
+    end = time.time() + secs
+    with _alert_news:
+        while True:
+            st = _alert_state()
+            new = [e for e in st["events"] if e["seq"] > after_n]
+            left = end - time.time()
+            if new or left <= 0:
+                return {"seq": st["seq"], "events": new}
+            _alert_news.wait(left)
 
 
 def _save_alert_state(st: dict) -> None:
@@ -4820,23 +4859,23 @@ def alerts_scan(min_gap: int = ALERT_EVERY) -> None:
             if group and not (a["urgent"] and a["label"] != group["label"] and a["label"] == "Tornado Emergency"):
                 group["ids"] = sorted(set(group["ids"]) | chain)
                 continue
-            if ntfy_ready():
-                title = ("🌪️ " + a["label"].upper()) if a["urgent"] else ("⚠️ " + a["label"])
-                body = "\n\n".join(x for x in (f"{a['area']}" + (f"\nuntil {a['until']}" if a["until"] else ""),
-                                                a["instruction"], a["description"]) if x)
-                notify(title, body, ["warning"], a["level"])
+            title = ("🌪️ " + a["label"].upper()) if a["urgent"] else ("⚠️ " + a["label"])
+            body = "\n\n".join(x for x in (f"{a['area']}" + (f"\nuntil {a['until']}" if a["until"] else ""),
+                                            a["instruction"], a["description"]) if x)
+            _alert_event(st, title, body, ["warning"], a["level"])
             if group:
                 group.update(ids=sorted(set(group["ids"]) | chain), label=a["label"])
             else:
                 st["pushed"].append({"ids": sorted(chain), "label": a["label"], "area": a["area"]})
         for g in list(st["pushed"]):
             if not set(g["ids"]) & live_ids:
-                if ntfy_ready():
-                    notify(f"✅ {g['label']} ended", f"{g['area']}: the {g['label']} has ended or expired. "
-                                                    "Keep an eye out in case more storms come.", ["white_check_mark"], 3)
+                _alert_event(st, f"✅ {g['label']} ended", f"{g['area']}: the {g['label']} has ended or expired. "
+                                                          "Keep an eye out in case more storms come.", ["white_check_mark"], 3)
                 st["pushed"].remove(g)
         st["active"] = [{k: v for k, v in a.items() if k != "refs"} for a in alerts]
         _save_alert_state(st)
+    with _alert_news:
+        _alert_news.notify_all()
 
 
 def active_alerts() -> list[dict]:
