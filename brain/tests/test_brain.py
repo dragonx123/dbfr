@@ -67,6 +67,13 @@ class FakeAI(BaseHTTPRequestHandler):
         if self.path.startswith("/v1/search?"):  # Open-Meteo geocoding
             return self._json(200, {"results": [{"name": "Leeds", "admin1": "England", "country": "United Kingdom",
                                                  "latitude": 53.79648, "longitude": -1.54785}]})
+        if self.path.startswith("/alerts/active?"):   # National Weather Service alerts
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            ALERT_LOG.append({"point": q.get("point", [""])[0], "accept": self.headers.get("Accept"),
+                              "agent": self.headers.get("User-Agent")})
+            if ALERT_FEED and ALERT_FEED[0] == "down":
+                return self._json(503, {"title": "Service Unavailable"})
+            return self._json(200, {"type": "FeatureCollection", "features": [{"properties": f} for f in ALERT_FEED]})
         if self.path.startswith("/v1/forecast?"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             LIVE_LOG.append(q)
@@ -259,6 +266,8 @@ BROWSE_LOG: list[dict] = []
 LIVE_LOG: list = []
 SHOP = {"html": ""}   # a shop page the watch tests change between checks
 NTFY_LOG: list[dict] = []
+ALERT_LOG: list[dict] = []
+ALERT_FEED: list = []   # NWS alert properties the fake serves ("down" = 503)
 AI_SERVER, AI_URL = start_server(FakeAI)
 
 # ------------------------------------------------------------------ fake Anthropic Messages API (streams like the real one)
@@ -2007,6 +2016,103 @@ class TestConnections(VaultTest):
         CHAT_LOG.clear()
         list(b.chat_stream([{"role": "user", "content": "weather?"}], "auto"))
         self.assertIn("get_weather", [t["function"]["name"] for t in CHAT_LOG[-1]["tools"]])
+
+
+def nws_alert(aid, event, area="Leeds County", refs=(), threat="", expires="2026-12-14T02:30:00-06:00"):
+    return {"id": aid, "event": event, "headline": f"{event} issued for {area}", "areaDesc": area,
+            "severity": "Extreme" if "Warning" in event else "Severe", "messageType": "Update" if refs else "Alert",
+            "effective": "2026-12-13T23:00:00-06:00", "expires": expires, "ends": None,
+            "description": "At 11:05 PM, a confirmed tornado was located near Leeds, moving northeast at 40 mph.",
+            "instruction": "TAKE COVER NOW! Move to a basement or an interior room on the lowest floor.",
+            "references": [{"identifier": r} for r in refs],
+            "parameters": {"tornadoDamageThreat": [threat]} if threat else {}}
+
+
+class TestWeatherAlerts(VaultTest):
+    def wx(self, **env):
+        b = load_brain(self.vault, BRAIN_ALERTS_URL=AI_URL, BRAIN_NTFY_URL=AI_URL, BRAIN_NTFY_TOPIC="brain-abc",
+                       BRAIN_PUBLIC_URL="https://codex.example.ts.net:8443", BRAIN_WEATHER_URL=AI_URL,
+                       BRAIN_GEOCODE_URL=AI_URL, **env)
+        c = b.load_conn(); c["location"] = {"name": "Leeds", "lat": 33.5432, "lon": -86.5512}; b.save_conn(c)
+        NTFY_LOG.clear(); ALERT_LOG.clear(); ALERT_FEED.clear()
+        return b
+
+    def test_tornado_warning_is_pushed_once_then_all_clear(self):
+        b = self.wx()
+        b.alerts_scan(min_gap=0)
+        self.assertEqual(ALERT_LOG[-1]["point"], "33.5432,-86.5512")
+        self.assertIn("geo+json", ALERT_LOG[-1]["accept"])
+        self.assertNotIn("@", ALERT_LOG[-1]["agent"])          # no personal contact details sent to the NWS
+        self.assertEqual(NTFY_LOG, [])                         # nothing active, nothing sent
+        ALERT_FEED.append(nws_alert("w1", "Tornado Warning"))
+        b.alerts_scan(min_gap=0)
+        self.assertEqual(len(NTFY_LOG), 1)
+        m = NTFY_LOG[0]
+        self.assertEqual(m["priority"], 5)
+        self.assertIn("TORNADO WARNING", m["title"])
+        self.assertIn("TAKE COVER NOW", m["message"]); self.assertIn("Leeds County", m["message"])
+        self.assertIn("until Mon 02:30", m["message"])
+        b.alerts_scan(min_gap=0)
+        self.assertEqual(len(NTFY_LOG), 1)                     # the same warning is never sent twice
+        ALERT_FEED[:] = [nws_alert("w2", "Tornado Warning", refs=("w1",))]
+        b.alerts_scan(min_gap=0)
+        self.assertEqual(len(NTFY_LOG), 1)                     # an update of it isn't either
+        self.assertEqual([a["event"] for a in b.active_alerts()], ["Tornado Warning"])
+        ALERT_FEED[:] = ["down"]
+        with self.assertRaises(Exception):                     # logged by the housekeeping loop
+            b.alerts_scan(min_gap=0)
+        self.assertIn("503", b._alert_state()["error"])
+        self.assertEqual(len(NTFY_LOG), 1)                     # the NWS being down is not an all clear
+        self.assertEqual(len(b.active_alerts()), 1)
+        ALERT_FEED.clear()
+        b.alerts_scan(min_gap=0)
+        self.assertEqual(len(NTFY_LOG), 2)
+        self.assertIn("ended", NTFY_LOG[1]["title"]); self.assertEqual(NTFY_LOG[1]["priority"], 3)
+        self.assertEqual(b.active_alerts(), [])
+
+    def test_emergency_watch_and_minor_alerts(self):
+        b = self.wx()
+        ALERT_FEED[:] = [nws_alert("e1", "Tornado Warning", threat="CATASTROPHIC"),
+                         nws_alert("t1", "Tornado Watch"), nws_alert("a1", "Wind Advisory")]
+        b.alerts_scan(min_gap=0)
+        by = {m["title"]: m for m in NTFY_LOG}
+        self.assertEqual(len(NTFY_LOG), 2)                     # an advisory shows in the app but doesn't buzz the phone
+        emer = [m for t, m in by.items() if "TORNADO EMERGENCY" in t]
+        self.assertTrue(emer); self.assertEqual(emer[0]["priority"], 5)
+        watch = [m for t, m in by.items() if "Tornado Watch" in t]
+        self.assertTrue(watch); self.assertEqual(watch[0]["priority"], 4)
+        self.assertEqual({a["event"] for a in b.active_alerts()}, {"Tornado Warning", "Tornado Watch", "Wind Advisory"})
+        self.assertTrue(b.active_alerts()[0]["urgent"])        # the most dangerous first
+        ALERT_FEED[:] = [nws_alert("t1", "Tornado Watch"), nws_alert("a1", "Wind Advisory")]
+        b.alerts_scan(min_gap=0)
+        self.assertIn("ended", NTFY_LOG[-1]["title"]); self.assertEqual(len(NTFY_LOG), 3)   # only pushed ones get an all clear
+
+    def test_throttle_off_switch_and_no_home(self):
+        b = self.wx()
+        b.alerts_scan(min_gap=0); b.alerts_scan()
+        self.assertEqual(len(ALERT_LOG), 1)                    # checks every 2 minutes, not every 20 s
+        c = b.load_conn(); c["location"] = None; b.save_conn(c)
+        b.alerts_scan(min_gap=0)
+        self.assertEqual(len(ALERT_LOG), 1)
+        b = self.wx(BRAIN_WEATHER_ALERTS="off")
+        b.alerts_scan(min_gap=0)
+        self.assertEqual(ALERT_LOG, [])
+        self.assertNotIn("weather_alerts", {t["name"] for t in b.chat_tools()})
+
+    def test_chat_tool_and_web_route(self):
+        b = self.wx()
+        self.assertIn("weather_alerts", {t["name"] for t in b.chat_tools()})
+        self.assertIn("No weather warnings", b.run_live_tool("weather_alerts", {}))
+        ALERT_FEED[:] = [nws_alert("w1", "Tornado Warning")]
+        t = b.run_live_tool("weather_alerts", {})
+        self.assertIn("Tornado Warning", t); self.assertIn("TAKE COVER NOW", t); self.assertIn("confirmed tornado", t)
+        b.alerts_scan(min_gap=0)
+        r = b.web_api("GET", "alerts", {}, {})
+        self.assertEqual(r["alerts"][0]["event"], "Tornado Warning")
+        self.assertTrue(r["alerts"][0]["urgent"]); self.assertEqual(r["alerts"][0]["until"], "Mon 02:30")
+        self.assertTrue(r["on"])
+        page = (Path(b.__file__).parent / "web" / "index.html").read_text()
+        self.assertIn('api("GET", "alerts")', page)
 
 
 class TestScanPage(unittest.TestCase):

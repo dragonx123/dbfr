@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.25.0"
+VERSION = "0.26.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -102,6 +102,8 @@ CHATS_DIR = Path(os.environ.get("BRAIN_CHATS_DIR", VAULT / ".brain" / "chats")).
 # Live data for Brain Chat (🔌 Connections). Free services that need no key; overridable for testing.
 WEATHER_URL = os.environ.get("BRAIN_WEATHER_URL", "https://api.open-meteo.com").rstrip("/")
 GEOCODE_URL = os.environ.get("BRAIN_GEOCODE_URL", "https://geocoding-api.open-meteo.com").rstrip("/")
+ALERTS_URL = os.environ.get("BRAIN_ALERTS_URL", "https://api.weather.gov").rstrip("/")   # 🌪️ US National Weather Service
+WEATHER_ALERTS = os.environ.get("BRAIN_WEATHER_ALERTS", "on").strip().lower() not in ("0", "off", "no", "false", "none")
 WIKI_URL = os.environ.get("BRAIN_WIKI_URL", "https://{lang}.wikipedia.org").rstrip("/")
 JIKAN_URL = os.environ.get("BRAIN_JIKAN_URL", "https://api.jikan.moe").rstrip("/")
 DICT_URL = os.environ.get("BRAIN_DICT_URL", "https://api.dictionaryapi.dev").rstrip("/")
@@ -1374,6 +1376,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return {"path": rel(save_chat(body.get("messages", []), body.get("title")))}
     if route == "connections" and method == "GET" and "path" in q:   # a note's links (not 🔌 Connections)
         return connections(arg("path", ""))
+    if route == "alerts" and method == "GET":   # 🌪️ the web app's warning banner
+        return {"on": WEATHER_ALERTS and bool(load_conn()["location"]), "alerts": active_alerts()}
     if route == "watches" and method == "GET":
         return {"watches": public_watches(), "phone": ntfy_ready()}
     if route == "watches" and method == "POST":
@@ -4598,6 +4602,7 @@ def housekeeping_worker(interval: int = 20) -> None:
                 run("briefing", send_briefing)
         run("voice", lambda: voice_scan(log))
         run("watch", watch_scan)
+        run("weather_alerts", alerts_scan)
         last = last_job("backup")
         if _due(BACKUP_TIME, last[0] if last else None, 20):
             run("backup", lambda: log(f"backup saved: {do_backup()}"))
@@ -4718,6 +4723,141 @@ def weather(place: str = "", days: int = 1) -> str:
                      f"rain chance {g('precipitation_probability_max')}%, sunrise {str(g('sunrise'))[-5:]}, sunset {str(g('sunset'))[-5:]}"
                      + _uv_clouds(g("uv_index_max"), g("cloud_cover_mean"), "UV max"))
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 🌪️ severe weather alerts (US National Weather Service)
+
+ALERT_STATE = VAULT / ".brain" / "weather_alerts.json"
+ALERT_EVERY = 120   # seconds between checks: tornado warnings often last only 30-45 minutes
+# How loud each kind is on the phone (ntfy priority). Anything else shows in the app but doesn't buzz.
+ALERT_LEVELS = {"Tornado Emergency": 5, "Tornado Warning": 5, "Extreme Wind Warning": 5, "Flash Flood Emergency": 5,
+                "Tornado Watch": 4, "Severe Thunderstorm Warning": 4, "Flash Flood Warning": 4,
+                "Hurricane Warning": 4, "Blizzard Warning": 4, "Ice Storm Warning": 4}
+_alert_lock = threading.Lock()
+
+
+def _alert_state() -> dict:
+    try:
+        st = json.loads(ALERT_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {}
+    st.setdefault("checked", 0); st.setdefault("active", []); st.setdefault("pushed", []); st.setdefault("error", "")
+    return st
+
+
+def _save_alert_state(st: dict) -> None:
+    ALERT_STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ALERT_STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, indent=1), encoding="utf-8")
+    tmp.replace(ALERT_STATE)
+
+
+def _until(iso: str) -> str:
+    """'Mon 02:30', in the alert's own (local) time."""
+    try:
+        return dt.datetime.fromisoformat(iso).strftime("%a %H:%M")
+    except (TypeError, ValueError):
+        return ""
+
+
+def fetch_alerts(lat, lon) -> list[dict]:
+    """Active NWS alerts for a point, most dangerous first. Raises if the NWS can't be reached."""
+    url = ALERTS_URL + "/alerts/active?" + urllib.parse.urlencode({"point": f"{float(lat):.4f},{float(lon):.4f}"})
+    try:
+        d = get_json(url, headers={"Accept": "application/geo+json"}, timeout=15)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):
+            raise ValueError("the National Weather Service only covers the US, and your home isn't in it") from None
+        raise
+    out = []
+    for f in d.get("features") or []:
+        p = f.get("properties") or {}
+        if not p.get("id") or p.get("messageType") == "Cancel":
+            continue
+        event = str(p.get("event") or "Weather alert")
+        threat = " ".join((p.get("parameters") or {}).get("tornadoDamageThreat") or []).upper()
+        label = "Tornado Emergency" if event == "Tornado Warning" and "CATASTROPHIC" in threat else event
+        if label == "Tornado Warning" and "CONSIDERABLE" in threat:
+            label = "Tornado Warning (particularly dangerous)"
+        out.append({"id": p["id"], "event": event, "label": label, "level": ALERT_LEVELS.get(label, ALERT_LEVELS.get(event, 0)),
+                    "headline": str(p.get("headline") or event), "area": str(p.get("areaDesc") or ""),
+                    "until": _until(p.get("ends") or p.get("expires")),
+                    "instruction": str(p.get("instruction") or "").strip(), "description": str(p.get("description") or "").strip(),
+                    "refs": [r.get("identifier") for r in p.get("references") or [] if r.get("identifier")]})
+    out.sort(key=lambda a: -a["level"])
+    for a in out:
+        a["urgent"] = a["level"] >= 5
+    return out
+
+
+def alerts_scan(min_gap: int = ALERT_EVERY) -> None:
+    """Check the NWS for your home and push new warnings to your phone (once each), then an all clear."""
+    if not WEATHER_ALERTS:
+        return
+    c = load_conn()
+    if not c["live"] or not c["location"]:
+        return
+    with _alert_lock:
+        st = _alert_state()
+        if time.time() - st["checked"] < min_gap:
+            return
+        st["checked"] = time.time()
+        _save_alert_state(st)
+        try:
+            alerts = fetch_alerts(c["location"]["lat"], c["location"]["lon"])
+        except Exception as e:
+            st["error"] = str(e)
+            _save_alert_state(st)
+            raise
+        st["error"] = ""
+        live_ids = set()
+        for a in alerts:
+            chain = {a["id"], *a["refs"]}
+            live_ids |= chain
+            if not a["level"]:
+                continue
+            group = next((g for g in st["pushed"] if chain & set(g["ids"])), None)
+            if group and not (a["urgent"] and a["label"] != group["label"] and a["label"] == "Tornado Emergency"):
+                group["ids"] = sorted(set(group["ids"]) | chain)
+                continue
+            if ntfy_ready():
+                title = ("🌪️ " + a["label"].upper()) if a["urgent"] else ("⚠️ " + a["label"])
+                body = "\n\n".join(x for x in (f"{a['area']}" + (f"\nuntil {a['until']}" if a["until"] else ""),
+                                                a["instruction"], a["description"]) if x)
+                notify(title, body, ["warning"], a["level"])
+            if group:
+                group.update(ids=sorted(set(group["ids"]) | chain), label=a["label"])
+            else:
+                st["pushed"].append({"ids": sorted(chain), "label": a["label"], "area": a["area"]})
+        for g in list(st["pushed"]):
+            if not set(g["ids"]) & live_ids:
+                if ntfy_ready():
+                    notify(f"✅ {g['label']} ended", f"{g['area']}: the {g['label']} has ended or expired. "
+                                                    "Keep an eye out in case more storms come.", ["white_check_mark"], 3)
+                st["pushed"].remove(g)
+        st["active"] = [{k: v for k, v in a.items() if k != "refs"} for a in alerts]
+        _save_alert_state(st)
+
+
+def active_alerts() -> list[dict]:
+    """What the last check found (the web app's banner), most dangerous first."""
+    return _alert_state()["active"] if WEATHER_ALERTS else []
+
+
+def weather_alerts_text(place: str = "") -> str:
+    c = load_conn()
+    loc = geocode(place) if place.strip() else c["location"]
+    if not loc:
+        return "No home location set. Ask the user for their town, or set it in 🔌 Connections."
+    alerts = fetch_alerts(loc["lat"], loc["lon"])
+    if not alerts:
+        return f"No weather warnings or watches for {loc['name']} right now (US National Weather Service)."
+    out = [f"Active alerts for {loc['name']} (US National Weather Service):"]
+    for a in alerts:
+        out.append(f"\n{a['label']}: {a['area']}" + (f", until {a['until']}" if a["until"] else "") + f"\n{a['headline']}"
+                   + (f"\nWhat to do: {a['instruction']}" if a["instruction"] else "")
+                   + (f"\nDetails: {a['description'][:800]}" if a["description"] else ""))
+    return "\n".join(out)
 
 
 def weather_line() -> str:
@@ -5344,6 +5484,11 @@ def live_tools() -> list[dict]:
                                                + ("" if c["location"] else " (not set yet: ask the user for a place)") + ".",
          "inputSchema": {"type": "object", "properties": {"place": {"type": "string", "description": "City, optional"},
                                                            "days": {"type": "integer", "description": "1-7, default 1"}}}},
+        *([{"name": "weather_alerts", "description": "Severe weather warnings and watches right now (tornado, severe thunderstorm, "
+                                                 "flood...) from the US National Weather Service, with what to do. Leave place "
+                                                 "empty for the user's home.",
+             "inputSchema": {"type": "object", "properties": {"place": {"type": "string", "description": "US town, optional"}}}}]
+          if WEATHER_ALERTS else []),
         {"name": "exchange_rate", "description": "Today's currency exchange rates, e.g. from USD to EUR,GBP.",
          "inputSchema": {"type": "object", "properties": {"base": {"type": "string", "description": "3-letter code, e.g. USD"},
                                                            "to": {"type": "string", "description": "one or more codes, comma separated"},
@@ -5391,6 +5536,8 @@ def live_tools() -> list[dict]:
 
 def run_live_tool(name: str, a: dict) -> str:
     try:
+        if name == "weather_alerts":
+            return weather_alerts_text(str(a.get("place") or ""))
         if name == "get_weather":
             return weather(str(a.get("place") or ""), int(a.get("days") or 1))
         if name == "exchange_rate":
@@ -5868,6 +6015,12 @@ def doctor() -> list[dict]:
             "" if lc["location"] else "Set your home in 🔌 Connections for weather and the briefing.")
     else:
         add("Live data", "ok", "off (turn it on in 🔌 Connections)")
+    if WEATHER_ALERTS and lc["live"] and lc["location"]:
+        ast = _alert_state()
+        add("Weather alerts", "warn" if ast["error"] else "ok",
+            f"can't check: {ast['error']}" if ast["error"] else
+            "tornado and storm warnings for your home, checked every 2 minutes"
+            + (", sent to your phone" if ntfy_ready() else " (shown in the app; turn on phone reminders to get them on your phone)"))
     if SEARCH_URL:
         try:
             web_search("test", 1)

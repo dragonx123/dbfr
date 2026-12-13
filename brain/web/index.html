@@ -481,6 +481,13 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
 .imp-list { font-size: 13px; color: var(--muted); max-height: 220px; overflow-y: auto; background: var(--panel-2); border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
 .bar { height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; margin: 10px 0; }
 .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+#wxAlert { position: sticky; top: 0; z-index: 60; background: #c77700; color: #fff; padding: 8px 14px; font-size: 15px; }
+#wxAlert.urgent { background: #b3261e; }
+#wxAlert .wx-head { all: unset; cursor: pointer; display: block; width: 100%; }
+#wxAlert .wx-head span { opacity: .85; font-size: 13px; }
+#wxAlert .wx-more { display: none; max-height: 45vh; overflow: auto; }
+#wxAlert.open .wx-more { display: block; }
+#wxAlert .wx-more p { margin: 6px 0 0; }
 </style>
 <script>
 /* Appearance, applied before the page draws: theme (system / light / dark / black) and accent colour. */
@@ -3777,6 +3784,7 @@ async function start() {
     S.info = await api("GET", "info");
     shell(); await loadNotes(); route();
     S.ready = true;
+    pollAlerts();
     // opened from the phone's share menu (installed app): ?title=…&text=…&url=…
     const sp = new URLSearchParams(location.search);
     // home-screen shortcuts (long-press the app icon): ?go=capture | task | chat | voice
@@ -3816,6 +3824,25 @@ async function takeAndroidShare() {
   }
 }
 window.addEventListener("brainshare", () => { if (S.ready) takeAndroidShare(); });
+// 🌪️ Severe weather: the NAS checks the National Weather Service every 2 minutes; a red banner while a warning is on.
+async function pollAlerts() {
+  if (!S.ready || document.hidden) return;
+  let r; try { r = await api("GET", "alerts"); } catch { return; }
+  let bar = document.getElementById("wxAlert");
+  const list = (r.alerts || []).filter(a => a.level > 0);
+  if (!list.length) { if (bar) bar.remove(); document.body.classList.remove("has-wx"); return; }
+  if (!bar) { bar = document.createElement("div"); bar.id = "wxAlert"; bar.setAttribute("role", "alert"); document.body.prepend(bar); }
+  const top = list[0];
+  bar.className = top.urgent ? "urgent" : "";
+  bar.innerHTML = `<button type="button" class="wx-head">${top.urgent ? "🌪️" : "⚠️"} <b>${esc(top.label)}</b>${top.until ? " · until " + esc(top.until) : ""}`
+    + `${list.length > 1 ? ` <span>+${list.length - 1} more</span>` : ""}</button>`
+    + `<div class="wx-more">${list.map(a => `<p><b>${esc(a.label)}</b>: ${esc(a.area)}${a.until ? ", until " + esc(a.until) : ""}</p>`
+      + (a.instruction ? `<p>${esc(a.instruction)}</p>` : "")).join("")}</div>`;
+  bar.querySelector(".wx-head").onclick = () => bar.classList.toggle("open");
+  document.body.classList.add("has-wx");
+}
+setInterval(pollAlerts, 60000);
+document.addEventListener("visibilitychange", pollAlerts);
 start();
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
