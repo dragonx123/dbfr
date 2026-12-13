@@ -15,13 +15,15 @@ HELPER=/usr/local/lib/nexus/nexus-root
 SUDOERS=/etc/sudoers.d/nexus
 LAUNCHER="$HOME/.local/bin/nexus"
 DESKTOP="$HOME/.local/share/applications/nexus-show.desktop"
+TALK_DESKTOP="$HOME/.local/share/applications/nexus-talk.desktop"
+WAKE_URL="https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
 
 say() { printf '\n== %s\n' "$*"; }
 
 uninstall() {
     say "Removing Nexus"
     systemctl --user disable --now nexus.service nexus-minecraft.service 2>/dev/null || true
-    rm -f "$UNITS/nexus.service" "$UNITS/nexus-minecraft.service" "$DESKTOP" "$LAUNCHER"
+    rm -f "$UNITS/nexus.service" "$UNITS/nexus-minecraft.service" "$DESKTOP" "$TALK_DESKTOP" "$LAUNCHER"
     systemctl --user daemon-reload || true
     sudo rm -f "$SUDOERS" "$HELPER"
     sudo rmdir /usr/local/lib/nexus 2>/dev/null || true
@@ -74,17 +76,28 @@ mc_script=""
 if [ -n "$mc_dir" ]; then ask minecraft_script "Minecraft start script or command"; mc_script="$REPLY_VALUE"; fi
 case "$mc_dir$mc_script" in *'"'*|*'%'*|*'$'*) echo "Please use a folder and script without \" % or \$ in them."; exit 1 ;; esac
 ask shortcut "Shortcut key"; shortcut="${REPLY_VALUE:-Meta+Space}"
+ask voice "Turn on voice: hold to talk, a talk shortcut, spoken answers and the wake word? (yes/no)"
+case "$REPLY_VALUE" in [Yy]*|True|true) voice=yes ;; *) voice=no ;; esac
+stt_url=""; tts_url=""; talk_key=""
+if [ "$voice" = yes ]; then
+    ask stt_url "Speech-to-text server, e.g. your Whisper server http://…:8000/v1 (blank: Whisper runs inside Nexus)"; stt_url="$REPLY_VALUE"
+    ask tts_url "Kokoro voice server for spoken answers, e.g. http://…:8880/v1 (blank: answers are only shown)"; tts_url="$REPLY_VALUE"
+    ask talk_shortcut "Talk shortcut (opens Nexus and listens)"; talk_key="${REPLY_VALUE:-Meta+Shift+Space}"
+fi
 
 umask 077
 mkdir -p "$(dirname "$CONF")"
 NX_BRAIN="$brain_url" NX_KEY="$key" NX_MODEL="$model" NX_MCDIR="$mc_dir" NX_MCSCRIPT="$mc_script" \
-NX_SHORTCUT="$shortcut" python - "$CONF" <<'PY'
+NX_SHORTCUT="$shortcut" NX_VOICE="$voice" NX_STT="$stt_url" NX_TTS="$tts_url" NX_TALK="$talk_key" \
+python - "$CONF" <<'PY'
 import json, os, sys, tomllib
 path = sys.argv[1]
 old = tomllib.load(open(path, "rb")) if os.path.exists(path) else {}
 new = {**old, "brain_url": os.environ["NX_BRAIN"], "model": os.environ["NX_MODEL"],
        "minecraft_dir": os.environ["NX_MCDIR"], "minecraft_script": os.environ["NX_MCSCRIPT"],
-       "shortcut": os.environ["NX_SHORTCUT"]}
+       "shortcut": os.environ["NX_SHORTCUT"], "voice": os.environ["NX_VOICE"] == "yes"}
+if new["voice"]:
+    new.update(stt_url=os.environ["NX_STT"], tts_url=os.environ["NX_TTS"], talk_shortcut=os.environ["NX_TALK"])
 if os.environ["NX_KEY"]:
     new["agent_key"] = os.environ["NX_KEY"]
 with open(path, "w") as f:
@@ -94,6 +107,32 @@ PY
 chmod 600 "$CONF"
 umask 022
 [ -n "$key" ] || [ "$had_key" = yes ] || echo "(No agent key saved: Nexus works, but can't read your notes.)"
+
+if [ "$voice" = yes ]; then
+    say "Voice: microphone, wake word and speech to text"
+    sudo pacman -S --needed --noconfirm alsa-utils pipewire python-numpy python-requests python-tqdm || true
+    sudo pacman -S --needed --noconfirm python-onnxruntime || "$VENV/bin/pip" install -q onnxruntime || \
+        echo "Couldn't install onnxruntime: the wake word won't work (hold to talk still does)."
+    "$VENV/bin/pip" install -q --no-deps "openwakeword==0.6.0" || echo "Couldn't install openWakeWord: no wake word."
+    if [ -z "$stt_url" ]; then
+        "$VENV/bin/pip" install -q faster-whisper || \
+            echo "Couldn't install Whisper here. Set a speech-to-text server instead (re-run this installer)."
+    fi
+    mkdir -p "$DATA/models"
+    while read -r sum name; do
+        f="$DATA/models/$name"
+        printf '%s  %s\n' "$sum" "$f" | sha256sum -c --status 2>/dev/null && continue
+        if curl -fsSL -o "$f.part" "$WAKE_URL/$name" && printf '%s  %s\n' "$sum" "$f.part" | sha256sum -c --status; then
+            mv "$f.part" "$f"
+        else
+            rm -f "$f.part"; echo "Couldn't download $name (or it didn't match): no wake word."
+        fi
+    done <<'SUMS'
+ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f melspectrogram.onnx
+70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f embedding_model.onnx
+94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb hey_jarvis_v0.1.onnx
+SUMS
+fi
 
 say "Admin helper (does only 3 things: drive health, restart a failed service, clean package cache)"
 sudo install -d -m 755 -o root -g root /usr/local/lib/nexus
@@ -115,10 +154,12 @@ if [ -n "$mc_script" ]; then
         "$REPO/nexus/systemd/nexus-minecraft.service" > "$UNITS/nexus-minecraft.service"
 fi
 sed "s|@HOME@|$HOME|g" "$REPO/nexus/nexus-show.desktop" > "$DESKTOP"
+if [ "$voice" = yes ]; then sed "s|@HOME@|$HOME|g" "$REPO/nexus/nexus-talk.desktop" > "$TALK_DESKTOP"; else rm -f "$TALK_DESKTOP"; fi
 systemctl --user daemon-reload
 systemctl --user enable --now nexus.service
 systemctl --user restart nexus.service
 kwriteconfig6 --file kglobalshortcutsrc --group services --group nexus-show.desktop --key _launch "$shortcut" || true
+[ "$voice" = yes ] && { kwriteconfig6 --file kglobalshortcutsrc --group services --group nexus-talk.desktop --key _launch "$talk_key" || true; }
 
 say "Checks"
 id -nG | grep -qwE 'wheel|systemd-journal|adm' || \
@@ -129,6 +170,12 @@ else
     echo "Ollama isn't installed: sudo pacman -S ollama-cuda; and sudo systemctl enable --now ollama"
 fi
 [ -n "$mc_script" ] && echo "Minecraft now runs as a service. Its console:  tmux -L nexus-minecraft attach -t minecraft   (leave with Ctrl+B then D)"
+
+if [ "$voice" = yes ]; then
+    [ -f "$DATA/models/hey_nexus.onnx" ] && phrase="Hey Nexus" || phrase="Hey Jarvis"
+    echo "Voice: hold 🎙 in the window, press $talk_key, or say \"$phrase\"."
+    [ "$phrase" = "Hey Jarvis" ] && echo "To make it \"Hey Nexus\", train the wake word once: see \"Hey Nexus\" in the Nexus README."
+fi
 
 say "Nexus is ready: press $shortcut"
 echo "If the shortcut does nothing, log out and back in, or set it in System Settings → Shortcuts → Nexus."

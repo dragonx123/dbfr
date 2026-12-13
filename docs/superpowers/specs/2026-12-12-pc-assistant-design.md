@@ -148,3 +148,12 @@ wrong tool or misreading logs.
 Package layout and folder name; the exact tool schemas; how journal/coredump output is trimmed before
 it reaches the model; popup styling; how the wake word pauses while the user is talking; install and
 uninstall details; how the Minecraft start script and folder are configured.
+
+## Decided while building voice (Plan 2)
+
+- "Hey Nexus" is trained with openWakeWord's official Colab notebook instead of on the PC: the training
+  stack needs Python 3.10-era packages and ~17 GB of data, which CachyOS's Python can't install cleanly.
+  Until it's trained, the ready-made "Hey Jarvis" model works.
+- A talk shortcut (Meta+Shift+Space) opens Nexus and listens until you go quiet, because KDE global
+  shortcuts can't tell when a key is let go; holding 🎙 in the window is the hold-to-talk.
+- Only requests asked out loud are answered out loud; a yes/no question is followed by listening once more.

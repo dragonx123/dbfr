@@ -37,3 +37,11 @@ def test_no_addresses_in_repo_files():
     for p in HERE.rglob("*"):
         if p.is_file() and "__pycache__" not in p.parts and ".pytest_cache" not in p.parts:
             assert not ip.search(p.read_text(errors="ignore")), p
+
+
+def test_voice_setup_checks_its_downloads():
+    assert "sha256sum -c --status" in INSTALL and '--no-deps "openwakeword==' in INSTALL
+    sums = dict(reversed(l.split()) for l in INSTALL.split("<<'SUMS'\n")[1].split("SUMS\n")[0].splitlines())
+    assert set(sums) == {"melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx"}
+    assert all(len(s) == 64 for s in sums.values())
+    assert (HERE / "nexus-talk.desktop").read_text().count("nexus talk") == 1

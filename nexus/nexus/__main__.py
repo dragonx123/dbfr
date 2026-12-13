@@ -1,4 +1,4 @@
-"""python -m nexus ask "..." | chat | show | serve | version"""
+"""python -m nexus ask "..." | chat | show | talk | wakeword FILE.onnx | serve | version"""
 import os
 import socket
 import sys
@@ -23,11 +23,19 @@ def main(argv: list[str]) -> int:
     if cmd == "version":
         print(VERSION)
         return 0
-    if cmd == "show":
+    if cmd == "wakeword" and len(argv) == 2:
+        from .voice import VoiceError, add_wake_word
+        try:
+            print(add_wake_word(argv[1]))
+        except VoiceError as e:
+            print(e)
+            return 1
+        return 0
+    if cmd in ("show", "talk"):
         try:
             with socket.socket(socket.AF_UNIX) as s:
                 s.connect(socket_path())
-                s.sendall(b"show\n")
+                s.sendall(cmd.encode() + b"\n")
         except OSError:
             print("Nexus isn't running: systemctl --user start nexus")
             return 1

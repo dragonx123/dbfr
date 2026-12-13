@@ -31,3 +31,9 @@ def spawn(argv: list[str]) -> Result:
     except FileNotFoundError:
         return Result(127, "", f"{argv[0]} isn't installed")
     return Result(0, "", "")
+
+
+def stream(argv: list[str], out: bool = False) -> subprocess.Popen:
+    """A fixed program that keeps running (the microphone, the speaker). Raises FileNotFoundError."""
+    return subprocess.Popen([str(a) for a in argv], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE if out else subprocess.DEVNULL, stderr=subprocess.DEVNULL)
