@@ -135,3 +135,36 @@ services:
     profiles: ["voice"]
     volumes:
       - ./whisper:/home/ubuntu/.cache/huggingface/hub   # downloaded speech models (~0.5 GB)
+
+  # Your own private VPN (self-hosted, Tailscale-compatible): your phone, watch and the Jarvis
+  # display connect to this instead of Tailscale's own cloud. install.sh writes headscale/config.yaml
+  # with `headscale generate config` so it always matches the image's own version, then sets
+  # server_url and listen_addr for this setup. Only started when the installer's "own VPN" option
+  # is on (--profile vpn). No ports are opened here directly: headscale-proxy (below) fronts it.
+  headscale:
+    image: headscale/headscale:latest
+    container_name: brain-headscale
+    restart: unless-stopped
+    profiles: ["vpn"]
+    command: serve
+    volumes:
+      - ./headscale/config.yaml:/etc/headscale/config.yaml
+      - ./headscale/data:/var/lib/headscale
+
+  # Gets your own free HTTPS certificate automatically (Caddy renews it by itself) and passes
+  # Headscale's WebSocket connections through untouched, which is where plain reverse-proxy
+  # configs usually trip up. Needs BRAIN_VPN_HOST pointing at your home's public IP (e.g. a free
+  # hostname from duckdns.org) and ports 80+443 forwarded to the NAS on your router.
+  headscale-proxy:
+    image: caddy:2-alpine
+    container_name: brain-headscale-proxy
+    restart: unless-stopped
+    profiles: ["vpn"]
+    depends_on:
+      - headscale
+    volumes:
+      - ./headscale/Caddyfile:/etc/caddy/Caddyfile
+      - ./headscale/caddy-data:/data
+    ports:
+      - "80:80"
+      - "443:443"

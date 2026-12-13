@@ -245,7 +245,7 @@ Good to know:
 
 Shared links get the page title, an AI summary and tags. Text and photos are saved as they are. Everything lands in `inbox/`.
 
-**Android, the nicest way:** the web app can be installed and then appears in Android's normal **Share** menu as "Brain". Android only installs web apps over a secure (`https`) address. With **Tailscale** on the NAS, run `sudo tailscale serve --bg 8765` once; that gives the brain an `https://<nas-name>.<tailnet>.ts.net` address. Open that in Chrome, then ⋮ → **Install app**.
+**Android, the nicest way:** the web app can be installed and then appears in Android's normal **Share** menu as "Brain". Android only installs web apps over a secure (`https`) address. With **Tailscale** on the NAS, run `sudo tailscale serve --bg 8765` once; that gives the brain an `https://<nas-name>.<tailnet>.ts.net` address. Open that in Chrome, then ⋮ → **Install app**. (Running your own Headscale instead? Add a second site block to `headscale/Caddyfile` pointing another hostname — or the same one, on a path — at `brain:8765`, which gets it `https` the same way.)
 
 **Android without Tailscale:** the free app **HTTP Shortcuts** can add a "Save to Brain" entry to the share menu. Make a shortcut that sends a **POST** to `http://<nas-ip>:8765/api/share` with the header `Authorization: Bearer <your token>` and a JSON body `{"text": "<shared text>"}`, and turn on its "Share" trigger.
 
@@ -383,7 +383,18 @@ Your AI gets a `connections` tool too: for any note it can see what it links to,
 
 ## Away from home
 
-Don't open port 8765 to the internet. Install **Tailscale** on the NAS (Docker or the UGOS app center) and on your devices, then use the NAS's Tailscale address in place of `<nas-ip>`. Syncthing also works through Tailscale.
+Don't open port 8765 to the internet. Two ways to reach the brain (and anything else on your home network) from anywhere:
+
+**Tailscale (easiest):** install it on the NAS (Docker or the UGOS app center) and on your devices, then use the NAS's Tailscale address in place of `<nas-ip>`. Syncthing also works through it. Free for personal use, but it's Tailscale's own cloud coordinating your devices.
+
+**Your own VPN (Headscale), fully self-hosted:** same official Tailscale apps on your devices, but *you* run the coordination server instead of relying on Tailscale's cloud.
+
+1. Get a free hostname pointing at your home's public IP — e.g. sign up at [duckdns.org](https://www.duckdns.org) (most routers and NASes can auto-update it when your IP changes; UGOS has a DDNS option in Control Panel too).
+2. Forward ports **80** and **443** from your router to this NAS — that's how the VPN gets its own free HTTPS certificate automatically.
+3. Re-run the installer and answer **yes** to "Run your own private VPN", giving it that hostname. It starts two more containers: `headscale` (the coordination server) and `headscale-proxy` (Caddy, which gets the certificate and is the only thing exposed to the internet).
+4. Follow the steps the installer prints: create a device key, then add that key in the official Tailscale app on each device (phone, watch, PC, or a WiFi-connected ESP32 display project) under "use an alternate coordination server" — pointed at `https://<your-hostname>`.
+
+Why this setup specifically: Headscale's own maintainers don't officially support running it behind a reverse proxy, mainly because the Tailscale app's connection uses a WebSocket upgrade that plain nginx-style configs often mishandle, and Cloudflare's proxy doesn't support it at all. Caddy passes WebSocket upgrades through by default, which avoids that problem, and this setup doesn't run Headscale's own relay server (it uses Tailscale's public relay network instead, the same as regular Tailscale does when two devices can't connect directly) — so there's no extra UDP/NAT complexity from running it in Docker. Still: this is a community-supported way to run it, not an officially blessed one, so if something misbehaves, `sudo docker logs brain-headscale` and `sudo docker logs brain-headscale-proxy` are the first places to look. If a Headscale update ever breaks after `install.sh --update`, delete `headscale/config.yaml` in the data folder and run the installer again to regenerate it (you'll need to re-enter your hostname).
 
 ## Backups
 

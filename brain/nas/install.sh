@@ -64,13 +64,14 @@ case "$DATA/" in "$BRAIN_PATH"/*) die "The data folder can't be inside the brain
 mkdir -p "$DATA"
 ENV="$DATA/.env"
 
-# Optional containers (voice notes, web search, reminders) only run when they're turned on.
+# Optional containers (voice notes, web search, reminders, your own VPN) only run when turned on.
 dc() {
   _prof=""
   [ "${BRAIN_VOICE:-no}" = yes ] && _prof="$_prof --profile voice"
   [ "${BRAIN_WEB_SEARCH:-no}" = yes ] && _prof="$_prof --profile search"
   [ "${BRAIN_REMINDERS:-no}" = yes ] && _prof="$_prof --profile notify"
-  [ "$1" = down ] && _prof="--profile voice --profile search --profile notify"   # always remove everything on uninstall
+  [ "${BRAIN_VPN:-no}" = yes ] && _prof="$_prof --profile vpn"
+  [ "$1" = down ] && _prof="--profile voice --profile search --profile notify --profile vpn"   # remove everything on uninstall
   # shellcheck disable=SC2086
   (cd "$DATA" && $DC -p brain --env-file "$ENV" $_prof "$@")
 }
@@ -179,6 +180,15 @@ if [ "$KEEP" = no ]; then
     [ -n "$BRAIN_NTFY_TOPIC" ] || BRAIN_NTFY_TOPIC="brain-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     ask BRAIN_BRIEFING_TIME "Morning briefing time (24-hour, e.g. 08:00), or 'off'." "${BRAIN_BRIEFING_TIME:-08:00}"
   fi
+  ask VPNQ "Run your own private VPN (self-hosted, works with the official Tailscale app) so your phone, watch and other devices can reach the brain from anywhere? Needs a free hostname pointing at your home (e.g. from duckdns.org) and ports 80+443 forwarded to this NAS on your router. (yes/no)" "${BRAIN_VPN:-no}"
+  case "$VPNQ" in y|Y|yes|YES|Yes) BRAIN_VPN=yes ;; *) BRAIN_VPN=no ;; esac
+  BRAIN_VPN_HOST=${BRAIN_VPN_HOST:-}
+  if [ "$BRAIN_VPN" = yes ]; then
+    ask BRAIN_VPN_HOST "That hostname (just the name, e.g. yourname.duckdns.org — not a full URL)" "$BRAIN_VPN_HOST"
+    BRAIN_VPN_HOST=$(printf '%s' "$BRAIN_VPN_HOST" | sed 's#^https\?://##; s#/.*##')
+    [ -n "$BRAIN_VPN_HOST" ] || { warn "No hostname given, so the VPN is turned off. Run the installer again once you have one."; BRAIN_VPN=no; }
+  fi
+
   ask BRAIN_PUBLIC_URL "The address you open the brain at (tapping a notification opens it). With Tailscale HTTPS use that, e.g. https://nas.tailnet.ts.net:8443" "${BRAIN_PUBLIC_URL:-http://$NAS_IP:${BRAIN_PORT:-8765}}"
 
   # Daily backups: best on a USB drive, so one broken disk can't take both your notes and the backups.
@@ -221,6 +231,8 @@ BRAIN_NTFY_URL="$BRAIN_NTFY_URL"
 BRAIN_NTFY_TOPIC="$BRAIN_NTFY_TOPIC"
 BRAIN_BRIEFING_TIME="${BRAIN_BRIEFING_TIME:-08:00}"
 BRAIN_NTFY_PORT="${BRAIN_NTFY_PORT:-8090}"
+BRAIN_VPN="$BRAIN_VPN"
+BRAIN_VPN_HOST="$BRAIN_VPN_HOST"
 EOF
   umask 022
   ok "Settings saved to $ENV (only root can read it)"
@@ -234,6 +246,29 @@ if [ ! -f "$DATA/searxng/settings.yml" ]; then
     "$(newtoken)" > "$DATA/searxng/settings.yml"
 fi
 mkdir -p "$DATA/ntfy"
+if [ "${BRAIN_VPN:-no}" = yes ]; then
+  mkdir -p "$DATA/headscale/data" "$DATA/headscale/caddy-data"
+  if [ ! -f "$DATA/headscale/config.yaml" ]; then
+    say "Generating the Headscale config (asks the image itself, so it always matches its version)…"
+    if docker run --rm "$(sed -n 's/^ *image: *\(headscale\/headscale.*\)/\1/p' "$SCRIPT_DIR/docker-compose.yml" | head -n1)" \
+         headscale generate config > "$DATA/headscale/config.yaml.new" 2>/dev/null && [ -s "$DATA/headscale/config.yaml.new" ]; then
+      mv "$DATA/headscale/config.yaml.new" "$DATA/headscale/config.yaml"
+      # Two settings a generated config can't know in advance: the public address clients are told,
+      # and binding to all interfaces (not just loopback) so the Caddy *container* can reach it.
+      sed -i.bak \
+        -e "s#^server_url:.*#server_url: https://$BRAIN_VPN_HOST#" \
+        -e "s#^listen_addr:.*#listen_addr: 0.0.0.0:8080#" \
+        "$DATA/headscale/config.yaml" && rm -f "$DATA/headscale/config.yaml.bak"
+      ok "Headscale config written to $DATA/headscale/config.yaml"
+    else
+      rm -f "$DATA/headscale/config.yaml.new"
+      warn "Couldn't generate the Headscale config automatically."
+      warn "See 'Run your own VPN' in nas/README.md to create $DATA/headscale/config.yaml by hand, then run this installer again."
+      BRAIN_VPN=no
+    fi
+  fi
+  [ -f "$DATA/headscale/Caddyfile" ] || printf '%s {\n\treverse_proxy headscale:8080\n}\n' "$BRAIN_VPN_HOST" > "$DATA/headscale/Caddyfile"
+fi
 # Make sure Syncthing never syncs the search index or caches.
 [ -f "$BRAIN_PATH/.stignore" ] || printf '.brain\n.brain-history\n.git\n.DS_Store\n__pycache__\n.obsidian/workspace*\n#recycle\n@eaDir\n#snapshot\n' > "$BRAIN_PATH/.stignore"
 chown "$PUID:$PGID" "$BRAIN_PATH/.stignore" 2>/dev/null || true
@@ -253,13 +288,17 @@ port_user() {  # prints "brain" if one of our containers has it, "other" if some
   fi
 }
 _NTFY_P=""; [ "${BRAIN_REMINDERS:-no}" = yes ] && _NTFY_P="${BRAIN_NTFY_PORT:-8090}"
-for P in "${BRAIN_PORT:-8765}" 8384 22000 $_NTFY_P; do
+_VPN_P=""; [ "${BRAIN_VPN:-no}" = yes ] && _VPN_P="80 443"
+for P in "${BRAIN_PORT:-8765}" 8384 22000 $_NTFY_P $_VPN_P; do
   [ "$(port_user "$P")" = other ] || continue
   case "$P" in
     8384|22000) die "Port $P is already used on the NAS, probably by another Syncthing (e.g. from the App Center).
   Stop or uninstall that one first (the brain brings its own), then run this again." ;;
     "$_NTFY_P") die "Port $P (phone reminders) is already used by another app on the NAS.
   Pick another port: add  BRAIN_NTFY_PORT=\"8091\"  to $ENV  and run this again." ;;
+    80|443) die "Port $P is already used on the NAS (maybe by UGOS's own Reverse Proxy or web server).
+  Your own VPN needs ports 80 and 443 free, since that's where its HTTPS certificate comes from.
+  Free them up (or turn its other use off) and run this again, or set BRAIN_VPN=no in $ENV to skip the VPN." ;;
     *) die "Port $P is already used by another app on the NAS.
   Pick another port: add  BRAIN_PORT=\"8766\"  to $ENV  and run this again." ;;
   esac
@@ -314,6 +353,19 @@ if [ "${BRAIN_REMINDERS:-no}" = yes ]; then
   say "   ＋ → Use another server → http://$NAS_IP:${BRAIN_NTFY_PORT:-8090}  (or your Tailscale IP, to get them away from home)"
   say "   Topic: $BRAIN_NTFY_TOPIC"
   say "   Then press 'Test reminder' on the web app's Status page."
+fi
+if [ "${BRAIN_VPN:-no}" = yes ]; then
+  say ""
+  say " Your own VPN (Headscale) at https://$BRAIN_VPN_HOST — before it works:"
+  say "   1. Point $BRAIN_VPN_HOST at your home's public IP (your DDNS provider does this, e.g. duckdns.org's updater)."
+  say "   2. On your router, forward ports 80 and 443 to this NAS's address ($NAS_IP)."
+  say "   3. Create yourself a device key:"
+  say "        sudo docker exec brain-headscale headscale users create me"
+  say "        sudo docker exec brain-headscale headscale preauthkeys create --user me --expiration 24h"
+  say "      (copy the key it prints; it's a one-time password for adding a device)"
+  say "   4. On your phone/watch/PC, install the official Tailscale app, open its settings for"
+  say "      'use an alternate coordination server' (or run: tailscale up --login-server=https://$BRAIN_VPN_HOST --authkey=<the key>)"
+  say "   Then put BRAIN_PUBLIC_URL and BRAIN_WEATHER/ntfy addresses behind it the same way you would with Tailscale's own cloud."
 fi
 say ""
 say " The AI models download in the background. Watch progress on the"
