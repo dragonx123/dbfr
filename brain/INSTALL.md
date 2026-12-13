@@ -2,30 +2,39 @@
 
 Do it in this order: **PC → NAS → your devices**. Allow about an hour, most of it waiting for downloads.
 
-You'll need: your UGREEN NAS, your PC (Windows and Linux), your router's settings page, and a USB drive for backups (optional but recommended).
+You'll need: your UGREEN NAS, your PC (Windows and/or CachyOS Linux), your router's settings page, and a USB drive for backups (optional but recommended). A mini PC as a backup AI computer is optional (see the end of Part 3).
 
 ---
 
 ## Part 1: Your network (5 min)
 
 **1. Give the PC and the NAS fixed addresses.**
-In your router's settings, find **DHCP reservation** (sometimes "Address reservation" or "Static lease"), and reserve an address for the **NAS** and for the **PC**. Windows and Linux use the same network card, so one reservation covers both. Write both addresses down:
+In your router's settings, find **DHCP reservation** (sometimes "Address reservation" or "Static lease"), and reserve an address for the **NAS** and for the **PC** (and the **mini PC**, if you have one). Windows and Linux use the same network card, so one reservation covers both. Write the addresses down:
 
 ```
-NAS: 192.168.1.___      PC: 192.168.1.___
+NAS: 192.168.1.___      PC: 192.168.1.___      Mini PC: 192.168.1.___
 ```
 
 ---
 
-## Part 2: The PC (do it in Windows, then again in Linux)
+## Part 2: The PC (Windows, CachyOS, or both)
+
+The model is **Qwen 4 35B-A3B**, in the size Unsloth recommends for a 12 GB graphics card with 32 GB of RAM
+(`UD-Q3_K_XL`, about a 32 GB download). It only uses about 3B of its 35B parameters per word, so it stays quick even
+though part of it sits in normal RAM. If you dual-boot, each system needs its own copy of the model (or see the tip at
+the end of this part); the simplest is to set it up only on the system you boot most.
 
 ### Windows
 
-**2. Install Ollama.** Download it from ollama.com and install it. Then open **PowerShell** and get the model:
+**2. Install Ollama.** Download it from ollama.com and install it (or update it, if it's older than a few weeks). Then
+open **PowerShell** and get the model. The second line gives it the short name `qwen4`, without taking any extra space:
 ```powershell
-ollama pull qwen3:14b
-ollama list
+ollama pull hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q3_K_XL
+ollama cp hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q3_K_XL qwen4
+ollama run qwen4 "hello"
 ```
+If it says **unknown architecture**, Ollama is too old for Qwen 4: update it and try again. If it's too slow for you,
+use `qwen3:14b` instead (about 9 GB, fits fully on the card), and use that name wherever this guide says `qwen4`.
 
 **3. Let the NAS reach Ollama.**
 1. Start menu → type **"environment variables"** → *Edit environment variables for your account* → **New**, and add:
@@ -37,22 +46,24 @@ ollama list
    New-NetFirewallRule -DisplayName "Ollama" -Direction Inbound -Protocol TCP -LocalPort 11434 -Action Allow
    ```
 
-**4. Check it.** On your phone (on Wi-Fi), open `http://<PC address>:11434/v1/models`. You should see `qwen3:14b`.
+**4. Check it.** On your phone (on Wi-Fi), open `http://<PC address>:11434/v1/models`. You should see `qwen4`.
 
 **5. Optional, for the "Wake PC" button:** in PowerShell run `getmac /v` and write down the **Physical Address** of your wired (Ethernet) adapter. Turn on **Wake on LAN** in your PC's BIOS, and in Device Manager → network adapter → Properties → Power Management, tick *Allow this device to wake the computer*. Wake-on-LAN needs the PC on a cable, not Wi-Fi.
 
-### Linux
+### CachyOS (Linux)
 
-**6. Check the graphics driver.** Run `nvidia-smi`. It should list your RTX 4070 Super. If it doesn't, install the NVIDIA driver first (Ubuntu/Mint: *Additional Drivers*).
+Commands for the PC are for the **fish** shell, but these ones work in any shell.
 
-**7. Install Ollama and the model:**
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull qwen3:14b
+**6. Install Ollama with NVIDIA support.** First check the graphics driver: `nvidia-smi` should list your RTX 4070
+Super (CachyOS installs the driver during setup). Then:
+```fish
+sudo pacman -S ollama-cuda
 ```
+(If `which ollama` already shows `/usr/local/bin/ollama`, you installed it earlier with Ollama's own script. That
+works too: skip this line.)
 
-**8. Let the NAS reach it:**
-```bash
+**7. Let the NAS reach it.**
+```fish
 sudo systemctl edit ollama
 ```
 In the editor that opens, add these lines, then save and close:
@@ -61,14 +72,26 @@ In the editor that opens, add these lines, then save and close:
 Environment="OLLAMA_HOST=0.0.0.0"
 Environment="OLLAMA_CONTEXT_LENGTH=8192"
 ```
-```bash
-sudo systemctl restart ollama
-sudo ufw allow 11434/tcp        # only if you use the ufw firewall
+
+**8. Start it, have it start on boot, and open the port to your home network only.**
+```fish
+sudo systemctl enable ollama; and sudo systemctl restart ollama
+sudo ufw allow from 192.168.1.0/24 to any port 11434 proto tcp
 ```
+The second line is only needed if the firewall is on (`sudo ufw status` says *active*). Change `192.168.1` if your
+addresses look different (e.g. `192.168.0.0/24`).
 
-**9. Check it** the same way as step 4.
+**9. Get the model and check it:**
+```fish
+ollama pull hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q3_K_XL
+ollama cp hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q3_K_XL qwen4
+ollama run qwen4 "hello"
+```
+While it answers, `ollama ps` shows a CPU/GPU split, like `40%/60% CPU/GPU`. That's normal for this model. Then check
+from your phone the same way as step 4. If it says **unknown architecture**, update Ollama (`sudo pacman -Syu`).
 
-> Tip: to save about 9 GB, both systems can share one model folder on a shared drive: set `OLLAMA_MODELS` to e.g. `D:\AI\ollama` in Windows and `/mnt/data/AI/ollama` in Linux.
+> Tip: to save about 32 GB when you dual-boot, both systems can share one model folder on a shared drive: set
+> `OLLAMA_MODELS` to e.g. `D:\AI\ollama` in Windows and `/mnt/data/AI/ollama` in Linux.
 
 ---
 
@@ -105,14 +128,56 @@ Type your NAS password when asked (nothing shows while you type). Answer the que
 
 It downloads everything (1–2 GB) and starts. At the end it prints your **address** and **token**. **Save the token in your password manager.**
 
-**16. Pick your model.** So Brain Chat always uses `qwen3:14b`:
+**16. Pick your model.** So Brain Chat always uses `qwen4`:
 ```bash
-sudo sh -c 'echo BRAIN_CHAT_PC_MODEL=\"qwen3:14b\" >> /volume1/docker/brain/.env'
-sudo sh /volume1/brain/nas/install.sh --yes
+sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_CHAT_PC_MODEL=qwen4'
 ```
-(If the installer told you it put its settings in `/volume1/brain-data` instead, use that path.)
 
 **17. Check it.** On any device, open `http://<NAS address>:8765`, enter your token, and open **⚙ Status** in the side menu. It's normal for the AI models to show "downloading" for a few minutes the first time. Type `exit` to leave SSH.
+
+### Optional: the mini PC as a backup
+
+When the PC is off, Brain Chat uses the mini PC instead, and the NAS model only when both are off. These steps are for a
+mini PC running **Ubuntu** with about **8 GB of RAM and no graphics card**. Run M1–M4 on the mini PC.
+
+**M1. Install Ollama:**
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+**M2. Let the NAS reach it.** Run `sudo systemctl edit ollama`, and in the editor add:
+```ini
+[Service]
+Environment="OLLAMA_HOST=0.0.0.0"
+Environment="OLLAMA_MAX_LOADED_MODELS=1"
+Environment="OLLAMA_CONTEXT_LENGTH=8192"
+```
+Save and close, then:
+```bash
+sudo systemctl restart ollama
+sudo ufw allow from 192.168.1.0/24 to any port 11434 proto tcp
+```
+As on the PC, the second line is only needed if `sudo ufw status` says *active*, and change `192.168.1` if your
+addresses look different.
+
+**M3. Get a model that fits.** `qwen3.5:4b` (about 4 GB of RAM while answering) can use the brain's tools and read
+pictures:
+```bash
+ollama pull qwen3.5:4b
+ollama show qwen3.5:4b
+```
+Under **Capabilities** it should list `tools` (needed to search your notes) and `vision`. With less than 8 GB of RAM,
+use `qwen3.5:2b` instead. It answers at a few words a second, which is fine for notes and quick questions.
+
+**M4. Check it** from your phone: `http://<mini PC address>:11434/v1/models` should list the model.
+
+**M5. Connect it** (on the NAS, over SSH):
+```bash
+sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_CHAT_LAPTOP_URL=http://<mini PC address>:11434/v1'
+sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_CHAT_LAPTOP_MODEL=qwen3.5:4b'
+```
+(The setting keeps its old "laptop" name.) **⚙ Status** shows a green **Mini PC chat** line when it works. Wake PC
+doesn't apply to it: leave it on.
 
 ---
 
@@ -128,7 +193,7 @@ sudo sh /volume1/brain/nas/install.sh --yes
 | Device | App |
 |---|---|
 | Windows | **SyncTrayzor** |
-| Linux | **Syncthing** (`sudo apt install syncthing`, then open `http://127.0.0.1:8384`) |
+| CachyOS | **Syncthing** (`sudo pacman -S syncthing; and systemctl --user enable --now syncthing`, then open `http://127.0.0.1:8384`) |
 | Pixel 10 / S24 Ultra | **Syncthing-Fork** (Play Store or F-Droid) |
 | iPhone 11 | **Möbius Sync** |
 
@@ -147,12 +212,12 @@ Repeat step 20 on each device.
 ## Part 5: Check that everything works
 
 **21.** Open **Brain Chat** (🧠 in Obsidian's left ribbon) and ask *"What's in my brain?"*.
-- The top line says **PC · qwen3:14b** when the PC is on.
-- Turn the PC off, ask again, and it says **NAS · qwen3:1.7b**.
+- The top line says **PC · qwen4** when the PC is on.
+- Turn the PC off, ask again, and it says **Mini PC · qwen3.5:4b** (or **NAS · qwen3:1.7b** without a mini PC).
 
 **22.** Make a note on your phone. It appears on the PC within seconds, and in its history (🕘 in the web app) on the NAS.
 
-**23.** Check **⚙ Status** once more. Everything should be ✅, apart from "PC chat" when the PC is off.
+**23.** Check **⚙ Status** once more. Everything should be ✅, apart from "PC chat" when the PC is off (and "Mini PC chat" when that's off).
 
 ---
 
