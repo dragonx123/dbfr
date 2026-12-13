@@ -304,11 +304,11 @@ I couldn't test the Shortcut on a real iPhone; if a step looks different on your
 
 ## Voice notes
 
-If you turned voice notes on in the installer, an **NVIDIA Parakeet** speech-to-text server runs on the NAS (`brain-parakeet`, model TDT 0.6B v3, CC-BY-4.0). The model comes inside the image (about 0.75 GB download), and it uses about 2 GB of RAM while working, then frees it after 10 quiet minutes. It understands English and 24 other European languages. Record in **Obsidian** (Audio recorder, see `OBSIDIAN.md`) or the web app (**⚡ Capture → 🎙 Voice**). On a phone over plain `http`, the web app opens your phone's recorder or file picker instead of recording in the page.
+If you turned voice notes on in the installer, a small **Whisper** speech-to-text server runs on the NAS (`brain-whisper`), and the first transcription downloads its model (about 0.5 GB). Record in **Obsidian** (Audio recorder, see `OBSIDIAN.md`) or the web app (**⚡ Capture → 🎙 Voice**). On a phone over plain `http`, the web app opens your phone's recorder or file picker instead of recording in the page.
 
 A recording inside a note gets a **Transcript** under it. Others become an inbox note with a summary, and anything you say you need to do becomes a `- [ ]` task.
 
-On a slow NAS, transcribing takes roughly as long as the recording itself or longer. To use your PC's graphics card instead, run Parakeet there with the `parakeet` service from `web-host/docker-compose.yml` (its comment says how to switch to the NVIDIA GPU image) and set `BRAIN_STT_PC_URL=http://<pc-ip>:8882/v1`. The NAS is then the fallback.
+On a slow NAS, transcribing takes roughly as long as the recording itself or longer. To use your PC's graphics card instead, run a Whisper server there that understands the OpenAI speech-to-text API (for example speaches' GPU image) and set `BRAIN_STT_PC_URL=http://<pc-ip>:8000/v1`. The NAS is then the fallback.
 
 ## Choosing the AI, and Claude
 
@@ -413,7 +413,7 @@ Pick the voice with `--set 'BRAIN_TTS_VOICE=af_heart'` (any Kokoro voice or mix,
 ## 🎙 Live mode: talk to Brain Chat
 
 Tap 🎙 next to the chat box and just talk. When you stop (about a second of quiet), your words are written down by your
-own speech-to-text server (Parakeet), sent to Brain Chat, and the answer is read aloud (with **Read answers aloud** set up), then it
+own Whisper server, sent to Brain Chat, and the answer is read aloud (with **Read answers aloud** set up), then it
 listens again. Tap the circle to finish talking early or to interrupt the answer; **End live mode** stops it. It ends by
 itself after 2 minutes of silence. Recordings aren't kept.
 
@@ -422,12 +422,13 @@ itself after 2 minutes of silence. Recordings aren't kept.
 - **Speech to text on another computer** (a NAS without voice notes, or to keep it fast). In `~/apps/brain-web` on that
   computer (get the newest `docker-compose.yml` with the `curl` line in "Web search on another computer"):
   ```bash
+  mkdir -p whisper    # make it yourself first: a folder Docker makes is owned by root, and Whisper can't save models in it
   sudo docker compose --profile voice up -d
   sudo ufw allow from <nas-ip> to any port 8882 proto tcp
   ```
-  Then on the NAS:
+  Then on the NAS (the small English model is quick on a CPU; the first request downloads it):
   ```bash
-  sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_STT_PC_URL=http://<mini-pc-ip>:8882/v1'
+  sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_STT_PC_URL=http://<mini-pc-ip>:8882/v1' --set 'BRAIN_STT_MODEL=Systran/faster-whisper-base.en'
   ```
   Voice notes use the same server.
 

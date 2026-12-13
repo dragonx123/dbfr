@@ -78,9 +78,9 @@ services:
       - BRAIN_BACKUP_TIME=${BRAIN_BACKUP_TIME:-03:30}
       - BRAIN_OFFSITE_DIR=${BRAIN_OFFSITE_DIR:-}            # /offsite when an off-site folder is set (see BRAIN_OFFSITE_PATH)
       - BRAIN_BACKUP_PASSWORD=${BRAIN_BACKUP_PASSWORD:-}    # locks the off-site copies; also in your password manager
-      - BRAIN_STT_URL=${BRAIN_STT_URL:-}                    # voice notes: http://parakeet:5092/v1 when the "voice" part is on
+      - BRAIN_STT_URL=${BRAIN_STT_URL:-}                    # voice notes: http://whisper:8000/v1 when the "voice" part is on
       - BRAIN_STT_PC_URL=${BRAIN_STT_PC_URL:-}
-      - BRAIN_STT_MODEL=${BRAIN_STT_MODEL:-parakeet-tdt-0.6b-v3}
+      - BRAIN_STT_MODEL=${BRAIN_STT_MODEL:-Systran/faster-whisper-small}
       - BRAIN_TTS_URL=${BRAIN_TTS_URL:-}                    # read answers aloud: Kokoro, e.g. http://192.168.1.30:8880/v1
       - BRAIN_TTS_VOICE=${BRAIN_TTS_VOICE:-af_heart}
       - BRAIN_TTS_SPEED=${BRAIN_TTS_SPEED:-1.0}
@@ -166,16 +166,12 @@ services:
     ports:
       - "${BRAIN_NTFY_PORT:-8090}:80"
 
-  # Voice notes: turns recordings into text with NVIDIA Parakeet (TDT 0.6B v3, CC-BY-4.0), on the
-  # NAS's CPU. The model is inside the image, nothing to download later. Only started when the
-  # installer's "voice" option is on (docker compose --profile voice). Nothing leaves the NAS.
-  parakeet:
-    image: ghcr.io/achetronic/parakeet:0.12.0-int8@sha256:b86f32bb4622470b6c045a69ac6784a5a8855eec768a34ceba65ed4d3da3b6f4
-    container_name: brain-parakeet
+  # Voice notes: turns recordings into text with Whisper, on the NAS's CPU. Only started when
+  # the installer's "voice" option is on (docker compose --profile voice). Nothing leaves the NAS.
+  whisper:
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+    container_name: brain-whisper
     restart: unless-stopped
     profiles: ["voice"]
-    environment:
-      - PARAKEET_WORKERS=1                               # one recording at a time, ~2 GB of RAM
-      - PARAKEET_LONG_AUDIO=true                         # recordings over ~6 minutes are split, not refused
-      - PARAKEET_MODEL_UNLOAD_AFTER_IDLE_DURATION=10m    # hand the RAM back when it's quiet
-    mem_limit: 3g
+    volumes:
+      - ./whisper:/home/ubuntu/.cache/huggingface/hub   # downloaded speech models (~0.5 GB)

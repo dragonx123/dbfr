@@ -44,18 +44,15 @@ services:
       - ./reranker:/data                  # the downloaded model
     mem_limit: 1536m
 
-  parakeet:                # optional, port 8882: speech to text (NVIDIA Parakeet) for 🎙 Live mode and voice notes
-    # Start it with:  docker compose --profile voice up -d   (the model is inside the image)
-    # NVIDIA graphics card? Use the image tag 0.12.0-cuda instead and add  gpus: all  (needs the
-    # NVIDIA Container Toolkit, ~3 GB of video memory).
-    image: ghcr.io/achetronic/parakeet:0.12.0-int8@sha256:b86f32bb4622470b6c045a69ac6784a5a8855eec768a34ceba65ed4d3da3b6f4
-    container_name: brain-parakeet
+  whisper:                 # optional, port 8882: speech to text for 🎙 Live mode and voice notes
+    # Start it with:  docker compose --profile voice up -d   (models download on first use)
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+    container_name: brain-whisper
     restart: unless-stopped
     profiles: ["voice"]
     network_mode: host
     environment:
-      - PARAKEET_PORT=8882
-      - PARAKEET_WORKERS=1
-      - PARAKEET_LONG_AUDIO=true
-      - PARAKEET_MODEL_UNLOAD_AFTER_IDLE_DURATION=10m
-    mem_limit: 3g
+      - UVICORN_PORT=8882
+    volumes:
+      - ./whisper:/home/ubuntu/.cache/huggingface/hub   # downloaded speech models
+    mem_limit: 1g
