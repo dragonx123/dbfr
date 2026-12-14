@@ -42,7 +42,7 @@ case "${1:-}" in
 esac
 
 say "Installing the programs Nexus uses"
-sudo pacman -S --needed --noconfirm git openssh python python-pyside6 tmux playerctl lm_sensors smartmontools \
+sudo pacman -S --needed --noconfirm git openssh python pyside6 tmux playerctl lm_sensors smartmontools \
     pacman-contrib konsole kde-cli-tools
 
 say "Getting the code"
