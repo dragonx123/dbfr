@@ -135,16 +135,60 @@ def gpu_status() -> str:
 
 NOT_SET_UP = "Minecraft isn't set up yet: re-run the Nexus installer."
 UNIT = "nexus-minecraft"
+# The mini PC only accepts these words from Nexus's key (nexus/minipc/nexus-mc-ssh); the host is the user's setting.
+HOST_RE = re.compile(r"^(?:[A-Za-z0-9._][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*$")
+BAD_HOST = "The Minecraft mini PC login in Nexus's settings looks wrong: re-run the Nexus installer."
 
 
-@tool("minecraft", "Start the Minecraft server, or check whether it's running.",
-      {"action": {"type": "string", "enum": ["start", "status"]}}, ["action"])
-def minecraft(action: str) -> str:
-    if not load_config().minecraft_script:
+def remote_mc(word: str, timeout: float = 30):
+    """Run one fixed word (status/start/stop/restart/players) on the mini PC. Returns run.Result or a message."""
+    from .config import config_path
+    host = load_config().minecraft_host
+    if not HOST_RE.match(host):
+        return BAD_HOST
+    key = config_path().parent / "minecraft_key"
+    r = run.cmd(["ssh", "-i", str(key), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "IdentitiesOnly=yes",
+                 "-o", "StrictHostKeyChecking=accept-new", "--", host, word], timeout=timeout)
+    if r.code == 255:
+        return "Can't reach the mini PC: " + r.err.strip()[:200]
+    return r
+
+
+def mc_do(word: str, ok: str, timeout: float = 120) -> str:
+    """start/stop/restart, on the mini PC if one is set, else the PC's own service."""
+    if load_config().minecraft_host:
+        r = remote_mc(word, timeout)
+        if isinstance(r, str):
+            return r
+    elif load_config().minecraft_script:
+        r = run.cmd(["systemctl", "--user", word, UNIT], timeout=timeout)
+    else:
         return NOT_SET_UP
+    return ok if r.code == 0 else f"That didn't work: {(r.err or r.out).strip()[:200]}"
+
+
+@tool("minecraft", "Start the Minecraft server, check whether it's running, or see who's playing.",
+      {"action": {"type": "string", "enum": ["start", "status", "players"]}}, ["action"])
+def minecraft(action: str) -> str:
+    if action not in ("start", "status", "players"):
+        raise ToolError("action must be start, status or players")
+    cfg = load_config()
     if action == "start":
-        r = run.cmd(["systemctl", "--user", "start", UNIT])
-        return "Starting the Minecraft server." if r.code == 0 else f"Couldn't start it: {r.err.strip()[:200]}"
+        return mc_do("start", "Starting the Minecraft server.")
+    if cfg.minecraft_host:
+        r = remote_mc(action)
+        if isinstance(r, str):
+            return r
+        if action == "players":
+            return r.out.strip()[:500] if r.code == 0 else f"Couldn't ask the server: {(r.err or r.out).strip()[:200]}"
+        state = r.out.strip()
+        if state == "missing":
+            return "There's no Minecraft container on the mini PC."
+        return "Minecraft server is running." if state == "running" else "Minecraft server is stopped."
+    if not cfg.minecraft_script:
+        return NOT_SET_UP
+    if action == "players":
+        return "Seeing who's playing only works for a server on the mini PC."
     r = run.cmd(["systemctl", "--user", "is-active", UNIT])
     return "Minecraft server is running." if r.out.strip() == "active" else "Minecraft server is stopped."
 
@@ -152,7 +196,4 @@ def minecraft(action: str) -> str:
 @tool("minecraft_stop", "Stop the Minecraft server cleanly (asks the user first).",
       confirm=True, describe=lambda: "Stop the Minecraft server?")
 def minecraft_stop() -> str:
-    if not load_config().minecraft_script:
-        return NOT_SET_UP
-    r = run.cmd(["systemctl", "--user", "stop", UNIT], timeout=120)
-    return "Minecraft server stopped." if r.code == 0 else f"Couldn't stop it: {r.err.strip()[:200]}"
+    return mc_do("stop", "Minecraft server stopped.")

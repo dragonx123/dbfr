@@ -26,6 +26,12 @@ def test_minecraft_stops_cleanly():
     assert "tmux attach -t minecraft" not in INSTALL + (HERE / "README.md").read_text()
 
 
+def test_installer_sets_up_the_mini_pc_with_its_own_key():
+    assert 'ssh-keygen -q -t ed25519 -N "" -C nexus-minecraft -f "$mc_key"' in INSTALL
+    assert "setup-minecraft.sh nexus-minipc/minecraft_key.pub" in INSTALL
+    assert '"minecraft_host": os.environ["NX_MCHOST"]' in INSTALL
+
+
 def test_installer_survives_ollama_not_running():
     for line in INSTALL.splitlines():
         if "ollama list" in line:

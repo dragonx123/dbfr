@@ -1,0 +1,6 @@
+#!/bin/bash
+# What Nexus's SSH key is locked to (authorized_keys command=): one word from a fixed list.
+case "${SSH_ORIGINAL_COMMAND:-}" in
+    status|start|stop|restart|players) exec sudo -n /usr/local/bin/nexus-mc "$SSH_ORIGINAL_COMMAND" ;;
+    *) echo "Nexus can only: status, start, stop, restart, players" >&2; exit 2 ;;
+esac

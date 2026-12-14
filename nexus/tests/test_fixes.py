@@ -28,7 +28,10 @@ def test_no_tool_runs_free_form_commands():
         assert not ({"command", "cmd", "shell", "script", "argv"} & set(t.params)), t.name
 
 
-def test_simple_fixes(fake_run):
+def test_simple_fixes(tmp_home, fake_run):
+    cfg = tmp_home / ".config" / "nexus" / "config.toml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('minecraft_script = "/srv/mc/start.sh"\n')
     fake_run.on(["systemctl"])
     call("fix_restart_audio", {})
     assert fake_run.calls[-1] == ["systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber"]
