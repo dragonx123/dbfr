@@ -8,5 +8,6 @@
   - A yes is handled in code (`Assistant.confirm`), never by the model. Anything that changes the PC is `confirm=True` with a `describe`.
   - New fixes go in `nexus/fixes.py` as `fix_*` with `confirm=True` and a test.
   - Admin actions live only in `root/nexus-root`, which has exactly three: smart, restart-failed, clean-cache. Don't add a free-form one.
+  - Minecraft on the mini PC: Nexus's SSH key is locked to `minipc/nexus-mc-ssh`, which allows exactly five words (status, start, stop, restart, players). Same rule: no free-form ones.
   - The agent key stays in `~/.config/nexus/config.toml` (mode 600). It must never reach the AI, the log or an error message.
 - Repo is public: no IPs, hostnames or keys (a test checks for IPs).
