@@ -25,6 +25,8 @@ class Config:
     whisper_model: str = "small.en"
     tts_voice: str = "af_heart"
     talk_shortcut: str = "Meta+Shift+Space"
+    satellite_port: int = 0     # Byte and other satellites, home network only; 0 = off
+    satellite_key: str = ""     # their secret (the installer makes it); never logged
 
 
 def config_path() -> Path:

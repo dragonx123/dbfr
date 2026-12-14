@@ -173,7 +173,7 @@ class Listener(threading.Thread):
             try:
                 with self.mic() as m:
                     for f in m.frames():
-                        if self.stopped.is_set() or not self._frame(f):
+                        if self.stopped.is_set() or not self.feed(f):
                             break
                     else:
                         self.stopped.wait(1)   # the frames ran out
@@ -181,7 +181,7 @@ class Listener(threading.Thread):
                 self.on_error(str(e))
                 self.stopped.wait(20)
 
-    def _frame(self, f: bytes) -> bool:
+    def feed(self, f: bytes) -> bool:
         """Handle one piece of audio; False closes the microphone."""
         done = None
         with self.lock:

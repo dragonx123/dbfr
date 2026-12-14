@@ -83,12 +83,16 @@ if [ "$voice" = yes ]; then
     ask stt_url "Speech-to-text server, e.g. your Whisper server http://…:8000/v1 (blank: Whisper runs inside Nexus)"; stt_url="$REPLY_VALUE"
     ask tts_url "Kokoro voice server for spoken answers, e.g. http://…:8880/v1 (blank: answers are only shown)"; tts_url="$REPLY_VALUE"
     ask talk_shortcut "Talk shortcut (opens Nexus and listens)"; talk_key="${REPLY_VALUE:-Meta+Shift+Space}"
+    sat_now="$(current satellite_port)"; case "$sat_now" in ""|0) sat_def=no ;; *) sat_def=yes ;; esac
+    read -r -p "Let Byte (the desk cat) talk to Nexus over your home network? (yes/no) [$sat_def]: " sat
+    case "${sat:-$sat_def}" in [Yy]*) sat=yes ;; *) sat=no ;; esac
 fi
+[ "$voice" = yes ] || sat=no
 
 umask 077
 mkdir -p "$(dirname "$CONF")"
 NX_BRAIN="$brain_url" NX_KEY="$key" NX_MODEL="$model" NX_MCDIR="$mc_dir" NX_MCSCRIPT="$mc_script" \
-NX_SHORTCUT="$shortcut" NX_VOICE="$voice" NX_STT="$stt_url" NX_TTS="$tts_url" NX_TALK="$talk_key" \
+NX_SHORTCUT="$shortcut" NX_VOICE="$voice" NX_STT="$stt_url" NX_TTS="$tts_url" NX_TALK="$talk_key" NX_SAT="$sat" \
 python - "$CONF" <<'PY'
 import json, os, sys, tomllib
 path = sys.argv[1]
@@ -98,6 +102,10 @@ new = {**old, "brain_url": os.environ["NX_BRAIN"], "model": os.environ["NX_MODEL
        "shortcut": os.environ["NX_SHORTCUT"], "voice": os.environ["NX_VOICE"] == "yes"}
 if new["voice"]:
     new.update(stt_url=os.environ["NX_STT"], tts_url=os.environ["NX_TTS"], talk_shortcut=os.environ["NX_TALK"])
+new["satellite_port"] = 8790 if os.environ["NX_SAT"] == "yes" else 0
+if new["satellite_port"] and len(str(new.get("satellite_key", ""))) < 16:
+    import secrets
+    new["satellite_key"] = secrets.token_urlsafe(24)   # Byte's own key, separate from the agent key
 if os.environ["NX_KEY"]:
     new["agent_key"] = os.environ["NX_KEY"]
 with open(path, "w") as f:
@@ -175,6 +183,22 @@ if [ "$voice" = yes ]; then
     [ -f "$DATA/models/hey_nexus.onnx" ] && phrase="Hey Nexus" || phrase="Hey Jarvis"
     echo "Voice: hold 🎙 in the window, press $talk_key, or say \"$phrase\"."
     [ "$phrase" = "Hey Jarvis" ] && echo "To make it \"Hey Nexus\", train the wake word once: see \"Hey Nexus\" in the Nexus README."
+fi
+
+if [ "$sat" = yes ]; then
+    say "Byte"
+    dev="$(ip route show default | awk '{print $5; exit}')"
+    pc_ip="$(ip -4 -o addr show dev "$dev" | awk '{split($4, a, "/"); print a[1]; exit}')"
+    lan="$(ip -4 -o route show dev "$dev" scope link | awk '{print $1; exit}')"
+    if command -v ufw >/dev/null && sudo ufw status | grep -q "Status: active"; then
+        [ -n "$lan" ] && sudo ufw allow proto tcp from "$lan" to any port 8790 comment "Nexus satellites" >/dev/null
+        echo "Firewall: port 8790 is open to your home network ($lan) only."
+    fi
+    echo "Put these 3 lines in byte/byte/secrets.h, then upload the sketch to Byte again:"
+    echo "  #define NEXUS_HOST \"$pc_ip\""
+    echo "  #define NEXUS_PORT 8790"
+    echo "  #define NEXUS_KEY  \"$(current satellite_key)\""
+    echo "(The key is only for Byte. Keep it out of chats and GitHub; secrets.h isn't uploaded.)"
 fi
 
 say "Nexus is ready: press $shortcut"

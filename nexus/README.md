@@ -44,6 +44,13 @@ works), otherwise Whisper runs inside Nexus on your graphics card (or the CPU). 
 recordings aren't saved, and the wake word listener pauses while Nexus is thinking or talking. It's light: a few
 milliseconds of CPU per 80 ms of sound.
 
+### Byte as Nexus's ears
+
+Byte, the desk cat (`byte/`), can listen and answer for Nexus from anywhere in the house. Re-run the
+installer, say yes to voice and to "Let Byte talk to Nexus", then follow `byte/README.md`, section 3.
+Nexus then opens port 8790, to your home network only (it also refuses anyone else in code), and only
+for Byte's key. Byte has his own conversation, separate from the window's.
+
 ### "Hey Nexus" (train it once, about an hour, free)
 
 There's no ready-made "Hey Nexus", so you make one with openWakeWord's official training notebook on Google's free

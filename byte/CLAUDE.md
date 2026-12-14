@@ -31,6 +31,12 @@ FM8002E amp, built-in speaker and mic.
 - New animations: `art/anims/` → `tools/png2anim.py` → `byte/extra_anims.h` (optional; the sketch builds
   without it). They play as the TRICK mood.
 - Sound runs on its own FreeRTOS task (core 0) fed by a queue, so the animation never blocks: `sound()`.
+- `byte/nexus.ino` (only with `NEXUS_HOST` in secrets.h): Byte is a Nexus satellite. Its task (core 0) reads the
+  mic (I2S DIN 6, left slot; ES8311 reg 0x0A = 0x0C un-mutes the ADC output), turns 24 kHz into 16 kHz, streams
+  it to Nexus over TCP (protocol in `nexus/nexus/satellite.py`) except while `soundOn`, and queues Nexus's
+  replies for the main loop (`nexusLoop`). Answers play as `SND_NEXUS`, then `nexusSpoke()` tells Nexus.
+- CI compiles the sketch with and without the Nexus lines (`.github/workflows/byte.yml`); there's no
+  toolchain in the cloud sandbox.
 
 ## Kokoro
 `POST http://<mini-pc>:8880/v1/audio/speech` with JSON `{"model":"kokoro","voice":"af_heart","input":"...",

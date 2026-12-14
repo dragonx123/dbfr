@@ -251,6 +251,22 @@ def start_voice(window: Window):
     return listener
 
 
+def start_satellites():
+    """Let Byte (and other satellites on the home network) talk to Nexus, if that's on in the settings."""
+    from . import satellite, voice
+    from .assistant import Assistant
+    from .config import load_config
+    cfg = load_config()
+
+    def make_wake():
+        return voice.WakeWord(voice.wake_model(cfg)[0])
+    try:
+        return satellite.start(cfg, make_wake, lambda wav: voice.transcribe(wav, cfg), Assistant)
+    except OSError as e:
+        print(f"Nexus: satellites can't listen on port {cfg.satellite_port}: {e}", file=sys.stderr)
+        return None
+
+
 def main() -> int:
     from .__main__ import socket_path
     from .assistant import Assistant
@@ -258,6 +274,7 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     window = Window(Assistant())
     listener = start_voice(window)
+    satellites = start_satellites()
     server = start_server(window, socket_path())
     if not server.isListening():
         print(f"Nexus couldn't listen on {socket_path()}: {server.errorString()}", file=sys.stderr)

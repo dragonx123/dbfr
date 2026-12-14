@@ -14,6 +14,7 @@ mini PC's Kokoro voice server can be reached, he talks too.
 | Tap the background | Looks that way, ears up |
 | Long-press the background | Dance on/off (tap him while dancing for the next move) |
 | Menu button (☰, top-left) | Opens a drop-down menu: Feed, Talk, Dance, Sleep, then Scene, Wear, Fur and Voice (tap these to cycle through the choices). Tap outside the menu to close it |
+| Say "Hey Nexus" (with Nexus set up) | Ears up, then he answers your question in his voice |
 | Leave him alone for a minute | Yawns and falls asleep |
 
 Your scene, accessory and fur colour are saved. Serial Monitor (115200) commands include `v` to talk,
@@ -72,7 +73,25 @@ The first start downloads about 2 GB.
 Switch with **Voice** in the menu, or `g` in the Serial Monitor (it's saved). To change them, see the voice lines in `secrets.h.example`.
 Try mixes at `http://<mini-pc-ip>:8880/web`.
 
-## 3. Adding your own animations
+## 3. "Hey Nexus": ask your PC through Byte
+
+With **Nexus** (the PC assistant, in `nexus/`) installed with voice on, Byte can be its ears and voice:
+say "Hey Nexus" (or "Hey Jarvis" until you've trained "Hey Nexus", see `nexus/README.md`), and he perks
+his ears up, shows what you said, and answers in his own voice. You can also open the menu and tap
+**Ask Nexus** (it replaces "Talk" while he's connected), or type `q` in the Serial Monitor.
+
+1. On the PC, re-run the Nexus installer and answer **yes** to "Let Byte talk to Nexus". At the end it
+   prints 3 lines (`NEXUS_HOST`, `NEXUS_PORT`, `NEXUS_KEY`).
+2. Paste them at the bottom of `byte/secrets.h` and upload the sketch again.
+3. Byte's status line says **Nexus connected**.
+
+How it works: Byte streams his microphone to Nexus on your home network (never while he's making a sound
+himself). Nexus listens for the wake word, writes down what you said, asks your local AI and sends back
+the answer, which Byte says with Kokoro. Only your home network can connect, only with the key, and only
+sound goes in: Byte can't send Nexus commands. If Nexus wants to change something on your PC it asks
+"yes or no?" and Byte listens for your answer.
+
+## 4. Adding your own animations
 
 1. Draw the frames at **48x48** with a transparent background, in Piskel, Aseprite or LibreSprite.
    Using Byte's own colours from the PNGs in `art/` keeps the fur-colour button working; other colours get
@@ -95,11 +114,14 @@ Try mixes at `http://<mini-pc-ip>:8880/web`.
 - **He only meows when you double-tap:** he can't reach Kokoro. Check `KOKORO_HOST` in `secrets.h` and
   that `docker ps` on the mini PC shows `kokoro`.
 - **Colours look wrong** (negative-looking): in TFT_eSPI's `User_Setup.h`, turn `TFT_INVERSION_ON` on or off.
+- **Nexus doesn't hear you:** type `m` in the Serial Monitor. The mic peak should jump well above the
+  quiet level (a few hundred) when you talk. If it stays near 0, the mic isn't working.
+- **"Nexus said no: check NEXUS_KEY":** copy the 3 lines from the Nexus installer again (re-run it to see them).
+- **"Nexus disconnected"** or it never connects: is the PC on and Nexus running (`systemctl --user status nexus`)?
+  Is `NEXUS_HOST` the PC's home IP?
 - **Taps land in the wrong place:** type `t` in the Serial Monitor to print touch coordinates, then change
   `TOUCH_SWAP_XY` / `TOUCH_INVERT_X` / `TOUCH_INVERT_Y` at the top of the sketch.
 
 ## Ideas for later
 
-- The microphone to Whisper, so he can hear you (mic is on I2S DIN, GPIO 6).
-- Ask Hermes or the brain questions through him.
 - A sound or animation for each scene.
