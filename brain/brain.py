@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.26.0"
+VERSION = "0.26.1"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -2176,6 +2176,15 @@ def keep_alive(events, every: float | None = None):
         stop.set()
 
 
+# 🌪️ "any weather alerts?", "will there be tornadoes tonight?": small models don't reliably pick the tool,
+# so the brain asks the National Weather Service itself.
+ALERTS_RE = re.compile(r"\btornad\w*|\b(?:weather|storm|severe)\s+(?:alerts?|warnings?|watch(?:es)?)\b|"
+                       r"\b(?:any|active)\s+(?:weather\s+)?(?:alerts?|warnings?)\b|\bsevere (?:weather|storms?|thunderstorms?)\b",
+                       re.I)
+ALERTS_NOTE = ("\n\nThe brain just checked the US National Weather Service for the user's home (don't call any tool for "
+               "this): {facts}\nAnswer from this in 1 to 3 short sentences. If there's a warning, start with what to do "
+               "right now. If there's nothing active, say so, and that the National Weather Service's Storm Prediction "
+               "Center (spc.noaa.gov) shows the chance of storms later.")
 BRIEF_RE = re.compile(r"\b(?:morning|daily|today'?s) brief(?:ing)?\b|\bbrief me\b", re.I)
 BRIEF_NOTE = ("\n\nThe user wants their morning brief. Here is today, straight from their brain (use only this, "
               "invent nothing, and don't call any tools):\n{facts}\n\nWrite a short, friendly brief: a one-line greeting "
@@ -2342,6 +2351,14 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     if ask and BRIEF_RE.search(ask):   # ☀️ the morning brief: today's facts from the brain, written up by the AI
         yield {"type": "tool", "name": "today", "args": {}}
         system += BRIEF_NOTE.format(facts=brief_facts(CHAT_LEVEL))
+        use_tools, web = False, False
+    if ask and WEATHER_ALERTS and ALERTS_RE.search(ask):
+        yield {"type": "tool", "name": "weather_alerts", "args": {}}
+        try:
+            facts = weather_alerts_text()
+        except Exception as e:
+            facts = f"The National Weather Service couldn't be reached ({e})."
+        system += ALERTS_NOTE.format(facts=facts)
         use_tools, web = False, False
     found, query = "", web_query(history[-1]["content"]) if web and history and history[-1]["role"] == "user" \
         and isinstance(history[-1]["content"], str) and not images else ""

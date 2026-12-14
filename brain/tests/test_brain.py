@@ -2099,6 +2099,25 @@ class TestWeatherAlerts(VaultTest):
         self.assertEqual(ALERT_LOG, [])
         self.assertNotIn("weather_alerts", {t["name"] for t in b.chat_tools()})
 
+    def test_chat_checks_alerts_itself_when_asked(self):
+        b = self.wx(BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        ALERT_FEED[:] = [nws_alert("w1", "Tornado Warning")]
+        for ask in ("Any weather alerts?", "will there be tornados tonight", "is there a tornado warning"):
+            CHAT_LOG.clear(); SEARCH_LOG.clear(); ALERT_LOG.clear()
+            events = list(b.chat_stream([{"role": "user", "content": ask}], "auto", web=True))
+            self.assertIn({"type": "tool", "name": "weather_alerts", "args": {}}, events, ask)
+            self.assertEqual(len(ALERT_LOG), 1, ask)                 # the brain asked the NWS itself
+            system = CHAT_LOG[0]["messages"][0]["content"]
+            self.assertIn("TAKE COVER NOW", system, ask)
+            self.assertEqual(SEARCH_LOG, [], ask)                    # not a useless web search for the question
+        CHAT_LOG.clear(); ALERT_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "watch this video about storms in history"}], "auto"))
+        self.assertEqual(ALERT_LOG, [])                              # only real alert questions
+        c = b.load_conn(); c["location"] = None; b.save_conn(c)
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "Any weather alerts?"}], "auto"))
+        self.assertIn("No home location set", CHAT_LOG[0]["messages"][0]["content"])
+
     def test_chat_tool_and_web_route(self):
         b = self.wx()
         self.assertIn("weather_alerts", {t["name"] for t in b.chat_tools()})
