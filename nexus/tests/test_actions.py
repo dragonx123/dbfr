@@ -96,3 +96,54 @@ def test_minecraft(tmp_home, fake_run):
     assert call("minecraft", {"action": "status"}) == "Minecraft server is stopped."
     assert REGISTRY["minecraft_stop"].confirm is True
     assert REGISTRY["minecraft_stop"].describe() == "Stop the Minecraft server?"
+
+
+def _remote(tmp_home, host="me@minipc"):
+    cfg = tmp_home / ".config" / "nexus" / "config.toml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(f'minecraft_host = "{host}"\n')
+    return ["ssh", "-i", str(tmp_home / ".config" / "nexus" / "minecraft_key"), "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=5", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=accept-new",
+            "--", host]
+
+
+def test_minecraft_on_the_mini_pc(tmp_home, fake_run):
+    ssh = _remote(tmp_home)
+    fake_run.on(ssh + ["status"], out="running\n")
+    assert call("minecraft", {"action": "status"}) == "Minecraft server is running."
+    assert fake_run.calls[-1] == ssh + ["status"]
+    fake_run.on(ssh + ["status"], out="exited\n")
+    assert call("minecraft", {"action": "status"}) == "Minecraft server is stopped."
+    fake_run.on(ssh + ["start"])
+    assert call("minecraft", {"action": "start"}) == "Starting the Minecraft server."
+    fake_run.on(ssh + ["players"], out="There are 2 of a max of 20 players online: Alex, Sam\n")
+    assert call("minecraft", {"action": "players"}) == "There are 2 of a max of 20 players online: Alex, Sam"
+    fake_run.on(ssh + ["stop"])
+    assert call("minecraft_stop", {}) == "Minecraft server stopped."
+    assert fake_run.calls[-1] == ssh + ["stop"]
+    fake_run.on(ssh + ["restart"])
+    call("fix_restart_minecraft", {})
+    assert fake_run.calls[-1] == ssh + ["restart"]
+
+
+def test_minecraft_mini_pc_errors(tmp_home, fake_run):
+    ssh = _remote(tmp_home)
+    fake_run.on(ssh, code=255, err="ssh: connect to host minipc port 22: Connection timed out\n")
+    assert call("minecraft", {"action": "status"}).startswith("Can't reach the mini PC: ssh: connect")
+    fake_run.on(ssh + ["status"], out="missing\n")
+    assert call("minecraft", {"action": "status"}) == "There's no Minecraft container on the mini PC."
+    fake_run.on(ssh + ["players"], code=1, err="Error: No such container\n")
+    assert call("minecraft", {"action": "players"}).startswith("Couldn't ask the server")
+
+
+def test_minecraft_host_must_be_a_plain_login(tmp_home, fake_run):
+    _remote(tmp_home, host="-oProxyCommand=touch /tmp/x")
+    assert call("minecraft", {"action": "status"}).startswith("The Minecraft mini PC login in Nexus's settings")
+    assert fake_run.calls == []
+
+
+def test_minecraft_players_needs_the_mini_pc(tmp_home, fake_run):
+    cfg = tmp_home / ".config" / "nexus" / "config.toml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('minecraft_script = "/srv/mc/start.sh"\n')
+    assert "mini PC" in call("minecraft", {"action": "players"})

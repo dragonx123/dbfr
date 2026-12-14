@@ -194,5 +194,5 @@ def fix_system_update() -> str:
 @tool("fix_restart_minecraft", "Restart the Minecraft server (asks first).", confirm=True,
       describe=lambda: "Restart the Minecraft server? Players get disconnected.")
 def fix_restart_minecraft() -> str:
-    return _done(run.cmd(["systemctl", "--user", "restart", "nexus-minecraft"], timeout=120),
-                 "Restarted the Minecraft server.")
+    from .actions import mc_do
+    return mc_do("restart", "Restarted the Minecraft server.")

@@ -81,13 +81,19 @@ or lower (e.g. `0.35`), then restart it as above. `wake_word = false` turns the 
 | Restart a failed service | only a service that's listed as failed |
 | Clean the package cache | `paccache -rk2` (keeps the last 2 versions of each package) |
 | System update | shows what will change, then opens `paru -Syu` in a terminal you watch |
-| Restart / stop Minecraft | sends `stop` to the console, so the world saves |
+| Restart / stop Minecraft | sends `stop` to the console (or stops the Docker container on the mini PC), so the world saves |
 
 Anything else, Nexus explains and writes the commands out for you to run yourself.
 
 ## Good to know
 
-- **Minecraft** runs as a background service now. To see its console, run `tmux -L nexus-minecraft attach -t minecraft`; to leave without stopping it, press Ctrl+B, then D. To start it yourself: `systemctl --user start nexus-minecraft`.
+- **Minecraft on the mini PC** (Docker): give the installer its SSH login (`you@minipc`) and say yes to setting it up.
+  Nexus gets its own SSH key that can only do five things there: check, start, stop, restart, and see who's playing.
+  To set it up by hand, from the repo folder on this PC (fish):
+  `scp -r nexus/minipc you@minipc:nexus-minipc; and scp ~/.config/nexus/minecraft_key.pub you@minipc:nexus-minipc/`
+  then on the mini PC (bash): `sudo bash nexus-minipc/setup-minecraft.sh nexus-minipc/minecraft_key.pub`.
+  A different container name or compose folder goes after the key file (defaults: `minecraft`, `~/apps/minecraft`).
+- **Minecraft on this PC** runs as a background service. To see its console, run `tmux -L nexus-minecraft attach -t minecraft`; to leave without stopping it, press Ctrl+B, then D. To start it yourself: `systemctl --user start nexus-minecraft`.
 - **Log:** every request is saved locally in `~/.local/share/nexus/log.jsonl` and never leaves the PC. To turn it off, put `log = false` in `~/.config/nexus/config.toml`.
 - **Command line:** `~/.local/bin/nexus ask "how's my pc"` or `~/.local/bin/nexus chat`.
 - **Voice not working:** check the microphone isn't muted in the volume applet, then `journalctl --user -u nexus -n 30`.

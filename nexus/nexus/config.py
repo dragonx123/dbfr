@@ -13,6 +13,7 @@ class Config:
     agent_key: str = ""
     minecraft_dir: str = ""
     minecraft_script: str = ""
+    minecraft_host: str = ""    # SSH login of the PC running the Minecraft container, e.g. you@minipc
     log: bool = True
     shortcut: str = "Meta+Space"
     tts_url: str = ""           # Kokoro (OpenAI-compatible), e.g. http://localhost:8880/v1: spoken answers

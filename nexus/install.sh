@@ -42,7 +42,7 @@ case "${1:-}" in
 esac
 
 say "Installing the programs Nexus uses"
-sudo pacman -S --needed --noconfirm git python python-pyside6 tmux playerctl lm_sensors smartmontools \
+sudo pacman -S --needed --noconfirm git openssh python python-pyside6 tmux playerctl lm_sensors smartmontools \
     pacman-contrib konsole kde-cli-tools
 
 say "Getting the code"
@@ -71,9 +71,15 @@ had_key=no; [ -n "$(current agent_key)" ] && had_key=yes
 read -rs -p "Agent key (BRAIN_AGENT_TOKEN from the NAS; Enter keeps the saved one; hidden): " key; echo
 if command -v ollama >/dev/null; then echo "Models you have:"; ollama list 2>/dev/null | awk 'NR>1{print "  " $1}' || true; fi
 ask model "Ollama model"; model="${REPLY_VALUE:-qwen3:8b}"
-ask minecraft_dir "Minecraft server folder (blank to skip)"; mc_dir="$REPLY_VALUE"
-mc_script=""
-if [ -n "$mc_dir" ]; then ask minecraft_script "Minecraft start script or command"; mc_script="$REPLY_VALUE"; fi
+ask minecraft_host "Minecraft on your mini PC (Docker): its SSH login, e.g. you@minipc (blank if it's on this PC or none)"
+mc_host="$REPLY_VALUE"; mc_dir=""; mc_script=""
+if [ -n "$mc_host" ]; then
+    [[ "$mc_host" =~ ^([A-Za-z0-9._][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || \
+        { echo "That doesn't look like an SSH login (you@minipc)."; exit 1; }
+else
+    ask minecraft_dir "Minecraft server folder on this PC (blank to skip)"; mc_dir="$REPLY_VALUE"
+    if [ -n "$mc_dir" ]; then ask minecraft_script "Minecraft start script or command"; mc_script="$REPLY_VALUE"; fi
+fi
 case "$mc_dir$mc_script" in *'"'*|*'%'*|*'$'*) echo "Please use a folder and script without \" % or \$ in them."; exit 1 ;; esac
 ask shortcut "Shortcut key"; shortcut="${REPLY_VALUE:-Meta+Space}"
 ask voice "Turn on voice: hold to talk, a talk shortcut, spoken answers and the wake word? (yes/no)"
@@ -91,7 +97,7 @@ fi
 
 umask 077
 mkdir -p "$(dirname "$CONF")"
-NX_BRAIN="$brain_url" NX_KEY="$key" NX_MODEL="$model" NX_MCDIR="$mc_dir" NX_MCSCRIPT="$mc_script" \
+NX_BRAIN="$brain_url" NX_KEY="$key" NX_MODEL="$model" NX_MCDIR="$mc_dir" NX_MCSCRIPT="$mc_script" NX_MCHOST="$mc_host" \
 NX_SHORTCUT="$shortcut" NX_VOICE="$voice" NX_STT="$stt_url" NX_TTS="$tts_url" NX_TALK="$talk_key" NX_SAT="$sat" \
 python - "$CONF" <<'PY'
 import json, os, sys, tomllib
@@ -99,6 +105,7 @@ path = sys.argv[1]
 old = tomllib.load(open(path, "rb")) if os.path.exists(path) else {}
 new = {**old, "brain_url": os.environ["NX_BRAIN"], "model": os.environ["NX_MODEL"],
        "minecraft_dir": os.environ["NX_MCDIR"], "minecraft_script": os.environ["NX_MCSCRIPT"],
+       "minecraft_host": os.environ["NX_MCHOST"],
        "shortcut": os.environ["NX_SHORTCUT"], "voice": os.environ["NX_VOICE"] == "yes"}
 if new["voice"]:
     new.update(stt_url=os.environ["NX_STT"], tts_url=os.environ["NX_TTS"], talk_shortcut=os.environ["NX_TALK"])
@@ -140,6 +147,21 @@ ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f melspectrogram.
 70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f embedding_model.onnx
 94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb hey_jarvis_v0.1.onnx
 SUMS
+fi
+
+if [ -n "$mc_host" ]; then
+    say "Minecraft on the mini PC"
+    mc_key="$(dirname "$CONF")/minecraft_key"
+    [ -f "$mc_key" ] || ssh-keygen -q -t ed25519 -N "" -C nexus-minecraft -f "$mc_key"
+    read -r -p "Set up the mini PC now? It may ask for your password there a few times. (yes/no) [yes]: " mc_now
+    case "${mc_now:-yes}" in
+        [Yy]*)
+            ssh "$mc_host" 'rm -rf nexus-minipc' && scp -q -r "$REPO/nexus/minipc" "$mc_host:nexus-minipc" && \
+            scp -q "$mc_key.pub" "$mc_host:nexus-minipc/minecraft_key.pub" && \
+            ssh -t "$mc_host" 'sudo bash nexus-minipc/setup-minecraft.sh nexus-minipc/minecraft_key.pub; rm -rf nexus-minipc' || \
+                echo "Couldn't set up the mini PC. Re-run this installer when it's on, or see Minecraft in the Nexus README." ;;
+        *) echo "Later: re-run this installer, or follow \"Minecraft on the mini PC\" in the Nexus README." ;;
+    esac
 fi
 
 say "Admin helper (does only 3 things: drive health, restart a failed service, clean package cache)"
