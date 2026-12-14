@@ -15,8 +15,18 @@ class Config:
     minecraft_script: str = ""
     log: bool = True
     shortcut: str = "Meta+Space"
-    tts_url: str = ""
-    stt_url: str = ""
+    tts_url: str = ""           # Kokoro (OpenAI-compatible), e.g. http://localhost:8880/v1: spoken answers
+    stt_url: str = ""           # speech-to-text server; empty = Whisper inside Nexus
+    voice: bool = False         # hold to talk, talk shortcut, wake word
+    wake_word: bool = True
+    wake_model: str = ""        # empty = your hey_nexus.onnx, else the ready-made "Hey Jarvis"
+    wake_threshold: float = 0.5
+    stt_model: str = "Systran/faster-whisper-small"
+    whisper_model: str = "small.en"
+    tts_voice: str = "af_heart"
+    talk_shortcut: str = "Meta+Shift+Space"
+    satellite_port: int = 0     # Byte and other satellites, home network only; 0 = off
+    satellite_key: str = ""     # their secret (the installer makes it); never logged
 
 
 def config_path() -> Path:

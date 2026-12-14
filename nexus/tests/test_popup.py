@@ -68,3 +68,78 @@ def test_show_over_socket(window, tmp_home):
         s.sendall(b"show\n")
     assert wait(w.isVisible)
     server.close()
+
+
+class FakeListener:
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        if name in ("hold_start", "hold_stop", "listen", "pause", "resume"):
+            return lambda: self.calls.append(name)
+        raise AttributeError(name)
+
+
+class FakeSpeaker:
+    ready = True
+
+    def __init__(self):
+        self.said, self.stopped = [], 0
+
+    def say(self, text):
+        self.said.append(text)
+        return True
+
+    def stop(self):
+        self.stopped += 1
+
+
+@pytest.fixture
+def talking(window):
+    w, stub = window
+    lis, sp = FakeListener(), FakeSpeaker()
+    w.attach_voice(lis, sp, lambda wav: "fix my audio" if wav == b"WAV" else "", "Hey Nexus")
+    return w, stub, lis, sp
+
+
+def test_spoken_request_is_answered_out_loud_then_listens_for_yes(talking):
+    w, stub, lis, sp = talking
+    assert not w.mic.isHidden() and "Hey Nexus" in w.status.text()
+    w.bridge.woke.emit()
+    assert wait(w.isVisible) and w.status.text() == "Listening…"
+    w.bridge.audio.emit(b"WAV")
+    assert wait(lambda: sp.said and lis.calls[-1:] == ["listen"])
+    assert stub.asked == ["fix my audio"] and "You 🎙:** fix my audio" in w.transcript[0]
+    assert sp.said == ["Restart audio? (yes/no)"] and lis.calls == ["pause", "listen"]
+    w.bridge.audio.emit(b"WAV")      # the yes goes through ask(), where the code (not the AI) handles it
+    assert wait(lambda: len(stub.asked) == 2)
+
+
+def test_nothing_heard_goes_back_to_waiting(talking):
+    w, stub, lis, sp = talking
+    w.bridge.audio.emit(None)
+    assert lis.calls == ["resume"] and "didn't catch" in w.status.text()
+    w.bridge.audio.emit(b"silence")  # Whisper heard nothing
+    assert wait(lambda: lis.calls == ["resume", "resume"]) and stub.asked == []
+
+
+def test_typed_requests_stay_quiet_and_hold_to_talk(talking):
+    w, stub, lis, sp = talking
+    w.input.setText("audio broke")
+    w.send()
+    assert wait(lambda: not w.busy)
+    assert sp.said == [] and lis.calls == []
+    w.mic.pressed.emit()
+    w.mic.released.emit()
+    assert lis.calls == ["hold_start", "hold_stop"] and sp.stopped == 1
+
+
+def test_talk_over_socket(talking, tmp_home):
+    w, _, lis, _ = talking
+    path = str(tmp_home.parent / "run" / "nexus.sock")
+    server = popup.start_server(w, path)
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(path)
+        s.sendall(b"talk\n")
+    assert wait(lambda: lis.calls == ["listen"]) and w.isVisible()
+    server.close()

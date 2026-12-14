@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Talk to Nexus
+Comment=Open Nexus and listen for one request
+Exec=@HOME@/.local/bin/nexus talk
+Icon=preferences-desktop-personal
+NoDisplay=true
+X-KDE-GlobalAccel-CommandShortcut=true

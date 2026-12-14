@@ -47,3 +47,11 @@ def test_fake_run_prefix(fake_run):
     assert run.cmd(["systemctl", "--user", "restart", "x"]).out == "b"
     assert run.cmd(["systemctl", "--user", "status"]).out == "a"
     assert len(fake_run.calls) == 2
+
+
+def test_wakeword_command(tmp_home, capsys):
+    from nexus.__main__ import main
+    src = tmp_home / "hey_nexus.onnx"
+    src.write_bytes(b"model")
+    assert main(["wakeword", str(src)]) == 0 and "Hey Nexus" in capsys.readouterr().out
+    assert main(["wakeword", str(tmp_home / "missing.onnx")]) == 1

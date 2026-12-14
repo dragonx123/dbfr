@@ -6,11 +6,14 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -39,6 +42,8 @@ class MainActivity : Activity() {
         const val EXTRA_RELOAD = "reload"
         private const val REQ_FILES = 1
         private const val REQ_MIC = 2
+        private const val REQ_NOTIFY = 3
+        const val ACTION_ALERTS_ON = "dev.brain.app.ALERTS_ON"
 
         // What was shared, until the web app asks for it (BrainAndroid.takeShare()). Survives the
         // activity being recreated, e.g. while the address is being set up.
@@ -51,17 +56,60 @@ class MainActivity : Activity() {
     private var base: String = ""
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var micRequest: PermissionRequest? = null
+    @Volatile private var pageUrl = ""   // the page now showing: the bridge only answers the brain itself
 
     /** Called by the web app (brain/web/index.html, takeAndroidShare). Returns the share once. */
     inner class Bridge {
         @JavascriptInterface
-        fun takeShare(): String = synchronized(lock) { (pendingShare ?: "").also { pendingShare = null } }
+        fun takeShare(): String {
+            if (!Address.sameOrigin(base, pageUrl)) return ""
+            return synchronized(lock) { (pendingShare ?: "").also { pendingShare = null } }
+        }
+
+        /** 🌪️ The web app's login, so weather alerts keep working while the app is closed (AlertService). */
+        @JavascriptInterface
+        fun setToken(token: String) {
+            if (!Address.sameOrigin(base, pageUrl) || token.isBlank()) return
+            Prefs.setToken(this@MainActivity, token)
+            runOnUiThread { startAlerts() }
+        }
+    }
+
+    private fun startAlerts() {
+        if (!Prefs.alertsOn(this)) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+            return   // carries on in onRequestPermissionsResult
+        }
+        AlertService.start(this)
+        askBatteryOnce()
+    }
+
+    /** Without this, Android can pause the app's connection at night and a warning comes late. */
+    @SuppressLint("BatteryLife")
+    private fun askBatteryOnce() {
+        if (Prefs.batteryAsked(this)) return
+        Prefs.setBatteryAsked(this)
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (e: ActivityNotFoundException) {
+        }
+    }
+
+    private fun handleAlertsOn(intent: Intent?) {
+        if (intent?.action != ACTION_ALERTS_ON) return
+        Prefs.setAlertsOn(this, true)
+        Toast.makeText(this, "Weather alerts on", Toast.LENGTH_SHORT).show()
+        if (!Prefs.token(this).isNullOrEmpty()) startAlerts()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleShare(intent)
+        handleAlertsOn(intent)
         val url = Prefs.url(this)
         if (url == null) {
             // Stay alive under Setup: the read permission for shared photos ends when this activity does.
@@ -117,6 +165,7 @@ class MainActivity : Activity() {
             web.loadUrl(base)
         }
         handleShare(intent)
+        handleAlertsOn(intent)
     }
 
     // ------------------------------------------------------------------ Share to Brain
@@ -184,7 +233,12 @@ class MainActivity : Activity() {
             if (request.isForMainFrame) errorView.visibility = View.VISIBLE
         }
 
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            pageUrl = url
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
+            pageUrl = url
             if (Address.sameOrigin(base, url)) view.evaluateJavascript("window.dispatchEvent(new Event('brainshare'))", null)
         }
     }
@@ -238,6 +292,15 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NOTIFY) {
+            if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, "Weather alerts need notifications. Allow them for Brain in Android Settings.",
+                    Toast.LENGTH_LONG).show()
+            }
+            AlertService.start(this)
+            askBatteryOnce()
+            return
+        }
         if (requestCode != REQ_MIC) return
         val req = micRequest ?: return
         micRequest = null

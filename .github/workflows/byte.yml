@@ -1,0 +1,39 @@
+name: Byte (compile check)
+
+on:
+  push:
+    paths: ["byte/**", ".github/workflows/byte.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        nexus: [without, with]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: ESP32 core and TFT_eSPI
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install TFT_eSPI
+          cp byte/tft_setup/User_Setup.h "$HOME/Arduino/libraries/TFT_eSPI/User_Setup.h"
+      - name: Fake secrets.h (placeholders, not real ones)
+        run: |
+          cp byte/byte/secrets.h.example byte/byte/secrets.h
+          if [ "${{ matrix.nexus }}" = with ]; then
+            printf '#define NEXUS_HOST "nexus-pc"\n#define NEXUS_PORT 8790\n#define NEXUS_KEY "placeholder-key-for-ci-only"\n' >> byte/byte/secrets.h
+          fi
+      - name: Compile
+        run: |
+          arduino-cli compile --warnings default \
+            --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" \
+            byte/byte

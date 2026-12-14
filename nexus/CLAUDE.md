@@ -4,6 +4,7 @@
 - The PC is CachyOS + KDE + fish: commands shown to the user are fish syntax.
 - Safety rules, don't break them:
   - No tool may run a free-form command or take a command string. Every program runs through `run.cmd` with an argv list, and every AI-supplied argument is checked first.
+  - The only long-running programs (microphone `arecord`, speaker `pw-play`) start through `run.stream` with fixed argv lists in `voice.py`; the AI never reaches them.
   - A yes is handled in code (`Assistant.confirm`), never by the model. Anything that changes the PC is `confirm=True` with a `describe`.
   - New fixes go in `nexus/fixes.py` as `fix_*` with `confirm=True` and a test.
   - Admin actions live only in `root/nexus-root`, which has exactly three: smart, restart-failed, clean-cache. Don't add a free-form one.

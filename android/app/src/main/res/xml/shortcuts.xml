@@ -10,4 +10,14 @@
             android:targetClass="dev.brain.app.SetupActivity"
             android:targetPackage="dev.brain.app" />
     </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="alerts_on"
+        android:shortcutShortLabel="@string/alerts_on">
+        <intent
+            android:action="dev.brain.app.ALERTS_ON"
+            android:targetClass="dev.brain.app.MainActivity"
+            android:targetPackage="dev.brain.app" />
+    </shortcut>
 </shortcuts>

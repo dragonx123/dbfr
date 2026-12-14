@@ -20,7 +20,7 @@
 //   Wear (accessory), Fur colour and Voice. Tap outside it (or the button again) to close.
 //
 // BOOT button: short press = happy (next move while dancing), long press = dance on/off
-// Serial 115200: v talk, g switch voice, x next trick (extra animation), h happy, s sleep, i idle, c curious, d dance, n next move, +/- tempo,
+// Serial 115200: q ask Nexus, m mic meter, v talk, g switch voice, x next trick (extra animation), h happy, s sleep, i idle, c curious, d dance, n next move, +/- tempo,
 //                b next scene, a next accessory, k next fur colour, f feed, p purr, w startle,
 //                t touch debug on/off
 // From your own code: startDance(bpm), stopDance(), poke(), feed(), nextScene(), setAccessory(n),
@@ -128,16 +128,22 @@ unsigned long lastPetTap = 0;       // for double-tap = talk
 // ---------- sound: ES8311 codec -> FM8002E amp -> speaker ----------
 // Sounds play on their own task (core 0) so the animation never stutters.
 const int I2S_MCLK = 4, I2S_BCLK = 5, I2S_LRCK = 7, I2S_DOUT = 8;
+#ifdef NEXUS_HOST
+const int I2S_DIN = 6;              // microphone, only used to talk to Nexus (nexus.ino)
+#else
+const int I2S_DIN = -1;
+#endif
 const int PA_EN = 1;                // amp enable, LOW = on
 const uint8_t ES8311_ADDR = 0x18;
 const int SAMPLE_RATE = 24000;      // Kokoro's PCM rate
 I2SClass i2s;
 bool audioOk = false;
 
-enum SoundKind : uint8_t { SND_MEOW, SND_PURR, SND_CHOMP, SND_SAY };
-struct SoundCmd { uint8_t kind; float pitch, secs; char text[200]; };
+enum SoundKind : uint8_t { SND_MEOW, SND_PURR, SND_CHOMP, SND_SAY, SND_NEXUS, SND_NEXUS_Q };
+struct SoundCmd { uint8_t kind; float pitch, secs; char text[400]; };
 QueueHandle_t soundQ;
 volatile bool speaking = false;     // mouth moves while true
+volatile bool soundOn = false;      // any sound playing (the mic isn't sent to Nexus then)
 volatile bool purring = false;
 volatile unsigned long purrSoundUntil = 0;
 
@@ -161,6 +167,9 @@ bool es8311Init() {                 // known-good DAC playback setup, MCLK = 256
     {0x32,0xBF},{0x37,0x08},{0x44,0x50},
   };
   for (auto& r : init) { es8311Write(r[0], r[1]); delay(1); }
+#ifdef NEXUS_HOST
+  es8311Write(0x0A, 0x0C);          // un-mute the microphone's output to the ESP32 (16-bit I2S)
+#endif
   return true;
 }
 
@@ -311,6 +320,7 @@ void soundTask(void*) {
   SoundCmd c;
   for (;;) {
     if (xQueueReceive(soundQ, &c, portMAX_DELAY) != pdTRUE) continue;
+    soundOn = true;
     ampOn();
     switch (c.kind) {
       case SND_MEOW:  synthMeow(c.pitch, c.secs); break;
@@ -321,8 +331,15 @@ void soundTask(void*) {
         setStatus("Thinking...");
         if (!kokoroSay(c.text)) { speaking = true; synthMeow(1.0f, 0.55f); speaking = false; }
         break;
+      case SND_NEXUS: case SND_NEXUS_Q:             // Nexus's answer, in Byte's voice
+        if (!kokoroSay(c.text)) { speaking = true; synthMeow(1.0f, 0.55f); speaking = false; }
+        ampOff();
+        delay(250);                                 // let the room go quiet before listening again
+        if (c.kind == SND_NEXUS_Q) setStatus("Say yes or no");
+        nexusSpoke();
+        break;
     }
-    if (uxQueueMessagesWaiting(soundQ) == 0) ampOff();
+    if (uxQueueMessagesWaiting(soundQ) == 0) { ampOff(); soundOn = false; }
   }
 }
 
@@ -431,7 +448,7 @@ void drawMenuButton() {
 void menuLabel(int i, char* out, size_t n) {
   switch (i) {
     case 0: snprintf(out, n, "Feed"); break;
-    case 1: snprintf(out, n, "Talk"); break;
+    case 1: snprintf(out, n, nexusConnected() ? "Ask Nexus" : "Talk"); break;
     case 2: snprintf(out, n, mood == DANCE ? "Stop dancing" : "Dance"); break;
     case 3: snprintf(out, n, (mood == SLEEP || mood == YAWN) ? "Wake up" : "Sleep"); break;
     case 4: snprintf(out, n, "Scene: %s", SCENE_NAMES[scene]); break;
@@ -622,7 +639,7 @@ void menuTap(int x, int y) {
   int i = constrain((y - MY - 3) / ITEM_H, 0, MENU_ITEMS - 1);
   switch (i) {
     case 0: closeMenu(); if (mood != FEED) feed(); break;
-    case 1: closeMenu(); lastInteract = millis(); setMood(IDLE); talk(); break;
+    case 1: closeMenu(); lastInteract = millis(); setMood(IDLE); if (nexusConnected()) nexusAsk(); else talk(); break;
     case 2: closeMenu(); if (mood == DANCE) stopDance(); else startDance(bpm); break;
     case 3: closeMenu(); if (mood == SLEEP || mood == YAWN) startle(); else { lastInteract = millis(); setMood(YAWN); } break;
     case 4: nextScene(); break;                         // redraws the screen and the menu
@@ -951,11 +968,12 @@ void setup() {
   // sound: amp off, start I2S (so MCLK runs), then set up the codec
   pinMode(PA_EN, OUTPUT);
   digitalWrite(PA_EN, HIGH);
-  i2s.setPins(I2S_BCLK, I2S_LRCK, I2S_DOUT, -1, I2S_MCLK);
+  i2s.setPins(I2S_BCLK, I2S_LRCK, I2S_DOUT, I2S_DIN, I2S_MCLK);
   if (i2s.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO) && es8311Init()) {
     soundQ = xQueueCreate(3, sizeof(SoundCmd));
     xTaskCreatePinnedToCore(soundTask, "sound", 12288, nullptr, 1, nullptr, 0);
     audioOk = true;
+    nexusBegin();
   } else {
     Serial.println("Sound not working: I2S or ES8311 failed");
   }
@@ -1026,6 +1044,8 @@ void loop() {
     if (c == 'f') feed();
     if (c == 'p') purr(2500);
     if (c == 'w') startle();
+    if (c == 'q') nexusAsk();
+    if (c == 'm') nexusMeter();
     if (c == 't') { touchDebug = !touchDebug; Serial.println(touchDebug ? "touch debug ON" : "touch debug OFF"); }
   }
 
@@ -1057,6 +1077,8 @@ void loop() {
     statusUntil = statusText[0] ? now + 6000 : 0;
   }
   if (statusUntil && now > statusUntil) { statusUntil = 0; clearStatus(); }
+
+  if (audioOk) nexusLoop(now);
 
   if (now - lastFrame < FRAME_MS) return;
   lastFrame = now;

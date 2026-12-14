@@ -3785,6 +3785,8 @@ async function start() {
     shell(); await loadNotes(); route();
     S.ready = true;
     pollAlerts();
+    // 🌪️ the Brain Android app keeps listening for weather warnings with this login while the app is closed
+    if (window.BrainAndroid && window.BrainAndroid.setToken) try { window.BrainAndroid.setToken(S.token || ""); } catch {}
     // opened from the phone's share menu (installed app): ?title=…&text=…&url=…
     const sp = new URLSearchParams(location.search);
     // home-screen shortcuts (long-press the app icon): ?go=capture | task | chat | voice
