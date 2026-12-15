@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.27.1"
+VERSION = "0.28.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1308,6 +1308,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return {"cards": study_cards(arg("path") or "", arg("folder") or "", str(arg("cram") or "") in ("1", "true"))}
     if route == "study/grade" and method == "POST":
         return grade_card(str(body.get("id", "")), int(body.get("grade") or 0))
+    if route == "study/undo" and method == "POST":
+        return undo_grade(str(body.get("id", ""))) or {}
     if route == "study/make" and method == "POST":
         return make_flashcards(body.get("path") or "", str(body.get("topic") or "")[:200], body.get("count") or 10)
     if route == "study/add" and method == "POST":
@@ -3686,7 +3688,8 @@ def study_cards(path: str = "", folder: str = "", cram: bool = False) -> list[di
                 continue
             seen.add(c["id"])
             st = d["cards"].get(c["id"])
-            item = dict(c, path=p, title=title_of_path(p), state=st)
+            item = dict(c, path=p, title=title_of_path(p), state=st,   # next: days until it comes back, per grade
+                        next={str(g): schedule(st, g, now().date())["ivl"] for g in (1, 2, 3, 4)})
             (new if not st else due if st["due"] <= today else rest).append(item)
     due.sort(key=lambda c: c["state"]["due"])
     out = due + new[:NEW_PER_SESSION]
@@ -3699,6 +3702,7 @@ def grade_card(cid: str, grade: int) -> dict:
     today = now().date()
     with _study_lock:
         d = load_study()
+        d["undo"] = {"id": cid, "prev": d["cards"].get(cid), "day": today.isoformat()}  # ↩ the last grade can be taken back
         st = schedule(d["cards"].get(cid), grade, today)
         d["cards"][cid] = st
         log = d.setdefault("log", {})
@@ -3707,6 +3711,27 @@ def grade_card(cid: str, grade: int) -> dict:
             del log[k]
         save_study(d)
     return st
+
+
+def undo_grade(cid: str) -> dict | None:
+    """Take back the last grade (only the very last one, once): the card goes back to how it was."""
+    with _study_lock:
+        d = load_study()
+        u = d.get("undo")
+        if not isinstance(u, dict) or u.get("id") != cid:
+            raise ApiError(409, "Only the last card you graded can be undone.")
+        if u.get("prev"):
+            d["cards"][cid] = u["prev"]
+        else:
+            d["cards"].pop(cid, None)
+        log = d.setdefault("log", {})
+        if log.get(u.get("day"), 0) > 0:
+            log[u["day"]] -= 1
+            if not log[u["day"]]:
+                del log[u["day"]]
+        del d["undo"]
+        save_study(d)
+        return u.get("prev")
 
 
 def _study_source(path: str = "", topic: str = "") -> tuple[str, list[str]]:
