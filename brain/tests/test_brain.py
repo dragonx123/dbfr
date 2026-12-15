@@ -187,6 +187,12 @@ class FakeAI(BaseHTTPRequestHandler):
                                            for i, t in enumerate(body["texts"])), key=lambda r: -r["score"]))
         if self.path == "/v1/audio/transcriptions":
             return self._json(200, {"text": "Remind me to buy milk tomorrow and call the vet."})
+        if self.path == "/v1/chat/completions" and "Write one web search query" in json.dumps(body.get("messages", [])[:1]):
+            QUERY_LOG.append(body)          # 🌐 the chat model writes the search query first
+            if not QUERY_AI.get("fn"):      # not set by the test: fail, so the old way is used
+                return self._json(500, {"error": "no query writer here"})
+            answer, finish = QUERY_AI["fn"](body["messages"]), QUERY_AI.get("finish", "stop")
+            return self._json(200, {"choices": [{"message": {"content": answer}, "finish_reason": finish}]})
         if self.path == "/v1/chat/completions" and body.get("stream") is False:
             CHAT_LOG.append(body)
             prompt = json.dumps(body["messages"])
@@ -260,6 +266,8 @@ def start_server(handler):
 
 
 SEARCH_LOG: list[str] = []
+QUERY_LOG: list[dict] = []
+QUERY_AI: dict = {}
 SPEAK_LOG: list[dict] = []
 RERANK_LOG: list[dict] = []
 BROWSE_LOG: list[dict] = []
@@ -1761,6 +1769,63 @@ class TestServer(VaultTest):
         self.assertIn("http://", b.https_hint("https://100.64.0.1:8181/v1", err))
         self.assertEqual(b.https_hint("http://100.64.0.1:8181/v1", err), "")
         self.assertEqual(b.https_hint("https://example.com", OSError("connection refused")), "")
+
+    def _ask_with_web(self, b, chat, answer=None, finish="stop", want="auto"):
+        QUERY_AI.clear(); QUERY_LOG.clear(); SEARCH_LOG.clear(); CHAT_LOG.clear()
+        if answer is not None:
+            QUERY_AI.update(fn=answer if callable(answer) else (lambda m: answer), finish=finish)
+        try:
+            return list(b.chat_stream(chat, want, web=True))
+        finally:
+            QUERY_AI.clear()
+
+    def test_the_chat_model_writes_the_search_query(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        ask = "Give me a step by step guide to install Arch Linux, in a table please"
+        events = self._ask_with_web(b, [{"role": "user", "content": ask}], "install Arch Linux")
+        self.assertEqual(SEARCH_LOG[0], "install Arch Linux")                   # only the subject is searched
+        self.assertIn({"type": "tool", "name": "web_search", "args": {"query": "install Arch Linux"}}, events)  # shown
+        q = QUERY_LOG[0]
+        self.assertEqual(q["messages"][0]["role"], "system")
+        self.assertTrue(q["messages"][0]["content"].startswith("Write one web search query for the user's latest message."))
+        self.assertIn("Never add private details.", q["messages"][0]["content"])
+        self.assertEqual(q["messages"][-1], {"role": "user", "content": ask})
+        self.assertEqual((q["temperature"], q["max_tokens"], q["stream"]), (0.2, 400, False))
+        self.assertEqual(q["model"], CHAT_LOG[-1]["model"])                      # the same model as the chat
+        last = [m for m in CHAT_LOG[-1]["messages"] if m["role"] == "user"][-1]
+        self.assertEqual(last["content"], ask)                                   # the answer still gets the whole request
+
+    def test_the_search_query_fills_in_it_from_the_chat(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        chat = [{"role": "user", "content": "How do I set up Radarr with qBittorrent?"},
+                {"role": "assistant", "content": "Radarr talks to qBittorrent through its Web UI."},
+                {"role": "user", "content": "find me a step by step guide for it"}]
+        seen = []
+        def writer(msgs):
+            seen.append(msgs)
+            return '"Radarr qBittorrent setup"'                                 # quotes are taken off
+        self._ask_with_web(b, chat, writer)
+        self.assertEqual(SEARCH_LOG[0], "Radarr qBittorrent setup")
+        self.assertIn("Radarr", json.dumps(seen[0][1:-1]))                        # it was given the earlier messages
+        self.assertEqual(self._ask_with_web(b, chat[:2] + [{"role": "user", "content": "1"}], "1") and QUERY_LOG, [])  # a reply: no search
+
+    def test_the_search_query_falls_back_to_the_message(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        chat = [{"role": "user", "content": "search for who is natsu?"}]
+        for answer, finish in (("", "stop"), ("line one\nline two", "stop"), ("x" * 101, "stop"),
+                               ("who is natsu", "length"), (None, "stop")):          # empty, lines, too long, cut off, error
+            self._ask_with_web(b, chat, answer, finish)
+            self.assertEqual(len(QUERY_LOG), 1, (answer, finish))
+            self.assertEqual(SEARCH_LOG[0], "who is natsu?", (answer, finish))
+
+    def test_the_search_query_keeps_thinking_on_for_qwen4(self):
+        b = load_brain(self.vault, BRAIN_CHAT_LAPTOP_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)   # thinking off on the mini PC
+        chat = [{"role": "user", "content": "what's new in python 3.14?"}]
+        self._ask_with_web(b, chat, "Python 3.14 new features", want="laptop:qwen4")
+        self.assertNotIn("think", QUERY_LOG[0])
+        self.assertNotIn("/no_think", json.dumps(QUERY_LOG[0]["messages"]))
+        self._ask_with_web(b, chat, "Python 3.14 new features", want="laptop:qwen3:4b")
+        self.assertIs(QUERY_LOG[0]["think"], False)
 
     def test_laptop_takes_over_when_the_pc_is_off(self):
         msg = [{"role": "user", "content": "hi"}]
