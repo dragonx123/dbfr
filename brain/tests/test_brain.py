@@ -1733,6 +1733,11 @@ class TestServer(VaultTest):
         self.assertNotIn("flamingo", sent)
         bad = list(b.chat_stream([{"role": "user", "content": "hi"}], "conn:gone:fake-model"))
         self.assertEqual(bad[0]["type"], "error")
+        st = b.backend_status({"name": "x", "label": "X", "url": AI_URL + "/ha/v1", "model": "", "key": "wrong"}, fresh=True)
+        self.assertIn(st["note"], ("wrong or missing key", "error 404"))
+        r = b.web_api("POST", "connections/test", {}, {"id": "qwen-box"})      # Test checks the model list
+        self.assertTrue(r["ok"])
+        self.assertIn("fake-model", r["result"])
         # 🏠 "this is my own computer": local notes too (like the PC), private ones still never
         qwen = lambda: next(a for a in b.load_conn()["apis"] if a["id"] == "qwen-box")
         b.web_api("POST", "connections/api", {}, {"id": "qwen-box", "name": "Qwen box", "base": AI_URL + "/v1", "own": True})
