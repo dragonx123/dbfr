@@ -1893,7 +1893,7 @@ function createGalaxy(canvas, data, opts = {}) {
   };
   const nodes = data.nodes.map(mk);
   const allEdges = data.edges.map(e => ({ s: byId.get(e.s), t: byId.get(e.t), auto: e.auto })).filter(e => e.s && e.t);
-  const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: null, color: "topic", spin: !calm, names: true, core: true, worm: false, comets: true, today: true, ...(opts.state || {}) };
+  const st = { showAuto: true, showOrphans: true, showPrivate: true, hidden: new Set(), local: null, color: "topic", spin: !calm, names: true, core: true, worm: false, comets: true, today: true, dust: true, ...(opts.state || {}) };
   let until = null;   // timeline: only notes written by this day are shown
   const meteors = []; let nextMeteor = performance.now() + 2500;
   let edges = [], visible = [], adj = new Map(), alpha = 1, raf = 0, running = true, hover = null, selected = null, dim = 0, lit = new Set();   // lit = stars an answer used (Ask the galaxy) or a 🧭 path
@@ -1922,6 +1922,53 @@ function createGalaxy(canvas, data, opts = {}) {
     { dir: [.12, .55, .83], size: .026, col: [170, 150, 200], ring: false },
   ].map(p => { const l = Math.hypot(...p.dir); return { ...p, x: p.dir[0] / l, y: p.dir[1] / l, z: p.dir[2] / l }; });
   // one pre-drawn glow per colour (much faster than gradients every frame)
+  // 🌫 dust clouds far away, like the Hubble pictures: glowing gas with dark dust pillars and bright rims.
+  // Each is painted once from noise (one per frame, so opening the galaxy never stalls) and then just drawn.
+  const lattice = Float32Array.from({ length: 65536 }, rnd);
+  const vnoise = (x, y) => {
+    const X = Math.floor(x), Y = Math.floor(y), fx = x - X, fy = y - Y, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const at = (i, j) => lattice[((i & 255) << 8) | (j & 255)];
+    const a = at(X, Y), b = at(X + 1, Y), c = at(X, Y + 1), d = at(X + 1, Y + 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  };
+  const fbm = (x, y, o = 5) => { let t = 0, amp = .5, f = 1, sum = 0; for (let i = 0; i < o; i++) { t += vnoise(x * f, y * f) * amp; sum += amp; amp *= .5; f *= 2.03; } return t / sum; };
+  const smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+  const DUST_KINDS = {   // gas colours (two, mixed by noise), rim colour, dust colour, and how the dust is shaped
+    pillars: { a: [70, 130, 215], b: [215, 160, 95], rim: [255, 215, 160], dust: [34, 20, 16], pillars: true },
+    horse: { a: [175, 55, 70], b: [225, 120, 105], rim: [255, 190, 170], dust: [20, 12, 14], pillars: true },
+    wisps: { a: [95, 140, 235], b: [235, 135, 70], rim: [255, 225, 190], dust: [30, 22, 26], pillars: false },
+  };
+  function paintDust(cl) {
+    const S = 224, c = document.createElement("canvas"); c.width = c.height = S;
+    const g = c.getContext("2d"), img = g.createImageData(S, S), px = img.data, k = DUST_KINDS[cl.kind], o = cl.seed * 17.3;
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const u = i / S * 2 - 1, v = j / S * 2 - 1;
+      const qx = fbm(u * 1.8 + o, v * 1.8, 4), qy = fbm(u * 1.8 + o + 5.2, v * 1.8 + 1.3, 4);   // warp the noise so it swirls
+      const n = fbm(u * 2.2 + qx * 1.6 + o, v * 2.2 + qy * 1.6);
+      const r = Math.hypot(u, v * 1.15) + (n - .5) * .7, m = Math.pow(smooth(1, .25, r), 1.4);   // ragged round edge
+      if (m <= 0) continue;
+      const gas = m * smooth(.32, .78, n), mix = fbm(u * 1.4 + o + 9, v * 1.4 + 4, 3);
+      // dust: tall pillars rising from the bottom, or loose lanes across the middle
+      let d = fbm(u * 3 + qy * 1.2 + o, v * (k.pillars ? 1.4 : 3) + qx * 1.2, 5);
+      if (k.pillars) d += v * .32 - Math.abs(Math.sin(u * 2.4 + o)) * .12;
+      const th = k.pillars ? .56 : .6, dust = smooth(th, th + .07, d) * m, rim = Math.exp(-Math.pow((d - th) / .03, 2)) * m * (.35 + gas);
+      const lr = (a, b) => a + (b - a) * smooth(.35, .65, mix);
+      let R = lr(k.a[0], k.b[0]) * gas + k.rim[0] * rim * .55, G = lr(k.a[1], k.b[1]) * gas + k.rim[1] * rim * .55, B = lr(k.a[2], k.b[2]) * gas + k.rim[2] * rim * .55;
+      R += (k.dust[0] - R) * dust; G += (k.dust[1] - G) * dust; B += (k.dust[2] - B) * dust;
+      const A = Math.min(1, Math.max(dust * .92, Math.max(R, G, B) / 255 * .85));   // dust hides the stars behind it; gas only veils them
+      if (A <= .004) continue;
+      const at = (j * S + i) * 4;
+      px[at] = Math.min(255, R / A); px[at + 1] = Math.min(255, G / A); px[at + 2] = Math.min(255, B / A); px[at + 3] = A * 255;
+    }
+    g.putImageData(img, 0, 0); cl.img = c;
+  }
+  const dusts = [
+    { dir: [.35, .2, -.92], size: .62, kind: "pillars", rot: -.12, seed: 1 },
+    { dir: [-.88, -.1, .42], size: .5, kind: "horse", rot: .3, seed: 2 },
+    { dir: [.5, .45, .74], size: .7, kind: "wisps", rot: .9, seed: 3 },
+    { dir: [-.3, -.55, -.78], size: .42, kind: "wisps", rot: -.7, seed: 4 },
+    { dir: [.95, -.25, -.1], size: .48, kind: "pillars", rot: 2.9, seed: 5 },
+  ].map(p => { const l = Math.hypot(...p.dir); return { ...p, x: p.dir[0] / l, y: p.dir[1] / l, z: p.dir[2] / l, img: null }; });
   const sprites = new Map();
   const sprite = col => {
     if (sprites.has(col)) return sprites.get(col);
@@ -2063,6 +2110,16 @@ function createGalaxy(canvas, data, opts = {}) {
       const a = s.b * (calm ? .75 : .6 + .4 * Math.sin(time * 1.1 + s.tw));
       if (s.glow) { ctx.globalAlpha = a * .5; ctx.drawImage(sprite(s.c), sp.x - 7, sp.y - 7, 14, 14); }
       ctx.globalAlpha = a; ctx.fillStyle = s.c; ctx.fillRect(sp.x - s.s / 2, sp.y - s.s / 2, s.s, s.s);
+    }
+    if (st.dust) {   // 🌫 the dust clouds, over the far stars so their dark pillars hide the ones behind
+      let painted = false;
+      for (const cl of dusts) {
+        if (!sky(cl.x, cl.y, cl.z, sp)) continue;
+        const r = cl.size * sp.k; if (sp.x < -r || sp.y < -r || sp.x > W + r || sp.y > H + r) continue;
+        if (!cl.img) { if (painted) { kick(); continue; } paintDust(cl); painted = true; }
+        ctx.save(); ctx.globalAlpha = .72 * (1 - dim * .55); ctx.translate(sp.x, sp.y); ctx.rotate(cl.rot);
+        ctx.drawImage(cl.img, -r, -r, r * 2, r * 2); ctx.restore();
+      }
     }
     for (const pl of planets) {
       if (!sky(pl.x, pl.y, pl.z, sp)) continue;
@@ -2368,7 +2425,7 @@ function createGalaxy(canvas, data, opts = {}) {
 
   return {
     stop() { running = false; cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("keydown", onKey); canvas.oncontextmenu = null; },
-    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => !["color", "spin", "names", "worm", "today"].includes(k))); },
+    set(patch) { Object.assign(st, patch); rebuild(Object.keys(patch).some(k => !["color", "spin", "names", "worm", "today", "dust"].includes(k))); },
     state: st, fit, select: (id, fly = true) => select(id ? byId.get(id) || null : null, fly),
     zoom(f) { tween = null; lastTouch = performance.now(); cam.dist = Math.max(40, Math.min(8000, cam.dist / f)); kick(); },
     light(ids, fly = true) {   // light up these notes' stars and fly to frame them; [] clears
@@ -2444,7 +2501,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
   if (S.graph) S.graph.stop();
   const saved = JSON.parse(store.get("brain.gstate") || "{}");
   const state = { showAuto: saved.showAuto ?? true, showOrphans: saved.showOrphans ?? true, showPrivate: saved.showPrivate ?? true, hidden: new Set(saved.hidden || []), color: saved.color || "topic",
-                  three: galaxy || !!saved.three, scan: !!saved.scan, spin: saved.spin ?? true, names: saved.names ?? true, core: saved.core ?? true, worm: !!saved.worm, comets: saved.comets ?? true, today: saved.today ?? true };
+                  three: galaxy || !!saved.three, scan: !!saved.scan, spin: saved.spin ?? true, names: saved.names ?? true, core: saved.core ?? true, worm: !!saved.worm, comets: saved.comets ?? true, today: saved.today ?? true, dust: saved.dust ?? true };
   const persist = () => store.set("brain.gstate", JSON.stringify({ ...g.state, hidden: [...g.state.hidden], local: undefined }));
   const card = $("#gCard");
   let g = null;  // assigned below; callbacks may run while it's being created
@@ -2570,7 +2627,7 @@ async function showGraph(focus, galaxy = false) {   // galaxy: open in 🌌 3D (
     const st = g.state;
     const mode = st.three ? "galaxy" : st.scan ? "scan" : "map";
     $("#gFilters").innerHTML = `<span class="fseg" role="group" aria-label="View">${[["map", "◎ Map", "The flat map of your notes"], ["scan", "📡 Scan", "The map as a violet network scanner"], ["galaxy", "🌌 Galaxy", "A 3D galaxy you can fly through"]]
-      .map(([m, l, t]) => `<button class="fchip mode ${mode === m ? "on" : ""}" data-mode="${m}" aria-pressed="${mode === m}" title="${t}">${l}</button>`).join("")}</span><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}${st.three ? `<button class="fchip ${st.core ? "" : "off"}" data-t="core" title="Put your most-linked note in the middle as a glowing sun">☀ Core</button><button class="fchip ${st.worm ? "" : "off"}" data-t="worm" title="Dashed lines between notes that seem related but aren't linked yet">🌀 Wormholes</button><button class="fchip ${st.comets ? "" : "off"}" data-t="comets" title="Notes with no links fly around the edge as comets: click one to find where it belongs">☄ Comets</button><button class="fchip ${st.today ? "" : "off"}" data-t="today" title="Join today's notes with a thin line, in the order you wrote them">✧ Today</button>` : ""}<span class="fsep"></span>` +
+      .map(([m, l, t]) => `<button class="fchip mode ${mode === m ? "on" : ""}" data-mode="${m}" aria-pressed="${mode === m}" title="${t}">${l}</button>`).join("")}</span><button class="fchip mode" id="gColor" title="Colour notes by topic (groups of linked notes) or by folder">${st.color === "topic" ? "🎨 By topic" : "📁 By folder"}</button>${st.color === "topic" ? `<button class="fchip ${st.names ? "" : "off"}" data-t="names" title="Show or hide the topic names floating over each cloud">🏷 Names</button>` : ""}${st.three ? `<button class="fchip ${st.core ? "" : "off"}" data-t="core" title="Put your most-linked note in the middle as a glowing sun">☀ Core</button><button class="fchip ${st.worm ? "" : "off"}" data-t="worm" title="Dashed lines between notes that seem related but aren't linked yet">🌀 Wormholes</button><button class="fchip ${st.comets ? "" : "off"}" data-t="comets" title="Notes with no links fly around the edge as comets: click one to find where it belongs">☄ Comets</button><button class="fchip ${st.today ? "" : "off"}" data-t="today" title="Join today's notes with a thin line, in the order you wrote them">✧ Today</button><button class="fchip ${st.dust ? "" : "off"}" data-t="dust" title="Clouds of glowing gas and dark dust far out in space">🌫 Dust</button>` : ""}<span class="fsep"></span>` +
       g.folders.map(f => `<button class="fchip ${st.hidden.has(f) ? "off" : ""}" data-f="${esc(f)}" title="Show or hide ${esc(f)}"><i style="background:${st.color === "folder" ? folderColor(f === "other" ? "" : f) : "var(--muted)"}"></i>${esc(f)} <small>${g.count(f)}</small></button>`).join("") +
       `<span class="fsep"></span>
        <button class="fchip ${st.showAuto ? "" : "off"}" data-t="showAuto" title="Links the brain added automatically">✦ Auto links</button>
