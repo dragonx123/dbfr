@@ -1201,11 +1201,12 @@ class TestAutolink(VaultTest):
     def test_only_notes_about_the_same_topic_count_as_related(self):
         b = self.brain
         write(self.vault, "photo/Canon 50D Film Recipes.md",
-              "---\ntags: [photography, canon50d]\n---\n# Canon 50D Film Recipes\nPortra white balance shift")
+              "---\ntags: [photography, canon50d]\n---\n# Canon 50D Film Recipes\nPortra white balance shift"
+              + " with notes on contrast, saturation and the picture style for each film look" * 2)
         write(self.vault, "photo/Canon 50D Setup.md", "# Canon 50D Setup\nfirmware and lens settings")
         write(self.vault, "guides/My laptop.md", "# My laptop\nram and battery settings")
         write(self.vault, "guides/My phones.md", "# My phones\nstorage and settings")
-        write(self.vault, "notes/Twin.md", "# Something else\nunrelated words")
+        write(self.vault, "notes/Twin.md", "# Something else\n" + "a longer note with plenty of its own words about other matters " * 4)
         con = b.reindex()
         from array import array
         vec = lambda *xs: array("f", xs)
@@ -1218,6 +1219,47 @@ class TestAutolink(VaultTest):
         self.assertNotIn("guides/My laptop.md", hits)         # only loosely similar, different topic
         self.assertNotIn("guides/My phones.md", hits)
         self.assertIn("canon", b.shared_topic(b.topic_words(con), "photo/Canon 50D Film Recipes.md", "photo/Canon 50D Setup.md"))
+
+    def _vecs(self, **pairs):
+        from array import array
+        return {k.replace("__", "/").replace("_", " ") + ".md": array("f", v) for k, v in pairs.items()}
+
+    def test_short_notes_need_a_word_in_common(self):
+        """Two tiny notes can look alike to the search model without being about the same thing."""
+        b = self.brain
+        write(self.vault, "notes/Herbs for mental clarity.md", "# Herbs for mental clarity\nrosemary and sage tea")
+        write(self.vault, "notes/Hermes fixes.md", "# Hermes fixes\nrestart the container")
+        con = b.reindex()
+        vecs = self._vecs(notes__Herbs_for_mental_clarity=(1, 0, 0), notes__Hermes_fixes=(0.95, 0.31, 0))
+        hits = b.related_hits(con, vecs, ["notes/Herbs for mental clarity.md"], 5)
+        self.assertEqual(hits["notes/Herbs for mental clarity.md"], [])
+
+    def test_generated_notes_never_get_or_give_automatic_links(self):
+        b = self.brain
+        write(self.vault, "notes/a.md", "# PC\nnvidia graphics card")
+        write(self.vault, "notes/b.md", "# GPU driver\ngraphics card driver")
+        write(self.vault, "journal/2026-W50-digest.md",
+              f"---\n{b.GENERATED}\ntitle: Weekly digest\n---\n# Week digest\nnvidia graphics card driver PC GPU")
+        b.autolink(b.embed_pending())
+        self.assertNotIn("brain:related", (self.vault / "journal/2026-W50-digest.md").read_text())
+        for x in "ab":
+            self.assertNotIn("digest", (self.vault / f"notes/{x}.md").read_text())
+
+    def test_not_related_is_remembered(self):
+        b = self.brain
+        write(self.vault, "notes/a.md", "# PC\nnvidia graphics card")
+        write(self.vault, "notes/b.md", "# GPU driver\ngraphics card driver")
+        b.autolink(b.embed_pending())
+        self.assertIn("[[notes/b|", (self.vault / "notes/a.md").read_text())
+        r = b.web_api("POST", "graph/unrelate", {}, {"a": "notes/a.md", "b": "notes/b.md"})
+        self.assertEqual(r, {"a": "notes/a.md", "b": "notes/b.md"})
+        for x in "ab":
+            self.assertNotIn("brain:related", (self.vault / f"notes/{x}.md").read_text())
+        b.LINK_RULES = "next"   # even a full re-check keeps them apart
+        b.autolink(b.embed_pending())
+        self.assertNotIn("brain:related", (self.vault / "notes/a.md").read_text())
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "graph/unrelate", {}, {"a": "notes/a.md", "b": "notes/a.md"})
 
     def test_changed_link_rules_recheck_old_links(self):
         b = self.brain
@@ -2857,6 +2899,7 @@ class TestReadAloud(VaultTest):
 
 class TestReranker(VaultTest):
     env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_RERANK_URL": AI_URL}
+    _vecs = TestAutolink._vecs
 
     def test_reranker_picks_the_notes_brain_chat_reads(self):
         b = self.brain
@@ -2867,6 +2910,31 @@ class TestReranker(VaultTest):
         _, sources = b.build_context([{"role": "user", "content": "how are my garden plants doing?"}], 10000)
         self.assertEqual([s["path"] for s in sources], ["notes/tomatoes.md"])   # the other one scored too low
         self.assertEqual(RERANK_LOG[-1]["query"], "how are my garden plants doing?")
+
+    def test_reranker_double_checks_automatic_links(self):
+        b = self.brain
+        write(self.vault, "notes/tomato soup.md", "# Tomato soup\nsoup recipe with garden tomato")
+        write(self.vault, "notes/tomato sauce.md", "# Tomato sauce\nsauce recipe with garden tomato")
+        write(self.vault, "notes/potato soup.md", "# Potato soup\nsoup recipe with garden potato")
+        con = b.reindex()
+        vecs = self._vecs(notes__tomato_soup=(1, 0, 0), notes__tomato_sauce=(0.95, 0.31, 0),
+                          notes__potato_soup=(0.95, 0, 0.31))
+        hits = b.related_hits(con, vecs, ["notes/tomato soup.md"], 5)["notes/tomato soup.md"]
+        # both share topic words, but the reranker says only the sauce is about tomatoes
+        self.assertEqual([n for n, _ in hits], ["notes/tomato sauce.md"])
+        b.RERANK_URL = "http://127.0.0.1:9"     # reranker away (e.g. stopped while Minecraft runs): no guesses
+        self.assertIsNone(b.related_hits(con, vecs, ["notes/tomato soup.md"], 5).get("notes/tomato soup.md"))
+
+    def test_links_wait_while_the_reranker_is_away(self):
+        b = self.brain
+        b.RERANK_URL = "http://127.0.0.1:9"
+        write(self.vault, "notes/tomato soup.md", "# Tomato soup\nsoup recipe with garden tomato")
+        write(self.vault, "notes/tomato sauce.md", "# Tomato sauce\nsauce recipe with garden tomato")
+        b.autolink(b.embed_pending())
+        self.assertNotIn("brain:related", (self.vault / "notes/tomato soup.md").read_text())
+        b.RERANK_URL = AI_URL                   # it's back: the links are made on the next pass
+        b.autolink()
+        self.assertIn("[[notes/tomato sauce|", (self.vault / "notes/tomato soup.md").read_text())
 
     def test_without_a_working_reranker_chat_still_finds_notes(self):
         b = self.brain

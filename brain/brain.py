@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.26.1"
+VERSION = "0.27.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -122,7 +122,9 @@ AUTOLINK = os.environ.get("BRAIN_AUTOLINK", "1") not in ("0", "false", "no", "")
 LINK_MAX = int(os.environ.get("BRAIN_LINK_MAX", 5))         # links per note
 LINK_MIN = float(os.environ.get("BRAIN_LINK_MIN", 0.62))    # minimum similarity (0-1)
 LINK_SURE = float(os.environ.get("BRAIN_LINK_SURE", 0.82))  # this similar counts as related even with no shared topic word
-LINK_RULES = "2"  # bump when the rules for automatic links change, so every note is re-checked once
+LINK_RULES = "3"  # bump when the rules for automatic links change, so every note is re-checked once
+LINK_SHORT = int(os.environ.get("BRAIN_LINK_SHORT", 30))    # notes with fewer words need a shared topic word
+LINK_RERANK_MIN = float(os.environ.get("BRAIN_LINK_RERANK_MIN", 0.05))  # reranker double-check, if there is one
 LINK_QUIET = int(os.environ.get("BRAIN_LINK_QUIET", 120))   # don't touch notes edited this recently (s)
 RELATED_RE = re.compile(r"(?:\r?\n)*<!-- brain:related.*?<!-- /brain:related -->\r?\n?", re.S)
 WIKILINK_RE = re.compile(r"\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]")
@@ -860,14 +862,75 @@ def shared_topic(words: dict[str, set], a: str, b: str) -> list[str]:
     return sorted(words.get(a, set()) & words.get(b, set()))
 
 
+def unrelated_pairs() -> set[tuple[str, str]]:
+    """Pairs of notes I said aren't related (✕ in a note's Related list). Kept with the history, so they
+    survive a rebuilt search index."""
+    con = hdb()
+    con.execute("CREATE TABLE IF NOT EXISTS unrelated(a TEXT, b TEXT, PRIMARY KEY(a, b))")
+    return {tuple(r) for r in con.execute("SELECT a, b FROM unrelated")}
+
+
+def mark_unrelated(a: str, b: str) -> dict:
+    """Never link notes a and b automatically again, and take the link out of both now."""
+    pa, pb = safe_path(a), safe_path(b)
+    if not pa.exists() or not pb.exists():
+        raise ValueError("both notes must exist")
+    if pa == pb:
+        raise ValueError("pick two different notes")
+    ra, rb = rel(pa), rel(pb)
+    unrelated_pairs()
+    con = hdb()
+    con.execute("INSERT OR IGNORE INTO unrelated VALUES(?, ?)", tuple(sorted((ra, rb))))
+    con.commit()
+    autolink([ra, rb], force=True)
+    return {"a": ra, "b": rb}
+
+
+def _link_text(con, paths) -> dict[str, tuple[str, str, int]]:
+    """(title, opening text, word count) of each note, without its automatic Related section."""
+    out = {}
+    for p, t, body in con.execute("SELECT path, title, body FROM docs"):
+        if p in paths:
+            body = RELATED_RE.sub("\n", body or "")
+            out[p] = (t or "", re.sub(r"\s+", " ", body).strip()[:600], len(re.findall(r"\w+", body)))
+    return out
+
+
 def related_hits(con, vecs: dict, paths: list[str], k: int) -> dict[str, list]:
     """Like neighbours(), but only notes that are really about the same thing: very similar
-    in meaning, or similar enough and sharing a topic word (a tag, title word, heading...)."""
+    in meaning, or similar enough and sharing a topic word (a tag, title word, heading...).
+    Short notes always need a word in common (the search model guesses on a few words), generated
+    notes (digests) never take part, pairs I marked "not related" stay apart, and when there's a reranker
+    it double-checks every link. If the reranker is set up but away, those notes are left out of the
+    result (so they keep their links and are checked again later)."""
     words = topic_words(con)
     out = {}
     lo, sure = cutoff(LINK_MIN, 0.62), cutoff(LINK_SURE, 0.82)
-    for p, hits in neighbours(vecs, paths, k * 3, lo).items():
-        out[p] = [(n, sc) for n, sc in hits if sc >= sure or shared_topic(words, p, n)][:k]
+    found = neighbours(vecs, paths, k * 3, lo)
+    info = _link_text(con, set(found) | {n for hits in found.values() for n, _ in hits})
+    gen: dict[str, bool] = {}
+    generated = lambda n: gen.setdefault(n, is_generated(VAULT / n))
+    apart = unrelated_pairs()
+    short = lambda n: info.get(n, ("", "", 0))[2] < LINK_SHORT
+    any_word = lambda a, b: bool(set(_topic_cache.get(a, (0, {}))[1]) & set(_topic_cache.get(b, (0, {}))[1]))
+    reranker_ok = bool(RERANK_URL)
+    for p, hits in found.items():
+        if generated(p):
+            out[p] = []
+            continue
+        keep = [(n, sc) for n, sc in hits
+                if not generated(n) and tuple(sorted((p, n))) not in apart
+                and (shared_topic(words, p, n) or sc >= sure and (not short(p) and not short(n) or any_word(p, n)))]
+        if keep and RERANK_URL:
+            if not reranker_ok:
+                continue
+            t, body, _ = info.get(p, ("", "", 0))
+            scores = rerank(f"{t}\n{body}", [f"{info.get(n, ('', ''))[0]}\n{info.get(n, ('', ''))[1]}" for n, _ in keep])
+            if scores is None:
+                reranker_ok = False   # don't wait on it again for every note in this pass
+                continue
+            keep = [h for h, s in zip(keep, scores) if s >= LINK_RERANK_MIN]
+        out[p] = keep[:k]
     return out
 
 
@@ -926,10 +989,16 @@ def autolink(changed: list[str] | None = None, log=None, dry_run=False, force=Fa
     if changed:  # notes that should now point at a changed note
         for hits in related_hits(con, vecs, sorted(changed & set(vecs)), LINK_MAX).values():
             affected |= {n for n, _ in hits}
+    con.execute("CREATE TABLE IF NOT EXISTS relink_later(path TEXT PRIMARY KEY)")
+    affected |= {p for (p,) in con.execute("SELECT path FROM relink_later") if p in vecs}
     lv = levels(con)
     result = related_hits(con, vecs, sorted(affected), LINK_MAX * 3)
     written, busy = 0, False
     for p in sorted(affected):
+        if p not in result and p in vecs and RERANK_URL:
+            con.execute("INSERT OR IGNORE INTO relink_later VALUES(?)", (p,))   # the reranker was away
+            continue
+        con.execute("DELETE FROM relink_later WHERE path=?", (p,))
         # A note may only link to notes that are at most as private as itself,
         # so a normal note's Related list can't reveal a private note's title.
         targets = [n for n, _ in result.get(p, []) if lv.get(n, 0) <= lv.get(p, 0)][:LINK_MAX]
@@ -1363,6 +1432,11 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             raise ApiError(503, str(e))
     if route == "graph" and method == "GET":
         return graph(reindex())
+    if route == "graph/unrelate" and method == "POST":
+        try:
+            return mark_unrelated(str(body.get("a") or ""), str(body.get("b") or ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
     if route == "graph/wormholes" and method == "GET":
         return {"pairs": wormholes(reindex())}
     if route == "graph/link" and method == "POST":

@@ -541,6 +541,10 @@ Open the vault in Obsidian → **Graph view** and you'll see clusters form aroun
 - A note edited in the last 2 minutes is skipped and done on a later pass, so it won't fight with you while you type.
 - Don't want links on a note? Add `autolink: false` to its frontmatter.
 - Two notes only link when they share a real topic (a tag, a title word, a heading or a sub-folder that's rare in your vault), or are almost the same in meaning (`BRAIN_LINK_SURE`, 0.82). Hover a note under **Related** in the web app to see what they share.
+- Short notes (under 30 words, `BRAIN_LINK_SHORT`) need at least one word in common: on a few words the search model guesses, so "Herbs for mental clarity" and "Hermes fixes" won't link just because they look alike to it.
+- Generated notes (weekly digests and the like) never get or give automatic links.
+- **Wrong link?** Press **✕** next to it under **Related (automatic)** in the web app. The two notes lose the link and are never linked automatically again.
+- **With a reranker** (`BRAIN_RERANK_URL`, see "The reranker"), every new link is double-checked by it (`BRAIN_LINK_RERANK_MIN`, 0.05). While the reranker is away (for example, stopped while Minecraft runs), notes keep the links they have, and new ones are made once it's back.
 - Too many weak links? Raise `BRAIN_LINK_MIN` (e.g. `0.7`). Too few? Lower it (e.g. `0.55`). Then run `python3 brain.py link --all` once inside the container, or just wait for new notes.
 - Undo everything: `docker exec brain-server python3 /brain/brain.py link --remove`, and set `BRAIN_AUTOLINK=0`.
 - **Only the NAS should add links.** Don't run `brain link` on your PCs, or two devices may write the same notes at once.
