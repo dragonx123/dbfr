@@ -3717,6 +3717,10 @@ function modelOptions(st) {
   }
   if (nas) out.push(["nas", "🗄 NAS · " + String(nas.model || "").split("/").pop()]);
   for (const m of st.claude?.models || []) out.push(["claude:" + m.id, "☁️ " + m.name]);
+  for (const c of st.conns || []) {   // 🔌 AI servers saved in Connections
+    for (const m of c.models || []) out.push([`conn:${c.conn}:${m}`, `🔌 ${m.split("/").pop()} · ${c.label}`]);
+    if (!(c.models || []).length) out.push([`conn:${c.conn}:`, `🔌 ${c.label}${c.up ? "" : " (off)"}`]);
+  }
   if (!out.some(([v]) => v === CHAT.backend)) {  // a saved choice that's gone (PC off, key removed): keep it visible
     if (CHAT.backend && CHAT.backend !== "auto") out.push([CHAT.backend, CHAT.backend.replace(/^\w+:/, "") + " (unavailable)"]);
   }
@@ -3724,7 +3728,9 @@ function modelOptions(st) {
 }
 function renderCloudNote() {
   const box = $("#cloudNote"); if (!box) return;
-  box.innerHTML = CHAT.backend.startsWith("claude:") ? "☁️ Cloud AI: Claude sees only 🌐 normal notes, never 🏠 local or 🔒 private ones. Your messages go to Anthropic." : "";
+  const conn = CHAT.backend.startsWith("conn:") && (CHAT.status?.conns || []).find(c => CHAT.backend.startsWith(`conn:${c.conn}:`));
+  box.innerHTML = CHAT.backend.startsWith("claude:") ? "☁️ Cloud AI: Claude sees only 🌐 normal notes, never 🏠 local or 🔒 private ones. Your messages go to Anthropic."
+    : CHAT.backend.startsWith("conn:") ? `🔌 ${esc(conn ? conn.label : "This AI")} (from Connections) sees only 🌐 normal notes, never 🏠 local or 🔒 private ones.` : "";
 }
 
 function renderChatTop() {
