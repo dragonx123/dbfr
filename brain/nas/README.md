@@ -225,6 +225,13 @@ Without a graphics card it answers at a few words a second, which is fine for no
 
 `BRAIN_CHAT_NAS_MODEL=qwen3:1.7b` (about 1.4 GB) downloads automatically. On an Intel N100 expect very roughly 10 words per second; it's good for "what did I write about X" but not deep thinking. With 8 GB+ of RAM free you can try `qwen3:4b`, which is smarter and slower. Leave it empty to turn the fallback off.
 
+### On/off button for an AI on your computer (optional)
+
+Brain Chat shows a **⏻ On/Off** button for an AI server on your own computer when a small switch answers one port above it
+(model on `:8181`, switch on `:8182`) with the same API key: `GET /switch` returns `{"on": true}`, and `POST /switch` with
+`{"on": false}` turns it off. It works for the PC, and for an AI in 🔌 Connections with **this is my own computer** ticked.
+Without a key there's no button.
+
 ### Wake PC (optional)
 
 A **⏻** button appears when the PC is off.
