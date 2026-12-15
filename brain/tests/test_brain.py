@@ -1677,6 +1677,39 @@ class TestServer(VaultTest):
         list(b2.chat_stream(msg, "auto", web=True))
         self.assertFalse(any(t["function"]["name"] == "web_search" for t in CHAT_LOG[-1].get("tools", [])))
 
+    def test_web_search_reads_the_conversation(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        chat = [{"role": "user", "content": "How do I set up Radarr with qBittorrent?"},
+                {"role": "assistant", "content": "Would you like me to:\n1. Search for a guide\n2. Write the steps"}]
+        for reply in ("1", "yes", "the first one", "ok thanks", "Option 2"):   # picking from the AI's list isn't a search
+            SEARCH_LOG.clear()
+            events = list(b.chat_stream(chat + [{"role": "user", "content": reply}], "auto", web=True))
+            self.assertFalse([e for e in events if e.get("name") == "web_search" and e["args"]["query"] == reply], reply)
+            self.assertNotIn(reply, SEARCH_LOG)
+        SEARCH_LOG.clear()                                    # "it" means what the chat is about
+        list(b.chat_stream(chat + [{"role": "user", "content": "look for a step by step guide for it"}], "auto", web=True))
+        self.assertIn("radarr", SEARCH_LOG[0].lower())
+        self.assertIn("step by step guide", SEARCH_LOG[0].lower())
+        self.assertNotIn("look for", SEARCH_LOG[0].lower())
+        SEARCH_LOG.clear()                                    # a new question on its own is searched as it is
+        list(b.chat_stream(chat + [{"role": "user", "content": "who is natsu?"}], "auto", web=True))
+        self.assertEqual(SEARCH_LOG, ["who is natsu?"])
+
+    def test_chat_only_writes_wiki_pages_when_asked(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        names = lambda: [t["function"]["name"] for t in CHAT_LOG[-1].get("tools", [])]
+        CHAT_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "find a step by step guide"}], "auto", web=True))
+        self.assertNotIn("build_wiki", names())
+        self.assertNotIn("watch_page", names())
+        self.assertIn("web_search", names())
+        CHAT_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "build wiki pages from sources/pages/radarr.md"}], "auto"))
+        self.assertIn("build_wiki", names())
+        CHAT_LOG.clear()
+        list(b.chat_stream([{"role": "user", "content": "keep an eye on this page and tell me when it changes"}], "auto", web=True))
+        self.assertIn("watch_page", names())
+
     def test_laptop_takes_over_when_the_pc_is_off(self):
         msg = [{"role": "user", "content": "hi"}]
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1", BRAIN_CHAT_LAPTOP_URL=AI_URL + "/v1")
