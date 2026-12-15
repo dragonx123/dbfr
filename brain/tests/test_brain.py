@@ -1733,6 +1733,29 @@ class TestServer(VaultTest):
         self.assertNotIn("flamingo", sent)
         bad = list(b.chat_stream([{"role": "user", "content": "hi"}], "conn:gone:fake-model"))
         self.assertEqual(bad[0]["type"], "error")
+        # 🏠 "this is my own computer": local notes too (like the PC), private ones still never
+        qwen = lambda: next(a for a in b.load_conn()["apis"] if a["id"] == "qwen-box")
+        b.web_api("POST", "connections/api", {}, {"id": "qwen-box", "name": "Qwen box", "base": AI_URL + "/v1", "own": True})
+        self.assertTrue(qwen()["own"])
+        self.assertEqual(qwen()["key"], "k-123")               # an edit keeps the saved key
+        self.assertTrue(next(a for a in b.public_conn()["apis"] if a["id"] == "qwen-box")["own"])
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "what graphics card do I have?"}], "conn:qwen-box:fake-model"))
+        self.assertNotIn("cloud", events[0])
+        sent = json.dumps(CHAT_LOG)
+        self.assertIn("zebra", sent)
+        self.assertNotIn("flamingo", sent)
+        b.web_api("POST", "connections/api", {}, {"id": "qwen-box", "name": "Qwen box", "base": AI_URL + "/v1"})
+        self.assertTrue(qwen()["own"])                         # left out: unchanged
+        b.web_api("POST", "connections/api", {}, {"id": "qwen-box", "name": "Qwen box", "base": AI_URL + "/v1", "own": False})
+        self.assertFalse(qwen()["own"])
+
+    def test_https_to_a_plain_http_server_says_try_http(self):
+        b = self.brain
+        err = __import__("urllib.error").error.URLError(__import__("ssl").SSLError("_ssl.c:994: The handshake operation timed out"))
+        self.assertIn("http://", b.https_hint("https://100.64.0.1:8181/v1", err))
+        self.assertEqual(b.https_hint("http://100.64.0.1:8181/v1", err), "")
+        self.assertEqual(b.https_hint("https://example.com", OSError("connection refused")), "")
 
     def test_laptop_takes_over_when_the_pc_is_off(self):
         msg = [{"role": "user", "content": "hi"}]

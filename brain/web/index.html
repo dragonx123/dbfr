@@ -3334,6 +3334,8 @@ async function showConnections() {
         <input class="field" id="apiBase" placeholder="Address, e.g. https://api.example.com/v1" value="${esc(p.base)}">
         <textarea class="field" id="apiDesc" style="min-height:70px" placeholder="What it's for and how to use it (the AI reads this), e.g. 'Football scores: GET /matches?date=YYYY-MM-DD'">${esc(p.desc || "")}</textarea>
         <input class="field" id="apiKey" type="password" autocomplete="off" placeholder="${a?.has_key ? "Key saved. Type a new one to replace it" : "API key or token (optional)"}">
+        <label class="hint" id="apiOwnRow" style="display:flex;gap:8px;align-items:flex-start;margin:0 0 10px"><input type="checkbox" id="apiOwn" ${p.own ? "checked" : ""}>
+          <span>🏠 <b>This AI runs on my own computer.</b> It may then also see 🏠 local notes, like your PC does (🔒 private notes never). Leave it off for anyone else's server.</span></label>
         <details style="margin-bottom:10px"><summary class="hint">How the key is sent</summary>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
           <label class="hint">Header <input class="field" id="apiHeader" style="margin:4px 0;width:170px" value="${esc(p.header || "Authorization")}"></label>
@@ -3344,11 +3346,14 @@ async function showConnections() {
             <input class="field" id="apiPost" style="margin:4px 0" placeholder="e.g. /v1/search /v1/jobs" value="${esc(p.post || "")}"></label></details>
         <div class="row"><button class="btn" id="apiCancel">Cancel</button><button class="btn primary" id="apiSave">Save</button></div>`, m => {
         m.querySelectorAll("[data-p]").forEach(b => b.onclick = () => form(b.dataset.p));
+        const isAI = () => /\/v1\/?$/.test($("#apiBase").value.trim()), ownRow = () => { $("#apiOwnRow").style.display = isAI() ? "flex" : "none"; };   // only for AI servers
+        $("#apiBase").oninput = ownRow; ownRow();
         $("#apiCancel").onclick = closeModal;
         $("#apiSave").onclick = async () => {
           const param = $("#apiParam").value.trim();
           const body = { id: a?.id, name: $("#apiName").value.trim(), base: $("#apiBase").value.trim(), desc: $("#apiDesc").value.trim(),
-            header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param, post: $("#apiPost").value.trim() };
+            header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param, post: $("#apiPost").value.trim(),
+            own: isAI() && $("#apiOwn").checked };
           const key = $("#apiKey").value.trim(); if (key) body.key = key;
           try { C = await api("POST", "connections/api", body); closeModal(); paint(); toast("Saved. Press Test to check it works"); }
           catch (e) { if (e.message !== "auth") toast(e.message); }
@@ -3730,7 +3735,7 @@ function renderCloudNote() {
   const box = $("#cloudNote"); if (!box) return;
   const conn = CHAT.backend.startsWith("conn:") && (CHAT.status?.conns || []).find(c => CHAT.backend.startsWith(`conn:${c.conn}:`));
   box.innerHTML = CHAT.backend.startsWith("claude:") ? "☁️ Cloud AI: Claude sees only 🌐 normal notes, never 🏠 local or 🔒 private ones. Your messages go to Anthropic."
-    : CHAT.backend.startsWith("conn:") ? `🔌 ${esc(conn ? conn.label : "This AI")} (from Connections) sees only 🌐 normal notes, never 🏠 local or 🔒 private ones.` : "";
+    : CHAT.backend.startsWith("conn:") && !conn?.own ? `🔌 ${esc(conn ? conn.label : "This AI")} (from Connections) sees only 🌐 normal notes, never 🏠 local or 🔒 private ones.` : "";
 }
 
 function renderChatTop() {

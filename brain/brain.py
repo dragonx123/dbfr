@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.29.0"
+VERSION = "0.29.1"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1811,9 +1811,10 @@ def chat_backends() -> list[dict]:
 def ai_connections() -> list[dict]:
     """AI servers saved in 🔌 Connections (an OpenAI-style address ending in /v1, e.g. a Qwen server on another
     computer): extra AIs to pick in Brain Chat. We can't tell whose computer it is, so like Claude they only get
-    normal notes, never local or private ones. Auto never picks them."""
+    normal notes, never local or private ones, unless the user ticked "this is my own computer": then local notes
+    too, like the PC (private ones never). Auto never picks them."""
     return [{"name": "conn-" + a["id"], "label": a["name"], "url": a["base"].rstrip("/"), "model": "", "key": a.get("key", ""),
-             "tools": True, "budget": 14000, "no_think": False, "level": PUBLIC, "conn": a["id"]}
+             "tools": True, "budget": 14000, "no_think": False, "level": CHAT_LEVEL if a.get("own") else PUBLIC, "conn": a["id"]}
             for a in load_conn()["apis"] if re.search(r"/v1/?$", a.get("base", ""))]
 
 
@@ -1904,7 +1905,7 @@ def backend_status(b: dict, fresh: bool = False) -> dict:
             st["model"] = b["model"] or chat_models[0]
             st["models"] = chat_models
     except Exception as e:
-        st["note"] = "offline" if isinstance(e, (urllib.error.URLError, OSError)) else str(e)
+        st["note"] = ("offline" if isinstance(e, (urllib.error.URLError, OSError)) else str(e)) + https_hint(b["url"], e)
     _health[b["name"]] = (time.time(), st)
     return st
 
@@ -1922,7 +1923,7 @@ def claude_ready() -> tuple[bool, str]:
 def chat_status() -> dict:
     ok, why = claude_ready()
     return {"backends": [backend_status(b) for b in chat_backends()], "wake": bool(WOL_MAC),
-            "conns": [dict(backend_status(b), conn=b["conn"]) for b in ai_connections()],
+            "conns": [dict(backend_status(b), conn=b["conn"], own=b["level"] >= CHAT_LEVEL) for b in ai_connections()],
             "claude": {"up": ok, "note": why, "models": [{"id": m, "name": CLAUDE_NAMES.get(m, m)} for m in CLAUDE_MODELS] if ok else []}}
 
 
@@ -5411,6 +5412,13 @@ def api_request(a: dict, url: str, body: dict | None = None, timeout: float = 40
     return get_json(url, headers, timeout=timeout, data=json.dumps(body).encode())
 
 
+def https_hint(url: str, err) -> str:
+    """An https:// address to a server that only speaks plain http fails in the TLS handshake: say so."""
+    if url.lower().startswith("https://") and re.search(r"ssl|handshake|wrong version|eof occurred", str(getattr(err, "reason", err)), re.I):
+        return " (This server may not use https: try the same address starting with http:// instead.)"
+    return ""
+
+
 def call_api(name: str, path: str = "", params: dict | None = None, body: dict | None = None) -> str:
     """Call one of the user's own APIs, with its key added. Only under the base address they saved.
     A GET, or a POST with a JSON body when the user allowed POST on that path."""
@@ -5437,7 +5445,7 @@ def call_api(name: str, path: str = "", params: dict | None = None, body: dict |
     except urllib.error.HTTPError as e:
         return f"{a['name']} answered with error {e.code}: {e.read(400).decode(errors='replace')}"
     except (urllib.error.URLError, OSError) as e:
-        return f"Couldn't reach {a['name']}: {getattr(e, 'reason', e)}"
+        return f"Couldn't reach {a['name']}: {getattr(e, 'reason', e)}" + https_hint(url, e)
     text = d if isinstance(d, str) else json.dumps(d, ensure_ascii=False)
     return text[:8000] + (" …(cut short)" if len(text) > 8000 else "")
 
@@ -5826,7 +5834,8 @@ def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
                 raise ApiError(400, "POST paths are paths under the address, like /v1/search (use * for a part that changes).")
             entry = {"id": aid, "name": name, "base": base.rstrip("/"), "desc": pick("desc")[:600],
                      "header": header, "prefix": pick("prefix")[:20], "param": pick("param")[:30], "post": post,
-                     "key": str(body["key"]).strip() if body.get("key") else old.get("key", "")}
+                     "key": str(body["key"]).strip() if body.get("key") else old.get("key", ""),
+                     "own": bool(body["own"]) if "own" in body else bool(old.get("own"))}   # 🏠 the user's own computer
             c["apis"] = [x for x in c["apis"] if x["id"] != aid] + [entry]
             save_conn(c)
             return public_conn()
