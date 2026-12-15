@@ -141,6 +141,8 @@ select.privacy { padding: 7px 8px; border-radius: 9px; border: 1px solid var(--b
 .related-box { margin-top: 2em; padding: 12px 16px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); }
 .related-box h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 .related-box ul { margin: 0; padding-left: 1.2em; }
+.related-box .unrel { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 6px; opacity: .55; }
+.related-box .unrel:hover, .related-box .unrel:focus-visible { opacity: 1; color: var(--danger, #e66); background: var(--panel); }
 textarea.editor { width: 100%; min-height: 65vh; padding: 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); outline: none; resize: vertical; font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; }
 textarea.editor:focus { border-color: var(--accent); }
 .banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: color-mix(in srgb, var(--danger) 14%, var(--panel)); border: 1px solid var(--danger); }
@@ -991,7 +993,7 @@ function renderNote(conflict) {
     ${S.editing ? `<div class="ed-wrap"><textarea class="editor" id="editor" spellcheck="true"></textarea><div class="linkpop" id="linkPop" hidden></div></div>
       <div class="ed-status" id="edStatus"></div>`
       : `${chips ? `<div class="meta">${chips}</div>` : ""}<div class="md">${md(body, { i: 0 })}</div>
-         ${related.length ? `<div class="related-box"><h4>Related (automatic)</h4><ul>${related.map(([t, l]) => { const p = resolveLink(t); return p ? `<li><a class="wikilink" href="${noteHref(p)}">${esc(l || titleOf(p))}</a></li>` : ""; }).join("")}</ul></div>` : ""}`}
+         ${related.length ? `<div class="related-box"><h4>Related (automatic)</h4><ul>${related.map(([t, l]) => { const p = resolveLink(t); return p ? `<li><a class="wikilink" href="${noteHref(p)}">${esc(l || titleOf(p))}</a> <button class="unrel" data-unrel="${esc(p)}" title="Not related: never link these two again" aria-label="Not related">✕</button></li>` : ""; }).join("")}</ul></div>` : ""}`}
     <div class="mobile-conn only-mobile" id="mobileConn"></div>
   </div>`;
   if (S.editing) {
@@ -1027,6 +1029,10 @@ function renderNote(conflict) {
     $("#cancelBtn").onclick = async () => { if (S.dirty && !confirm("Discard unsaved changes?")) return; S.editing = false; S.dirty = false; renderNote(); loadConnections(n.path); };
   } else {
     $("#editBtn").onclick = () => { S.editing = true; renderNote(); };
+    document.querySelectorAll("[data-unrel]").forEach(b => b.onclick = async () => {
+      try { await api("POST", "graph/unrelate", { a: n.path, b: b.dataset.unrel }); toast("Got it: these two won't be linked again"); showNote(n.path); }
+      catch (e) { if (e.message !== "auth") toast(e.message); }
+    });
     if ($("#wikiBtn")) $("#wikiBtn").onclick = async () => {
       const b = $("#wikiBtn"); b.disabled = true; b.textContent = "Building…";
       try {
