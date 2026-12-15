@@ -2766,6 +2766,65 @@ class TestAutoUpdate(VaultTest):
             b.web_api("POST", "update", {}, {})
 
 
+class TestAiSwitch(VaultTest):
+    """The on/off button for an AI on the user's own computer: a switch one port above the model."""
+
+    def setUp(self):
+        super().setUp()
+        calls = self.calls = []
+        power = self.power = {"on": True, "stuck": False}
+
+        class Switch(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def answer(self, code, body):
+                self.send_response(code); self.end_headers(); self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self):
+                calls.append(("GET", self.path, self.headers.get("Authorization")))
+                self.answer(200, {"on": power["on"]})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append(("POST", self.path, self.headers.get("Authorization")))
+                if not power["stuck"]:
+                    power["on"] = body["on"]
+                self.answer(200, {"on": power["on"]})
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Switch)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        self.url = f"http://127.0.0.1:{srv.server_address[1] - 1}/v1"     # nothing needs to answer here: the AI may be off
+
+    def test_pc_button_turns_the_ai_off_and_on(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=self.url, BRAIN_CHAT_PC_KEY="k")
+        self.assertIs(b.chat_status()["backends"][0]["switch"], True)
+        self.assertIs(b.switch_ai("pc", False)["on"], False)
+        self.assertIs(b.chat_status()["backends"][0]["switch"], False)
+        self.assertIs(b.switch_ai("pc", True)["on"], True)
+        self.assertEqual({c[1:] for c in self.calls}, {("/switch", "Bearer k")})
+        for name, on in (("pc", "yes"), ("pc", None), ("nope", True)):
+            with self.assertRaises(b.ApiError):
+                b.switch_ai(name, on)
+        self.power["stuck"] = True
+        with self.assertRaises(b.ApiError):
+            b.switch_ai("pc", False)
+
+    def test_no_button_and_no_key_sent_unless_its_my_computer(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=self.url)                     # no key (e.g. Ollama)
+        self.assertIsNone(b.chat_status()["backends"][0]["switch"])
+        b = load_brain(self.vault)
+        api = {"id": "qwen", "name": "Qwen", "base": self.url, "key": "k"}
+        b.load_conn = lambda: {"apis": [api]}
+        self.assertIsNone(b.chat_status()["conns"][0]["switch"])
+        with self.assertRaises(b.ApiError):
+            b.switch_ai("conn-qwen", False)
+        self.assertEqual(self.calls, [])
+        api["own"] = True
+        self.assertIs(b.chat_status()["conns"][0]["switch"], True)
+        self.assertIs(b.switch_ai("conn-qwen", False)["on"], False)
+
+
 class TestChatFitsAndMatches(VaultTest):
     env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_PC_URL": AI_URL + "/v1"}
 

@@ -3799,9 +3799,11 @@ function renderChatTop() {
   const st = CHAT.status, top = $("#chatTop"); if (!top) return;
   const pills = st ? st.backends.map(b => `<span class="pill ${b.up ? "up" : "down"}" title="${esc(b.note || b.model || "")}"><i></i>${esc(b.label)}<span class="m">${b.up ? ` · ${esc(b.model.split("/").pop())}` : ` · ${esc(b.note || "offline")}`}</span></span>`).join("") : `<span class="pill">checking…</span>`;
   const pcDown = st && st.backends.some(b => b.name === "pc" && !b.up);
+  const switches = st ? [...st.backends, ...(st.conns || [])].filter(b => typeof b.switch === "boolean") : [];
   top.innerHTML = `<div class="chat-status">${st ? `<select id="backendSel" class="model-sel" title="Which AI answers">${modelOptions(st).map(([v, l]) => `<option value="${esc(v)}" ${CHAT.backend === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}
     ${pills}</div>
     <div class="chat-actions">${st?.wake && pcDown ? `<button class="btn" id="wakeBtn" title="Wake PC">⏻<span class="hide-mobile"> Wake PC</span></button>` : ""}
+    ${switches.map(b => { const t = !b.switch ? "Turn on" : b.up ? "Turn off" : "Starting"; return `<button class="btn web-btn ai-switch ${b.switch ? "on" : ""}" data-name="${esc(b.name)}" data-on="${b.switch ? "" : "1"}" aria-pressed="${b.switch}" aria-label="${t}: AI on ${esc(b.label)}" title="${t}: AI on ${esc(b.label)}${b.switch && !b.up ? " (tap to turn it off)" : ""}">⏻ ${!b.switch ? "Off" : b.up ? "On" : "Starting…"}<span class="hide-mobile"> · ${esc(b.label)} AI</span></button>`; }).join("")}
     <button class="btn" id="chatsBtn" title="Your past chats">🕘<span class="hide-mobile"> Chats</span></button>
     <button class="btn" id="saveChatBtn" title="Save this chat as a note" ${CHAT.messages.length ? "" : "disabled"}>💾<span class="hide-mobile"> Save to brain</span></button>
     <button class="btn" id="newChatBtn" title="New chat">${ICON.plus}<span class="hide-mobile">New chat</span></button></div>`;
@@ -3810,6 +3812,18 @@ function renderChatTop() {
   $("#newChatBtn").onclick = newChat;
   $("#chatsBtn").onclick = showChats;
   $("#saveChatBtn").onclick = async () => { try { const r = await api("POST", "chat/save", { messages: CHAT.messages }); toast("Saved to " + r.path); loadNotes(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
+  top.querySelectorAll(".ai-switch").forEach(btn => btn.onclick = async () => {
+    const name = btn.dataset.name, on = !!btn.dataset.on; btn.disabled = true;
+    try {
+      toast((await api("POST", "chat/switch", { name, on })).message);
+      for (let n = 0; n < 30 && S.view === "chat"; n++) {   // until the model has loaded (its status is cached for 10 s)
+        await refreshChatStatus();
+        const b = [...(CHAT.status?.backends || []), ...(CHAT.status?.conns || [])].find(b => b.name === name);
+        if (!b || b.switch !== on || b.up === on) break;
+        await new Promise(r => setTimeout(r, 4000));
+      }
+    } catch (e) { btn.disabled = false; if (e.message !== "auth") toast(e.message); }
+  });
   $("#wakeBtn") && ($("#wakeBtn").onclick = async () => {
     try { const r = await api("POST", "wake"); toast(r.message); let n = 0; const t = setInterval(async () => { await refreshChatStatus(); if (++n > 24 || CHAT.status?.backends.find(b => b.name === "pc")?.up || S.view !== "chat") clearInterval(t); }, 10000); }
     catch (e) { if (e.message !== "auth") toast(e.message); }
