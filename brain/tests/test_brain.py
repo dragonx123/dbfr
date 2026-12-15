@@ -2305,6 +2305,33 @@ class TestStudy(VaultTest):
         self.assertEqual(b.study_due_line(), "🎓 1 flashcard to review")
         self.assertIn("🎓 1 flashcard", b.briefing_text()[1])
 
+    def test_cards_say_when_they_come_back(self):
+        b = self.brain
+        write(self.vault, "notes/japan.md", "# Japan\nCapital of Japan? :: Tokyo\n")
+        c = b.web_api("GET", "study/cards", {}, {})["cards"][0]
+        self.assertEqual(c["next"], {"1": 0, "2": 1, "3": 1, "4": 4})          # a new card
+        b.web_api("POST", "study/grade", {}, {"id": c["id"], "grade": 3})
+        c = b.web_api("GET", "study/cards", {"cram": ["1"]}, {})["cards"][0]
+        self.assertEqual(c["next"], {"1": 0, "2": 2, "3": 3, "4": 6})          # the second time
+
+    def test_undo_the_last_grade(self):
+        b = self.brain
+        write(self.vault, "notes/japan.md", "# Japan\nCapital of Japan? :: Tokyo\nCurrency? :: Yen\n")
+        one, two = b.web_api("GET", "study/cards", {}, {})["cards"]
+        b.web_api("POST", "study/grade", {}, {"id": one["id"], "grade": 3})
+        b.web_api("POST", "study/grade", {}, {"id": two["id"], "grade": 1})
+        with self.assertRaises(b.ApiError):                                  # only the very last grade can be undone
+            b.web_api("POST", "study/undo", {}, {"id": one["id"]})
+        b.web_api("POST", "study/undo", {}, {"id": two["id"]})
+        o = b.web_api("GET", "study", {}, {})
+        self.assertEqual((o["new"], o["today"]), (1, 1))                     # back to new, and not counted
+        with self.assertRaises(b.ApiError):                                  # and only once
+            b.web_api("POST", "study/undo", {}, {"id": two["id"]})
+        b.web_api("POST", "study/grade", {}, {"id": two["id"], "grade": 3})
+        b.web_api("POST", "study/grade", {}, {"id": two["id"], "grade": 1})
+        st = b.web_api("POST", "study/undo", {}, {"id": two["id"]})
+        self.assertEqual(st["ivl"], 1)                                       # back to how it was after "good"
+
     def test_ai_makes_cards_and_quizzes_and_cards_are_added(self):
         b = self.brain
         write(self.vault, "notes/japan.md", "# Japan\nTokyo is the capital of Japan.\n\n## More\nText.\n")

@@ -299,16 +299,52 @@ textarea.field { min-height: 130px; resize: vertical; }
 .today .sub { margin-bottom: 18px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
 /* study */
-.study-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-.study-stats .card { text-align: center; padding: 12px 8px; }
-.study-stats b { display: block; font-size: 24px; }
-.study-stats span { color: var(--muted); font-size: 12px; }
+.study-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.study-head h2 { margin: 0; }
+.study-line { color: var(--muted); font-size: 14px; margin: 6px 0 16px; }
+.study-line b { color: var(--text); }
+.study-start { width: 100%; justify-content: center; padding: 14px; font-size: 16px; height: auto; border-radius: 14px; }
+.study-more { display: flex; gap: 8px; margin: 10px 0 6px; }
+.study-more .btn { flex: 1; justify-content: center; }
+.deck-bar { height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; margin-top: 6px; max-width: 220px; }
+.deck-bar i { display: block; height: 100%; background: #30a46c; }
+.deck-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.deck-btns .btn { padding: 6px 10px; }
 .result.deck { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .result.deck .deck-name { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .result.deck .due { color: var(--accent); }
 .study-help pre { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13px; white-space: pre-wrap; }
 .study-top a.btn, .deck a.btn, .study-done a.btn { text-decoration: none; }
-.study-top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.study-top { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
+.study-top .btn { padding: 6px 10px; }
+/* 🎯 focus mode while reviewing: just the card, the progress bar and the buttons */
+body.focus .app { grid-template-rows: 1fr; }
+body.focus .app > header, body.focus aside.left, body.focus aside.right { display: none; }
+body.focus .main, body.focus .main.no-right { grid-template-columns: 1fr; }
+body.focus .list.study { display: flex; flex-direction: column; min-height: 100%; max-width: 680px; padding-bottom: 16px; }
+.flash { transition: transform .15s ease-out, background-color .15s; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.flash .a { animation: flipin .22s ease-out; }
+@keyframes flipin { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.flash.swipe-good { background: color-mix(in srgb, #30a46c 16%, var(--panel)); }
+.flash.swipe-again { background: color-mix(in srgb, #e5484d 16%, var(--panel)); }
+.flash-tools { display: flex; gap: 6px; float: right; margin: -6px -8px 0 8px; }
+.flash-tools .btn { padding: 4px 8px; }
+.grades .btn small { font-size: 12px; opacity: .75; font-weight: 500; }
+.grades .btn kbd { font: inherit; font-size: 10px; opacity: .45; }
+.swipe-hint { text-align: center; color: var(--muted); font-size: 12px; margin-top: 8px; }
+@media (hover: none) { .grades .btn kbd, .grades .show span { display: none; } }
+@media (hover: hover) { .swipe-hint { display: none; } }
+@media (max-width: 900px) {
+  body.focus .list.study { padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+  body.focus .flash { flex: 1; }
+  body.focus .grades { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 calc(4px + env(safe-area-inset-bottom)); margin-top: 10px; }
+  body.focus .grades .btn { min-height: 58px; }
+}
+.study-done .tally { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 18px; }
+.study-done .tally span { padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border); font-size: 14px; }
+.ai-wait { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; margin: 10px 0; }
+.ai-wait i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .study-top .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .study-top .bar i { display: block; height: 100%; background: var(--accent); transition: width .25s; }
 .flash { background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 22px 22px 26px; min-height: 180px; cursor: pointer; }
@@ -333,7 +369,7 @@ textarea.field { min-height: 130px; resize: vertical; }
 .mk-card > input { margin-top: 12px; }
 .mk-card > div { flex: 1; min-width: 0; }
 .mk-card .field { margin: 0 0 4px; }
-@media (max-width: 600px) { .result.deck .deck-name { flex-basis: 100%; } .study-stats { grid-template-columns: repeat(2, 1fr); } .grades .btn b { font-size: 13px; } }
+@media (max-width: 600px) { .result.deck .deck-name { flex-basis: 100%; } .grades .btn b { font-size: 14px; } }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; min-width: 0; }
 .card h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
 .card h3 .n { margin-left: auto; font-weight: 500; color: var(--muted); font-size: 13px; }
@@ -588,8 +624,8 @@ const ICON = {
 };
 
 /* ------------------------------------------------------------------ API */
-async function api(method, route, body) {
-  const opt = { method, headers: {} };
+async function api(method, route, body, signal) {
+  const opt = { method, headers: {}, signal };
   if (S.token) opt.headers.Authorization = "Bearer " + S.token;
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch("api/" + route, opt);
@@ -2827,21 +2863,23 @@ async function showStudy() {
   let o; try { o = await api("GET", "study"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
   if (S.view !== "study") return;
   const todo = o.due + Math.min(o.new, 20);
-  $("#content").innerHTML = `<div class="list"><h2>🎓 Study</h2>
-    <p class="sub">Flashcards from your notes, shown again just before you'd forget them, and quizzes your AI writes from your notes.</p>
-    <div class="study-stats">
-      <div class="card"><b>${o.due}</b><span>due</span></div><div class="card"><b>${o.new}</b><span>new</span></div>
-      <div class="card"><b>${o.today}</b><span>reviewed today</span></div><div class="card"><b>${o.streak ? "🔥 " + o.streak : "0"}</b><span>day streak</span></div></div>
-    <div class="row" style="justify-content:flex-start;flex-wrap:wrap;margin:14px 0">
-      <button class="btn primary" id="stReview" ${todo ? "" : "disabled"}>▶ Review${todo ? ` (${todo})` : ": all done for today 🎉"}</button>
-      <button class="btn" id="stMake">✨ Make flashcards</button><button class="btn" id="stQuiz">❓ Quiz me</button></div>
-    ${o.decks.length ? `<h3 style="margin:18px 0 8px">Your decks</h3>` + o.decks.map(d => `<div class="result deck"><div class="deck-name">
+  const line = [o.due ? `<b>${o.due}</b> due` : "", o.new ? `<b>${o.new}</b> new` : "",
+    o.streak ? `🔥 <b>${o.streak}</b>-day streak` : "", o.today ? `${o.today} reviewed today` : ""].filter(Boolean).join(" · ")
+    || (o.total ? "All caught up 🎉" : "");
+  $("#content").innerHTML = `<div class="list"><div class="study-head"><h2>🎓 Study</h2></div>
+    <p class="study-line">${line}</p>
+    ${o.total ? `<button class="btn ${todo ? "primary" : ""} study-start" id="stReview" ${todo ? "" : "disabled"}>${todo ? `▶ Start studying · ${todo} card${todo !== 1 ? "s" : ""}` : "✓ Nothing due right now"}</button>` : ""}
+    <div class="study-more"><button class="btn" id="stMake">✨ Make flashcards</button><button class="btn" id="stQuiz">❓ Quiz me</button></div>
+    ${o.decks.length ? `<h3 style="margin:22px 0 8px">Your decks</h3>` + o.decks.map(d => {
+        const known = Math.max(0, d.total - d.due - d.new);
+        return `<div class="result deck"><div class="deck-name">
         <div class="rt">${levelIcon(d.level)}${esc(d.title)}</div>
-        <div class="rp">${d.total} card${d.total !== 1 ? "s" : ""}${d.due ? ` · <b class="due">${d.due} due</b>` : ""}${d.new ? ` · ${d.new} new` : ""}</div></div>
-        <button class="btn" data-rev="${esc(d.path)}" ${d.due || d.new ? "" : "disabled"}>Review</button>
-        <button class="btn ghost" data-cram="${esc(d.path)}" title="Go through every card, due or not">All</button>
-        <button class="btn ghost" data-quiz="${esc(d.path)}" title="Quiz me on this note">❓</button>
-        <a class="btn ghost" href="${noteHref(d.path)}" title="Open the note">📄</a></div>`).join("")
+        <div class="rp">${d.total} card${d.total !== 1 ? "s" : ""}${d.due ? ` · <b class="due">${d.due} due</b>` : ""}${d.new ? ` · ${d.new} new` : ""}</div>
+        <div class="deck-bar" title="${known} of ${d.total} learned"><i style="width:${Math.round(100 * known / Math.max(1, d.total))}%"></i></div></div>
+        <div class="deck-btns"><button class="btn ${d.due || d.new ? "primary" : ""}" data-rev="${esc(d.path)}" ${d.due || d.new ? "" : "disabled"}>Review</button>
+        <button class="btn" data-cram="${esc(d.path)}" title="Go through every card, due or not">All cards</button>
+        <button class="btn" data-quiz="${esc(d.path)}" title="Quiz me on this note">Quiz</button>
+        <a class="btn ghost" href="${noteHref(d.path)}" title="Open the note">Open</a></div></div>`; }).join("")
       : `<div class="card study-help"><b>No flashcards yet.</b> Press <b>✨ Make flashcards</b> to let your AI write some from a note, or write your own in any note, in Obsidian or here:
         <pre>What is the capital of Japan? :: Tokyo
 Who wrote Hamlet? :: Shakespeare
@@ -2849,9 +2887,9 @@ Who wrote Hamlet? :: Shakespeare
 A longer question,
 over several lines
 ?
-And its answer</pre>They're the same format Obsidian's Spaced Repetition plugin uses.</div>`}
+And its answer</pre>They're the same format Obsidian's Spaced Repetition plugin uses. Cards come back just before you'd forget them.</div>`}
   </div>`;
-  $("#stReview").onclick = () => startReview({});
+  $("#stReview") && ($("#stReview").onclick = () => startReview({}));
   $("#stMake").onclick = () => makeCards();
   $("#stQuiz").onclick = () => quizSetup();
   $("#content").querySelectorAll("[data-rev]").forEach(b => b.onclick = () => startReview({ path: b.dataset.rev }));
@@ -2859,49 +2897,125 @@ And its answer</pre>They're the same format Obsidian's Spaced Repetition plugin 
   $("#content").querySelectorAll("[data-quiz]").forEach(b => b.onclick = () => startQuiz({ path: b.dataset.quiz }));
 }
 
+// "in 3 days" as a short label for the grade buttons
+const ivlLabel = d => d <= 0 ? "now" : d < 30 ? d + "d" : d < 365 ? Math.round(d / 30) + "mo" : (d / 365).toFixed(d < 3650 ? 1 : 0).replace(/\.0$/, "") + "y";
+
+// 🔊 read a card out: Japanese (or other non-English text) with the device's own voice for that language, else Kokoro
+const JA_RE = /[぀-ヿ㐀-鿿]/;
+let CARD_AUDIO = null;
+async function speakCard(text) {
+  speechSynthesis?.cancel?.(); if (CARD_AUDIO) { CARD_AUDIO.pause(); CARD_AUDIO = null; }
+  const div = document.createElement("div"); div.innerHTML = md(text); div.querySelectorAll("pre").forEach(e => e.remove());
+  const words = (div.textContent || "").trim().slice(0, 600); if (!words) return;
+  const ja = JA_RE.test(words), local = window.speechSynthesis && speechSynthesis.getVoices().find(v => v.lang.startsWith(ja ? "ja" : "en"));
+  if (ja || !S.info.speak) {
+    if (!window.speechSynthesis) return toast("This device can't read aloud.");
+    const u = new SpeechSynthesisUtterance(words); u.lang = ja ? "ja-JP" : "en-US"; if (local) u.voice = local;
+    return speechSynthesis.speak(u);
+  }
+  try {
+    const headers = { "Content-Type": "application/json" }; if (S.token) headers.Authorization = "Bearer " + S.token;
+    const r = await fetch("api/speak", { method: "POST", headers, body: JSON.stringify({ text: words }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Voice error " + r.status);
+    CARD_AUDIO = new Audio(URL.createObjectURL(await r.blob())); await CARD_AUDIO.play();
+  } catch (e) { toast(e.message); }
+}
+
+// ✍️ a wait for the AI: a spinner with the seconds counting up, and Cancel
+function aiWait(box, label, onCancel) {
+  const t0 = Date.now();
+  box.innerHTML = `<div class="ai-wait"><i></i><span>${esc(label)}… <b>0s</b></span>${onCancel ? `<button class="btn ghost" type="button">Cancel</button>` : ""}</div>`;
+  const sec = box.querySelector("b"), tick = setInterval(() => { if (!sec.isConnected) return clearInterval(tick); sec.textContent = Math.round((Date.now() - t0) / 1000) + "s"; }, 1000);
+  onCancel && (box.querySelector("button").onclick = onCancel);
+  return () => clearInterval(tick);
+}
+
 async function startReview({ path = "", cram = 0 }) {
   let cards; try { ({ cards } = await api("GET", "study/cards?" + new URLSearchParams({ path, cram }))); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
   if (!cards.length) return toast("Nothing to review here right now.");
-  const R = STUDY.review = { queue: cards, done: 0, total: cards.length, shown: false, counts: { 1: 0, 2: 0, 3: 0, 4: 0 }, nav: S.nav };
+  const R = STUDY.review = { queue: cards, done: 0, total: cards.length, shown: false, counts: { 1: 0, 2: 0, 3: 0, 4: 0 }, nav: S.nav, t0: Date.now(), last: null };
+  const G = [[1, "Again", "again"], [2, "Hard", "hard"], [3, "Good", "good"], [4, "Easy", "easy"]];
+  const touch = matchMedia("(hover: none)").matches;
   const paint = () => {
     if (S.nav !== R.nav || STUDY.review !== R) return;
     const c = R.queue[0];
     if (!c) {
-      $("#content").innerHTML = `<div class="list study-done"><h2>🎉 Done!</h2><p class="sub">${R.done} review${R.done !== 1 ? "s" : ""}: ${R.counts[1]} again, ${R.counts[2]} hard, ${R.counts[3]} good, ${R.counts[4]} easy.</p>
-        <div class="row" style="justify-content:flex-start"><a class="btn primary" href="#study">Back to Study</a></div></div>`;
+      document.body.classList.remove("focus");
+      const mins = Math.max(1, Math.round((Date.now() - R.t0) / 60000));
+      $("#content").innerHTML = `<div class="list study-done"><h2>🎉 Done!</h2>
+        <p class="sub">${R.done} card${R.done !== 1 ? "s" : ""} in ${mins} min.${R.counts[1] ? " The ones you got wrong come back soon." : ""}</p>
+        <div class="tally">${G.map(([g, l, k]) => R.counts[g] ? `<span class="g-${k}">${l}: <b>${R.counts[g]}</b></span>` : "").join("")}</div>
+        <div class="row" style="justify-content:flex-start">${R.last ? `<button class="btn" id="undoBtn">↩ Undo last</button>` : ""}<a class="btn primary" href="#study">Back to Study</a></div></div>`;
+      $("#undoBtn") && ($("#undoBtn").onclick = undo);
       return;
     }
-    const isNew = !c.state;
-    $("#content").innerHTML = `<div class="list study"><div class="study-top"><a href="#study" class="btn ghost">✕</a>
-        <div class="bar"><i style="width:${Math.round(100 * R.done / Math.max(R.total, R.done + R.queue.length))}%"></i></div><span class="hint">${R.queue.length} left</span></div>
+    const isNew = !c.state, nx = c.next || {};
+    $("#content").innerHTML = `<div class="list study"><div class="study-top"><a href="#study" class="btn ghost" title="Stop (Esc)">✕</a>
+        <div class="bar"><i style="width:${Math.round(100 * R.done / Math.max(R.total, R.done + R.queue.length))}%"></i></div><span class="hint">${R.queue.length} left</span>
+        <button class="btn ghost" id="undoBtn" title="Undo the last grade (Z)" ${R.last ? "" : "disabled"}>↩</button></div>
       <div class="flash ${R.shown ? "flipped" : ""}" id="flash">
+        <div class="flash-tools"><button class="btn ghost" id="sayBtn" title="Read it out">🔊</button></div>
         <div class="from">${isNew ? "🆕 " : ""}<a href="${noteHref(c.path)}">${esc(c.title)}</a></div>
         <div class="md q">${md(c.front)}</div>
         ${R.shown ? `<hr><div class="md a">${md(c.back)}</div>` : ""}</div>
-      ${R.shown ? `<div class="grades">${[[1, "Again", "again"], [2, "Hard", "hard"], [3, "Good", "good"], [4, "Easy", "easy"]].map(([g, l, k]) => `<button class="btn g-${k}" data-g="${g}"><b>${l}</b><span>${g}</span></button>`).join("")}</div>`
-        : `<div class="grades"><button class="btn primary show" id="showAns">Show answer <span>space</span></button></div>`}
+      ${R.shown ? `<div class="grades">${G.map(([g, l, k]) => `<button class="btn g-${k}" data-g="${g}"><b>${l}</b><small>${ivlLabel(nx[g] ?? (g === 1 ? 0 : ""))}</small><kbd>${g}</kbd></button>`).join("")}</div>
+          ${touch && R.done < 3 ? `<div class="swipe-hint">Swipe the card → Good, ← Again</div>` : ""}`
+        : `<div class="grades"><button class="btn primary show" id="showAns">${touch ? "Tap to show the answer" : "Show answer"} <span>space</span></button></div>`}
     </div>`;
-    $("#flash").onclick = e => { if (!R.shown && !e.target.closest("a")) { R.shown = true; paint(); } };
+    const flash = $("#flash");
+    flash.onclick = e => { if (!R.shown && !e.target.closest("a,button") && !flash.dataset.dragged) { R.shown = true; paint(); } };
     $("#showAns") && ($("#showAns").onclick = () => { R.shown = true; paint(); });
+    $("#sayBtn").onclick = e => { e.stopPropagation(); speakCard(R.shown ? c.front + "\n\n" + c.back : c.front); };
+    $("#undoBtn").onclick = undo;
     $("#content").querySelectorAll("[data-g]").forEach(b => b.onclick = () => grade(+b.dataset.g));
+    // 👆 swipe the shown card: right = Good, left = Again
+    let x0 = null, dx = 0;
+    flash.onpointerdown = e => { if (!R.shown || e.target.closest("a,button")) return; x0 = e.clientX; dx = 0; delete flash.dataset.dragged; };
+    flash.onpointermove = e => {
+      if (x0 === null) return; dx = e.clientX - x0;
+      if (Math.abs(dx) > 8) { flash.dataset.dragged = 1; flash.style.transition = "none"; flash.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`;
+        flash.classList.toggle("swipe-good", dx > 60); flash.classList.toggle("swipe-again", dx < -60); }
+    };
+    flash.onpointerup = flash.onpointercancel = () => {
+      if (x0 === null) return; x0 = null; flash.style.transition = ""; flash.style.transform = "";
+      flash.classList.remove("swipe-good", "swipe-again");
+      if (dx > 90) grade(3); else if (dx < -90) grade(1);
+    };
   };
   const grade = async g => {
-    const c = R.queue[0]; if (!c || R.busy) return;
+    const c = R.queue[0]; if (!c || R.busy || !R.shown) return;
     R.busy = true;
+    const prev = c.state;
     try { c.state = await api("POST", "study/grade", { id: c.id, grade: g }); }
     catch (e) { R.busy = false; if (e.message !== "auth") toast(e.message); return; }
     R.busy = false; R.queue.shift(); R.done++; R.counts[g]++; R.shown = false;
-    if (g === 1) R.queue.splice(Math.min(R.queue.length, 4), 0, c);  // again: see it again in a few cards
+    const again = g === 1 ? { ...c, next: { 1: 0, 2: 1, 3: 1, 4: 4 } } : null;   // again: see it again in a few cards
+    if (again) R.queue.splice(Math.min(R.queue.length, 4), 0, again);
+    R.last = { c, g, prev, again };
     paint();
+  };
+  const undo = async () => {
+    const L = R.last; if (!L || R.busy) return;
+    R.busy = true;
+    try { await api("POST", "study/undo", { id: L.c.id }); }
+    catch (e) { R.busy = false; if (e.message !== "auth") toast(e.message); return; }
+    R.busy = false;
+    if (L.again) R.queue = R.queue.filter(x => x !== L.again);
+    L.c.state = L.prev; R.queue.unshift(L.c); R.done--; R.counts[L.g]--; R.shown = true; R.last = null;
+    document.body.classList.add("focus"); toast("Undone"); paint();
   };
   R.key = e => {
     if (STUDY.review !== R || S.view !== "studying" || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || $("#modal").classList.contains("open")) return;
-    if (!R.shown && (e.key === " " || e.key === "Enter")) { e.preventDefault(); R.shown = true; paint(); }
+    if (e.key === "Escape") { e.preventDefault(); go("#study"); }
+    else if (e.key.toLowerCase() === "z" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); undo(); }
+    else if (!R.queue[0]) return;
+    else if (e.key.toLowerCase() === "r") { e.preventDefault(); const c = R.queue[0]; speakCard(R.shown ? c.front + "\n\n" + c.back : c.front); }
+    else if (!R.shown && (e.key === " " || e.key === "Enter")) { e.preventDefault(); R.shown = true; paint(); }
     else if (R.shown && "1234".includes(e.key) && e.key.length === 1) { e.preventDefault(); grade(+e.key); }
   };
   document.removeEventListener("keydown", STUDY.key || (() => { }));
   STUDY.key = R.key; document.addEventListener("keydown", R.key);
-  S.view = "studying"; history.replaceState(null, "", "#studying"); paint();
+  S.view = "studying"; history.replaceState(null, "", "#studying"); document.body.classList.add("focus"); paint();
 }
 
 function makeCards(path = "") {
@@ -2931,14 +3045,16 @@ function makeCards(path = "") {
       const p = src === "note" ? pickedPath("mkNote") : "", topic = src === "topic" ? $("#mkTopic").value.trim() : "";
       if (src === "note" && !p) return toast("Pick a note from the list.");
       if (src === "topic" && !topic) return toast("Type a topic.");
-      $("#mkGo").disabled = true; $("#mkOut").innerHTML = `<p class="hint">✍️ Your AI is writing cards… (this can take a minute)</p>`;
+      $("#mkGo").disabled = true;
+      const ctl = new AbortController(), stop = aiWait($("#mkOut"), "✍️ Your AI is writing cards", () => ctl.abort());
       try {
-        const r = await api("POST", "study/make", { path: p, topic, count: +$("#mkCount").value || 10 });
+        const r = await api("POST", "study/make", { path: p, topic, count: +$("#mkCount").value || 10 }, ctl.signal);
+        stop();
         made = { path: p, topic };
         $("#mkOut").innerHTML = `<p class="hint">Edit or untick any you don't want:</p><div class="mk-list">${r.cards.map(c => `<div class="mk-card"><input type="checkbox" checked>
           <div><input class="field mk-f" value="${esc(c.front)}"><input class="field mk-b" value="${esc(c.back)}"></div></div>`).join("")}</div>`;
         $("#mkGo").textContent = p ? "Add to the note" : "Save as a new note";
-      } catch (e) { $("#mkOut").innerHTML = ""; if (e.message !== "auth") toast(e.message); }
+      } catch (e) { stop(); $("#mkOut").innerHTML = ""; if (e.name === "AbortError") toast("Stopped"); else if (e.message !== "auth") toast(e.message); }
       $("#mkGo").disabled = false;
     };
   });
@@ -2970,9 +3086,10 @@ function quizSetup(path = "") {
 async function startQuiz({ path = "", topic = "", count = 8 }) {
   S.view = "studying"; S.current = null; setRight(false); renderSidebar();
   const nav = S.nav;
-  $("#content").innerHTML = `<div class="list"><h2>❓ Quiz</h2><p class="hint">✍️ Your AI is writing ${count} questions… (this can take a minute)</p></div>`;
-  let Q; try { Q = await api("POST", "study/quiz", { path, topic, count }); }
-  catch (e) { if (e.message !== "auth") { $("#content").innerHTML = `<div class="list"><h2>❓ Quiz</h2><p>${esc(e.message)}</p><a class="btn" href="#study">Back</a></div>`; } return; }
+  $("#content").innerHTML = `<div class="list"><h2>❓ Quiz</h2><div id="qzWait"></div></div>`;
+  const ctl = new AbortController(), stop = aiWait($("#qzWait"), `✍️ Your AI is writing ${count} questions`, () => { ctl.abort(); go("#study"); });
+  let Q; try { Q = await api("POST", "study/quiz", { path, topic, count }, ctl.signal); stop(); }
+  catch (e) { stop(); if (e.name === "AbortError") return; if (e.message !== "auth") { $("#content").innerHTML = `<div class="list"><h2>❓ Quiz</h2><p>${esc(e.message)}</p><a class="btn" href="#study">Back</a></div>`; } return; }
   if (S.nav !== nav) return;
   Q.i = 0; Q.score = 0; Q.missed = []; Q.picked = null;
   const paint = () => {
@@ -3751,7 +3868,7 @@ async function route() {
   if (!$("#content")) return;  // still on the login screen
   if (LIVE.on && !location.hash.startsWith("#chat")) stopLive();
   S.nav = (S.nav || 0) + 1;    // anything still loading for the previous page will notice and stop
-  closeDrawer(); closeModal();
+  closeDrawer(); closeModal(); document.body.classList.remove("focus");
   if (S.graph && !/^#(graph|galaxy)/.test(location.hash)) { S.graph.stop(); S.graph = null; }
   if (S.mini) { S.mini.stop(); S.mini = null; }
   if (/^#(graph|galaxy|note)/.test(location.hash)) GRAPH.at = 0;  // notes may have changed
