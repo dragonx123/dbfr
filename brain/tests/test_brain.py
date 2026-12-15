@@ -1710,6 +1710,30 @@ class TestServer(VaultTest):
         list(b.chat_stream([{"role": "user", "content": "keep an eye on this page and tell me when it changes"}], "auto", web=True))
         self.assertIn("watch_page", names())
 
+    def test_an_ai_server_saved_in_connections_can_answer_in_chat(self):
+        b = load_brain(self.vault)                                       # no PC, mini PC or NAS AI set up
+        write(self.vault, "notes/gpu.md", "# GPU\nMy graphics card is an RTX 4070 Super.")
+        write(self.vault, "notes/bank.md", "---\nprivate: local\n---\n# Bank\ngraphics card budget zebra")
+        write(self.vault, "notes/diary.md", "---\nprivate: true\n---\n# Diary\ngraphics card flamingo")
+        b.web_api("POST", "connections/api", {}, {"name": "Qwen box", "base": AI_URL + "/v1", "key": "k-123"})
+        b.web_api("POST", "connections/api", {}, {"name": "Weather", "base": AI_URL + "/weather"})  # not an AI server
+        st = b.chat_status()
+        self.assertEqual([(c["conn"], c["label"], c["up"], c["models"]) for c in st["conns"]],
+                         [("qwen-box", "Qwen box", True, ["fake-model"])])
+        self.assertEqual(b.pick_backend("auto"), (None, "no AI is set up"))   # Auto never picks it
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "what graphics card do I have?"}], "conn:qwen-box:fake-model"))
+        self.assertEqual((events[0]["type"], events[0]["label"], events[0]["model"]), ("backend", "Qwen box", "fake-model"))
+        self.assertTrue(events[0]["cloud"])
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(CHAT_LOG[-1]["model"], "fake-model")
+        sent = json.dumps(CHAT_LOG)                                      # like Claude: only normal notes
+        self.assertIn("4070", sent)
+        self.assertNotIn("zebra", sent)
+        self.assertNotIn("flamingo", sent)
+        bad = list(b.chat_stream([{"role": "user", "content": "hi"}], "conn:gone:fake-model"))
+        self.assertEqual(bad[0]["type"], "error")
+
     def test_laptop_takes_over_when_the_pc_is_off(self):
         msg = [{"role": "user", "content": "hi"}]
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL="http://127.0.0.1:9/v1", BRAIN_CHAT_LAPTOP_URL=AI_URL + "/v1")

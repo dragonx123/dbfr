@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.28.0"
+VERSION = "0.29.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1808,6 +1808,15 @@ def chat_backends() -> list[dict]:
     return out
 
 
+def ai_connections() -> list[dict]:
+    """AI servers saved in 🔌 Connections (an OpenAI-style address ending in /v1, e.g. a Qwen server on another
+    computer): extra AIs to pick in Brain Chat. We can't tell whose computer it is, so like Claude they only get
+    normal notes, never local or private ones. Auto never picks them."""
+    return [{"name": "conn-" + a["id"], "label": a["name"], "url": a["base"].rstrip("/"), "model": "", "key": a.get("key", ""),
+             "tools": True, "budget": 14000, "no_think": False, "level": PUBLIC, "conn": a["id"]}
+            for a in load_conn()["apis"] if re.search(r"/v1/?$", a.get("base", ""))]
+
+
 _ctx_cache: dict[tuple[str, str], tuple[float, int]] = {}
 CHARS_PER_TOKEN = 3.0   # on the safe side: English is ~4 characters a token, code and other languages fewer
 
@@ -1913,6 +1922,7 @@ def claude_ready() -> tuple[bool, str]:
 def chat_status() -> dict:
     ok, why = claude_ready()
     return {"backends": [backend_status(b) for b in chat_backends()], "wake": bool(WOL_MAC),
+            "conns": [dict(backend_status(b), conn=b["conn"]) for b in ai_connections()],
             "claude": {"up": ok, "note": why, "models": [{"id": m, "name": CLAUDE_NAMES.get(m, m)} for m in CLAUDE_MODELS] if ok else []}}
 
 
@@ -2401,16 +2411,30 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     if want.startswith("claude"):
         yield from claude_stream(messages, want.split(":", 1)[1] if ":" in want else CLAUDE_MODELS[0], web, teach)
         return
-    pc_model = ""
+    pc_model, conn = "", None
     if want.split(":", 1)[0] in COMPUTERS and ":" in want:
         want, pc_model = want.split(":", 1)
+    if want.startswith("conn:"):   # 🔌 an AI server saved in Connections
+        _, cid, *m = want.split(":", 2) + [""]
+        conn = next((x for x in ai_connections() if x["conn"] == cid), None)
+        if not conn:
+            yield {"type": "error", "message": "That AI isn't in 🔌 Connections any more. Pick another one."}
+            return
+        st = backend_status(conn, fresh=True)
+        if not st["up"]:
+            yield {"type": "error", "message": f'{conn["label"]} isn\'t answering ({st.get("note") or "offline"}). '
+                                               "Check its address and key in 🔌 Connections."}
+            return
+        conn = dict(conn, model=m[0] or st["model"])
     backends = chat_backends()
-    if not backends:
+    if not backends and not conn:
         yield {"type": "error", "message": "No AI is set up yet. Set BRAIN_CHAT_PC_URL and/or BRAIN_CHAT_NAS_MODEL."}
         return
     images = [u for u in (messages[-1].get("images") or []) if isinstance(u, str) and u.startswith("data:image/")][:4] \
         if messages and messages[-1].get("role") == "user" else []
-    if images:  # pictures go to a picture (vision) model on the PC or the laptop
+    if conn:
+        chosen = conn
+    elif images:  # pictures go to a picture (vision) model on the PC or the laptop
         picked, _ = pick_backend(want) if pc_model else (None, "")
         sees = pc_model_sees(picked, pc_model) if picked and picked["name"] == want else None
         if picked and picked["name"] == want and (sees or (sees is None and not VISION_MODEL)):
@@ -2434,14 +2458,16 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     if not chosen:
         yield {"type": "error", "message": f"No AI is reachable right now ({why})."}
         return
-    yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"]}
+    level = chosen.get("level", CHAT_LEVEL)   # what this AI may see: normal notes only for one saved in Connections
+    yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"],
+           **({"cloud": True} if level < CHAT_LEVEL else {})}
 
     history = [{"role": m["role"], "content": str(m.get("content", ""))[:8000]}
                for m in messages[-40:] if m.get("role") in ("user", "assistant")
                and (str(m.get("content", "")).strip() or (m is messages[-1] and m.get("images")))]
     ctx = backend_ctx(chosen)
     room = int((ctx - min(4096, max(1024, ctx // 4))) * CHARS_PER_TOKEN)   # the rest is left for the answer
-    system, sources = build_context(history, min(chosen["budget"], int(room * 0.35)))
+    system, sources = build_context(history, min(chosen["budget"], int(room * 0.35)), level)
     if sources:
         yield {"type": "sources", "items": sources}
     if chosen["no_think"] and "qwen3" in chosen["model"].lower() and history and history[-1]["role"] == "user":
@@ -2455,7 +2481,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     if vid:   # 🎬 small models get this wrong, so the brain starts the video note itself
         yield {"type": "tool", "name": "video_to_note", "args": vid}
         try:
-            done = run_chat_tool("video_to_note", vid, CHAT_LEVEL, web, teach)
+            done = run_chat_tool("video_to_note", vid, level, web, teach)
         except Exception as e:
             done = f"Error: {e}"
         system += ("\n\nThe brain already handled the video in the user's last message (don't call any tool for it): "
@@ -2464,7 +2490,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         use_tools = False
     if ask and BRIEF_RE.search(ask):   # ☀️ the morning brief: today's facts from the brain, written up by the AI
         yield {"type": "tool", "name": "today", "args": {}}
-        system += BRIEF_NOTE.format(facts=brief_facts(CHAT_LEVEL))
+        system += BRIEF_NOTE.format(facts=brief_facts(level))
         use_tools, web = False, False
     if ask and WEATHER_ALERTS and ALERTS_RE.search(ask):
         yield {"type": "tool", "name": "weather_alerts", "args": {}}
@@ -2482,7 +2508,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         except Exception as e:
             found = f"Web search failed: {e}"
     system += ((WEB_NOTE if web and use_tools else "") + (WEB_FOUND.format(results=found) if found else "")
-               + (teach_note(use_tools) if teach else "") + (skills_note(CHAT_LEVEL) if use_tools else ""))
+               + (teach_note(use_tools) if teach else "") + (skills_note(level) if use_tools else ""))
     tools = tools_for(ask, web, teach)
     tools_chars = len(json.dumps(tools)) if use_tools else 0
     history, dropped = fit_history(history, room - len(system) - tools_chars)
@@ -2556,7 +2582,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                 continue
             yield {"type": "tool", "name": c["name"], "args": args}
             try:
-                result = run_chat_tool(c["name"], args if isinstance(args, dict) else {}, CHAT_LEVEL, web, teach)
+                result = run_chat_tool(c["name"], args if isinstance(args, dict) else {}, level, web, teach)
             except Exception as e:
                 result = f"Error: {e}"
             left = room - tools_chars - sum(_msg_chars(m) for m in convo)

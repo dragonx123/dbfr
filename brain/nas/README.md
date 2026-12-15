@@ -178,6 +178,7 @@ Phone / any browser ──▶ NAS ──▶ PC with 4070 Super   (when the PC is
 
 - **Auto** uses the PC when it's reachable, else the mini PC, else the NAS. You can pick any one of them, or a single model on it, from the menu.
 - On the PC or mini PC it can also *use* your brain: search more, open notes, and save memories when you say "remember that…".
+- **🔌 Another AI server:** add any OpenAI-style AI server in **🔌 Connections → Your APIs** with an address ending in `/v1` (and its key, if it needs one). Its models then show up in the chat menu with a 🔌. It uses your brain's tools like the PC does, but since Brain can't tell whose computer it is, it only sees 🌐 normal notes (never 🏠 local or 🔒 private), and Auto never picks it.
 - **💾 Save** stores the conversation as a note in `notes/chats/`. Saved chats aren't fed back into new chats.
 - Each device keeps its current conversation until you press **+ New chat**.
 
