@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.29.1"
+VERSION = "0.29.2"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1905,7 +1905,8 @@ def backend_status(b: dict, fresh: bool = False) -> dict:
             st["model"] = b["model"] or chat_models[0]
             st["models"] = chat_models
     except Exception as e:
-        st["note"] = ("offline" if isinstance(e, (urllib.error.URLError, OSError)) else str(e)) + https_hint(b["url"], e)
+        st["note"] = (("wrong or missing key" if e.code in (401, 403) else f"error {e.code}") if isinstance(e, urllib.error.HTTPError)
+                      else "offline" if isinstance(e, (urllib.error.URLError, OSError)) else str(e)) + https_hint(b["url"], e)
     _health[b["name"]] = (time.time(), st)
     return st
 
@@ -5845,6 +5846,12 @@ def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
             save_conn(c)
             return public_conn()
         if route == "connections/test" and method == "POST":
+            ai = next((x for x in ai_connections() if x["conn"] == body.get("id")), None)
+            if ai and not body.get("path"):   # an AI server: the bare /v1 address has nothing, so ask for its models
+                st = backend_status(ai, fresh=True)
+                return {"ok": st["up"], "result": (f"AI server answering. Models: {', '.join(st.get('models') or [st['model']])}. "
+                                                   "Pick it in Brain Chat's model menu (🔌).") if st["up"]
+                        else f"Couldn't reach {ai['label']}: {st.get('note') or 'offline'}"}
             if body.get("id"):
                 out = call_api(str(body["id"]), str(body.get("path") or ""))
             else:
