@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.29.3"
+VERSION = "0.30.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1448,6 +1448,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             raise ApiError(400, str(e))
     if route == "chat/status" and method == "GET":
         return chat_status()
+    if route == "chat/switch" and method == "POST":
+        return switch_ai(str(body.get("name", "")), body.get("on"))
     if route == "chat/save" and method == "POST":
         return {"path": rel(save_chat(body.get("messages", []), body.get("title")))}
     if route == "connections" and method == "GET" and "path" in q:   # a note's links (not 🔌 Connections)
@@ -1814,7 +1816,8 @@ def ai_connections() -> list[dict]:
     normal notes, never local or private ones, unless the user ticked "this is my own computer": then local notes
     too, like the PC (private ones never). Auto never picks them."""
     return [{"name": "conn-" + a["id"], "label": a["name"], "url": a["base"].rstrip("/"), "model": "", "key": a.get("key", ""),
-             "tools": True, "budget": 14000, "no_think": False, "level": CHAT_LEVEL if a.get("own") else PUBLIC, "conn": a["id"]}
+             "tools": True, "budget": 14000, "no_think": False, "level": CHAT_LEVEL if a.get("own") else PUBLIC, "conn": a["id"],
+             "own": bool(a.get("own"))}
             for a in load_conn()["apis"] if re.search(r"/v1/?$", a.get("base", ""))]
 
 
@@ -1921,10 +1924,56 @@ def claude_ready() -> tuple[bool, str]:
     return True, ""
 
 
+_switches: dict[str, tuple[float, bool | None]] = {}
+
+
+def switch_url(b: dict) -> str:
+    """Where this AI's on/off switch would be: one port above the model, same key. Only on the user's own
+    computers, and only with a key, so a key never goes anywhere it wasn't already going."""
+    m = re.match(r"(https?://(?:\[[^\]]+\]|[^/:@]+)):(\d+)(?:/|$)", b["url"])
+    if not m or not b["key"] or not (b["name"] == "pc" or b.get("own")):
+        return ""
+    return f"{m[1]}:{int(m[2]) + 1}/switch"
+
+
+def switch_state(b: dict) -> bool | None:
+    """Is this AI switched on? None = it has no switch (or its computer is off); that's remembered for a minute."""
+    url = switch_url(b)
+    if not url:
+        return None
+    hit = _switches.get(url)
+    if hit and time.time() - hit[0] < (60 if hit[1] is None else 2):
+        return hit[1]
+    try:
+        on = http_json(url, key=b["key"], timeout=2).get("on")
+    except Exception:
+        on = None
+    on = on if isinstance(on, bool) else None
+    _switches[url] = (time.time(), on)
+    return on
+
+
+def switch_ai(name: str, on) -> dict:
+    """Turn an AI on one of the user's computers on or off (the ⏻ button in Brain Chat)."""
+    b = next((b for b in chat_backends() + ai_connections() if b["name"] == name), None)
+    url = switch_url(b) if b else ""
+    if not url or not isinstance(on, bool):
+        raise ApiError(400, "That AI has no on/off switch.")
+    try:
+        now = http_json(url, {"on": on}, key=b["key"], timeout=40).get("on")
+    except Exception as e:
+        raise ApiError(502, f"Couldn't reach the switch for {b['label']}: {e}")
+    _switches.pop(url, None)
+    _health.pop(name, None)
+    if now is not on:
+        raise ApiError(502, f"The AI ({b['label']}) didn't turn {'on' if on else 'off'}.")
+    return {"on": on, "message": f"The AI ({b['label']}) is starting. Give it a minute or so." if on else f"The AI ({b['label']}) is off."}
+
+
 def chat_status() -> dict:
     ok, why = claude_ready()
-    return {"backends": [backend_status(b) for b in chat_backends()], "wake": bool(WOL_MAC),
-            "conns": [dict(backend_status(b), conn=b["conn"], own=b["level"] >= CHAT_LEVEL) for b in ai_connections()],
+    return {"backends": [dict(backend_status(b), switch=switch_state(b)) for b in chat_backends()], "wake": bool(WOL_MAC),
+            "conns": [dict(backend_status(b), conn=b["conn"], own=b["level"] >= CHAT_LEVEL, switch=switch_state(b)) for b in ai_connections()],
             "claude": {"up": ok, "note": why, "models": [{"id": m, "name": CLAUDE_NAMES.get(m, m)} for m in CLAUDE_MODELS] if ok else []}}
 
 
