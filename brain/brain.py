@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.29.2"
+VERSION = "0.29.3"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -2220,6 +2220,33 @@ def chat_search_query(history: list[dict]) -> str:
     return q[:300]
 
 
+SEARCH_QUERY_PROMPT = ("Write one web search query for the user's latest message. Reply with only the query, 3 to 10 words. "
+                       "Search for the subject, not the request: leave out how the answer should be written (step by step, "
+                       "guide, explain, short, in a table) and words like 'give me'. Use earlier messages to fill in what "
+                       "'it' or 'that' means. Keep names, models, versions, years and places exactly. Never add private details.")
+
+
+def write_search_query(b: dict, history: list[dict], fallback: str) -> str:
+    """🌐 The chat's own model writes the web search query from the last few messages, so "a step by step guide
+    for it" searches for the subject. `fallback` (the message itself, cleaned up) if the call fails, is cut off,
+    or the reply isn't one short line."""
+    msgs = [{"role": m["role"], "content": m["content"].replace(" /no_think", "")[:1500]}
+            for m in history[-6:] if isinstance(m.get("content"), str)]
+    payload = {"model": b["model"], "messages": [{"role": "system", "content": SEARCH_QUERY_PROMPT}] + msgs,
+               "stream": False, "temperature": 0.2, "max_tokens": 400}
+    if b["no_think"] and "qwen4" not in b["model"].lower():   # qwen4 with thinking off once wrote the whole answer instead
+        payload["think"] = False
+    try:
+        ch = http_json(b["url"] + "/chat/completions", payload, b["key"], timeout=15)["choices"][0]
+    except Exception:
+        return fallback
+    if ch.get("finish_reason") == "length":
+        return fallback
+    q = re.sub(r"<think>.*?(</think>|$)", "", str((ch.get("message") or {}).get("content") or ""), flags=re.S)
+    q = q.strip().strip("\"'`").strip()
+    return q if q and "\n" not in q and len(q) <= 100 else fallback
+
+
 # Tools that change things: offered in chat only when the user's message asks for them
 ASKED_TOOLS = {
     "build_wiki": re.compile(r"\bwiki", re.I),
@@ -2503,6 +2530,8 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         system += ALERTS_NOTE.format(facts=facts)
         use_tools, web = False, False
     found, query = "", chat_search_query(history) if web and not images else ""
+    if query:   # the chat model turns the request into a search for its subject (the answer still gets the whole message)
+        query = write_search_query(chosen, history, query)
     if query:  # 🌐 on: search first, so the answer doesn't hang on the model choosing to (not for a reply like "1")
         yield {"type": "tool", "name": "web_search", "args": {"query": query}}
         try:
