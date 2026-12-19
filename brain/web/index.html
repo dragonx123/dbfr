@@ -3804,6 +3804,7 @@ function renderChatTop() {
     ${pills}</div>
     <div class="chat-actions">${st?.wake && pcDown ? `<button class="btn" id="wakeBtn" title="Wake PC">⏻<span class="hide-mobile"> Wake PC</span></button>` : ""}
     ${switches.map(b => { const t = !b.switch ? "Turn on" : b.up ? "Turn off" : "Starting"; return `<button class="btn web-btn ai-switch ${b.switch ? "on" : ""}" data-name="${esc(b.name)}" data-on="${b.switch ? "" : "1"}" aria-pressed="${b.switch}" aria-label="${t}: AI on ${esc(b.label)}" title="${t}: AI on ${esc(b.label)}${b.switch && !b.up ? " (tap to turn it off)" : ""}">⏻ ${!b.switch ? "Off" : b.up ? "On" : "Starting…"}<span class="hide-mobile"> · ${esc(b.label)} AI</span></button>`; }).join("")}
+    ${st && typeof st.reranker?.switch === "boolean" ? `<button class="btn web-btn rr-switch ${st.reranker.switch ? "on" : ""}" id="rerankBtn" aria-pressed="${st.reranker.switch}" title="${st.reranker.switch ? "Turn off the reranker (it double-checks which notes Brain Chat reads; it also turns itself off when unused)" : "Turn on the reranker (it double-checks which notes Brain Chat reads)"}">⏻ ${st.reranker.switch ? "On" : "Off"}<span class="hide-mobile"> · Reranker</span></button>` : ""}
     <button class="btn" id="chatsBtn" title="Your past chats">🕘<span class="hide-mobile"> Chats</span></button>
     <button class="btn" id="saveChatBtn" title="Save this chat as a note" ${CHAT.messages.length ? "" : "disabled"}>💾<span class="hide-mobile"> Save to brain</span></button>
     <button class="btn" id="newChatBtn" title="New chat">${ICON.plus}<span class="hide-mobile">New chat</span></button></div>`;
@@ -3823,6 +3824,11 @@ function renderChatTop() {
         await new Promise(r => setTimeout(r, 4000));
       }
     } catch (e) { btn.disabled = false; if (e.message !== "auth") toast(e.message); }
+  });
+  $("#rerankBtn") && ($("#rerankBtn").onclick = async () => {
+    const btn = $("#rerankBtn"); btn.disabled = true;
+    try { toast((await api("POST", "rerank/switch", { on: !CHAT.status.reranker.switch })).message); await refreshChatStatus(); }
+    catch (e) { btn.disabled = false; if (e.message !== "auth") toast(e.message); }
   });
   $("#wakeBtn") && ($("#wakeBtn").onclick = async () => {
     try { const r = await api("POST", "wake"); toast(r.message); let n = 0; const t = setInterval(async () => { await refreshChatStatus(); if (++n > 24 || CHAT.status?.backends.find(b => b.name === "pc")?.up || S.view !== "chat") clearInterval(t); }, 10000); }

@@ -406,6 +406,26 @@ sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_RERANK_URL=http://<mini-pc-ip
 The first line should print a score. If the reranker is off or unreachable, Brain Chat works as before. Notes it scores
 below `BRAIN_RERANK_MIN` (default 0.05, 0 to 1) aren't used.
 
+#### On/off button for the reranker (optional)
+
+The reranker uses about 1.3 GB of memory all the time. With a small switch next to it, Brain Chat shows a
+**⏻ Reranker** button, and Brain turns it off by itself after `BRAIN_RERANK_IDLE` minutes unused (default 15, `0` = never).
+While it's off, Brain Chat answers without it and new links wait until it's back. On the reranker's computer, in
+`~/apps/brain-web` (get the newest `rerank-switch.py` next to `docker-compose.yml`, same `curl` line, `nas/web-host/rerank-switch.py`):
+```bash
+mkdir -p ~/.config/systemd/user
+printf '[Unit]\nDescription=Brain reranker switch\n\n[Service]\nExecStart=/usr/bin/python3 %%h/apps/brain-web/rerank-switch.py\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n' > ~/.config/systemd/user/rerank-switch.service
+systemctl --user daemon-reload && systemctl --user enable --now rerank-switch
+sudo loginctl enable-linger "$USER"
+sudo ufw allow from <nas-ip> to any port 8883 proto tcp
+cat ~/.config/brain/rerank-switch.key
+```
+Your user must be able to run `docker` without `sudo` (in the `docker` group). The last line shows the key; on the NAS:
+```bash
+sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_RERANK_SWITCH=http://<mini-pc-ip>:8883/switch'
+sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_RERANK_KEY=<the key>'
+```
+
 ## Read answers aloud (🔊)
 
 With a Kokoro voice server on another computer (the same one Byte uses works), each Brain Chat answer gets a 🔊 button.

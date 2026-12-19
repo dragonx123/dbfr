@@ -85,6 +85,9 @@ services:
       - BRAIN_TTS_VOICE=${BRAIN_TTS_VOICE:-af_heart}
       - BRAIN_TTS_SPEED=${BRAIN_TTS_SPEED:-1.0}
       - BRAIN_RERANK_URL=${BRAIN_RERANK_URL:-}              # reranker on another computer, e.g. http://192.168.1.30:8881
+      - BRAIN_RERANK_SWITCH=${BRAIN_RERANK_SWITCH:-}        # ⏻ Reranker button: its switch, e.g. http://192.168.1.30:8883/switch
+      - BRAIN_RERANK_KEY=${BRAIN_RERANK_KEY:-}              # the switch's key (stays on the NAS)
+      - BRAIN_RERANK_IDLE=${BRAIN_RERANK_IDLE:-15}          # minutes unused before Brain turns it off (0 = never)
       - BRAIN_DIGEST_DAY=${BRAIN_DIGEST_DAY:-sunday}
       - BRAIN_DIGEST_TIME=${BRAIN_DIGEST_TIME:-18:00}
       - BRAIN_AUTO_UPDATE=${BRAIN_AUTO_UPDATE:-1}           # get new versions from GitHub by itself (0 = off)

@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.30.1"
+VERSION = "0.31.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -58,6 +58,11 @@ REF_EMBED_MODEL = "nomic-embed-text"
 # text-embeddings-inference), e.g. http://192.168.1.30:8881. Empty = off.
 RERANK_URL = os.environ.get("BRAIN_RERANK_URL", "").rstrip("/")
 RERANK_MIN = float(os.environ.get("BRAIN_RERANK_MIN", 0.05))   # notes the reranker scores below this (0-1) aren't used
+# Optional ⏻ button for the reranker: a small switch on its computer (nas/web-host/rerank-switch.py), e.g.
+# http://192.168.1.30:8883/switch, with its key. It's turned off after BRAIN_RERANK_IDLE minutes unused (0 = never).
+RERANK_SWITCH = os.environ.get("BRAIN_RERANK_SWITCH", "").rstrip("/")
+RERANK_KEY = os.environ.get("BRAIN_RERANK_KEY", "")
+RERANK_IDLE = float(os.environ.get("BRAIN_RERANK_IDLE", 15))
 # Read answers aloud: an OpenAI-compatible text-to-speech server (Kokoro), e.g. http://192.168.1.30:8880/v1
 TTS_URL = os.environ.get("BRAIN_TTS_URL", "").rstrip("/")
 TTS_VOICE = os.environ.get("BRAIN_TTS_VOICE", "af_heart")
@@ -1448,6 +1453,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             raise ApiError(400, str(e))
     if route == "chat/status" and method == "GET":
         return chat_status()
+    if route == "rerank/switch" and method == "POST":
+        return switch_reranker(body.get("on"))
     if route == "chat/switch" and method == "POST":
         return switch_ai(str(body.get("name", "")), body.get("on"))
     if route == "chat/save" and method == "POST":
@@ -1974,7 +1981,57 @@ def chat_status() -> dict:
     ok, why = claude_ready()
     return {"backends": [dict(backend_status(b), switch=switch_state(b)) for b in chat_backends()], "wake": bool(WOL_MAC),
             "conns": [dict(backend_status(b), conn=b["conn"], own=b["level"] >= CHAT_LEVEL, switch=switch_state(b)) for b in ai_connections()],
-            "claude": {"up": ok, "note": why, "models": [{"id": m, "name": CLAUDE_NAMES.get(m, m)} for m in CLAUDE_MODELS] if ok else []}}
+            "claude": {"up": ok, "note": why, "models": [{"id": m, "name": CLAUDE_NAMES.get(m, m)} for m in CLAUDE_MODELS] if ok else []},
+            "reranker": {"switch": rerank_state()}}
+
+
+_rerank_used = time.time()   # when Brain last used the reranker (or turned it on): it's turned off after RERANK_IDLE minutes
+
+
+def rerank_state(fresh: bool = False) -> bool | None:
+    """Is the reranker switched on? None = no switch set up (or its computer is off). Cached like the AI switches."""
+    if not (RERANK_URL and RERANK_SWITCH and RERANK_KEY):
+        return None
+    hit = _switches.get(RERANK_SWITCH)
+    if hit and not fresh and time.time() - hit[0] < (60 if hit[1] is None else 10):
+        return hit[1]
+    try:
+        on = http_json(RERANK_SWITCH, key=RERANK_KEY, timeout=2).get("on")
+    except Exception:
+        on = None
+    on = on if isinstance(on, bool) else None
+    _switches[RERANK_SWITCH] = (time.time(), on)
+    return on
+
+
+def switch_reranker(on) -> dict:
+    """Turn the reranker on or off (the ⏻ Reranker button in Brain Chat)."""
+    global _rerank_used
+    if not (RERANK_URL and RERANK_SWITCH and RERANK_KEY):
+        raise ApiError(400, "The reranker has no on/off switch.")
+    if not isinstance(on, bool):
+        raise ApiError(400, "on must be true or false.")
+    try:
+        now_on = http_json(RERANK_SWITCH, {"on": on}, key=RERANK_KEY, timeout=40).get("on")
+    except Exception as e:
+        raise ApiError(502, f"Couldn't reach the reranker's switch: {e}")
+    _switches[RERANK_SWITCH] = (time.time(), now_on if isinstance(now_on, bool) else None)
+    if now_on is not on:
+        raise ApiError(502, f"The reranker didn't turn {'on' if on else 'off'}.")
+    if on:
+        _rerank_used = time.time()
+        idle = f" It turns itself off after {RERANK_IDLE:g} minutes unused." if RERANK_IDLE > 0 else ""
+        return {"on": True, "message": "The reranker is starting. Give it half a minute." + idle}
+    return {"on": False, "message": "The reranker is off. Brain Chat works without it; new links wait until it's back."}
+
+
+def rerank_idle_check() -> bool:
+    """Turn the reranker off once Brain hasn't used it for RERANK_IDLE minutes. True if it did."""
+    if RERANK_IDLE <= 0 or time.time() - _rerank_used < RERANK_IDLE * 60 or rerank_state(fresh=True) is not True:
+        return False
+    switch_reranker(False)
+    print(f"[brain] reranker turned off: unused for {RERANK_IDLE:g} minutes", file=sys.stderr, flush=True)
+    return True
 
 
 def wake_pc() -> str:
@@ -2001,13 +2058,15 @@ def read_snippet(path: str, limit: int) -> str:
 
 def rerank(query: str, texts: list[str]) -> list[float] | None:
     """Score how well each text answers the query (0-1) with the reranker, or None if there's none/it fails."""
-    if not RERANK_URL or not texts:
+    global _rerank_used
+    if not RERANK_URL or not texts or rerank_state() is False:   # switched off: don't wait on it
         return None
     try:
         res = http_json(RERANK_URL + "/rerank", {"query": query, "texts": texts, "truncate": True, "raw_scores": False}, timeout=8)
         scores = [None] * len(texts)
         for r in res:
             scores[int(r["index"])] = float(r["score"])
+        _rerank_used = time.time()
         return scores if None not in scores else None
     except Exception:
         return None   # Brain Chat carries on without it
@@ -4866,6 +4925,8 @@ def housekeeping_worker(interval: int = 20) -> None:
             if _due(BRIEFING_TIME, last[0] if last else None, 20) and briefing_window():
                 run("briefing", send_briefing)
         run("voice", lambda: voice_scan(log))
+        if RERANK_SWITCH:
+            run("reranker_idle", rerank_idle_check)
         run("watch", watch_scan)
         run("weather_alerts", alerts_scan)
         last = last_job("backup")
@@ -6423,7 +6484,9 @@ def doctor() -> list[dict]:
             ok_tts = False
         add("Read aloud", "ok" if ok_tts else "warn", f"voice {TTS_VOICE}" if ok_tts else "voice server not reachable",
             "" if ok_tts else "Is Kokoro running? (docker ps on the computer that runs it)")
-    if RERANK_URL:
+    if RERANK_URL and rerank_state() is False:
+        add("Reranker", "ok", "switched off (⏻ Reranker in Brain Chat turns it on)", "")
+    elif RERANK_URL:
         ok_rr = rerank("test", ["test"]) is not None
         add("Reranker", "ok" if ok_rr else "warn", "checks which notes Brain Chat reads" if ok_rr else
             "not reachable: Brain Chat works without it", "" if ok_rr else "Is the reranker container running? (docker ps on the computer that runs it)")
