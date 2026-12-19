@@ -6,6 +6,7 @@ A tiny fake Ollama / OpenAI-compatible server runs inside the tests, so no real
 AI model, NAS or network is needed.
 """
 import importlib
+import importlib.util
 import json
 import re
 import os
@@ -2823,6 +2824,119 @@ class TestAiSwitch(VaultTest):
         api["own"] = True
         self.assertIs(b.chat_status()["conns"][0]["switch"], True)
         self.assertIs(b.switch_ai("conn-qwen", False)["on"], False)
+
+
+class TestRerankSwitch(VaultTest):
+    """The ⏻ Reranker button: a switch next to the reranker, and Brain turning it off when it's unused."""
+
+    def setUp(self):
+        super().setUp()
+        calls = self.calls = []
+        power = self.power = {"on": True}
+
+        class Both(BaseHTTPRequestHandler):   # the reranker and its switch, on one fake server
+            def log_message(self, *a): pass
+
+            def answer(self, code, body):
+                self.send_response(code); self.end_headers(); self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self):
+                calls.append(("GET", self.path, self.headers.get("Authorization")))
+                self.answer(200, {"on": power["on"]})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append(("POST", self.path, self.headers.get("Authorization")))
+                if self.path == "/switch":
+                    power["on"] = body["on"]
+                    return self.answer(200, {"on": power["on"]})
+                self.answer(200, [{"index": i, "score": 0.9} for i in range(len(body["texts"]))])
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Both)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        self.base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def brain_with(self, **env):
+        return load_brain(self.vault, BRAIN_RERANK_URL=self.base, BRAIN_RERANK_SWITCH=self.base + "/switch",
+                          BRAIN_RERANK_KEY="k", **env)
+
+    def test_button_turns_it_off_and_on_and_off_means_not_asked(self):
+        b = self.brain_with()
+        self.assertIs(b.chat_status()["reranker"]["switch"], True)
+        self.assertEqual(b.rerank("q", ["a"]), [0.9])
+        self.assertIs(b.web_api("POST", "rerank/switch", {}, {"on": False})["on"], False)
+        self.assertIs(b.chat_status()["reranker"]["switch"], False)
+        self.calls.clear()
+        self.assertIsNone(b.rerank("q", ["a"]))                 # off: Brain doesn't wait on it
+        self.assertNotIn("/rerank", [c[1] for c in self.calls])
+        self.assertIs(b.switch_reranker(True)["on"], True)
+        self.assertTrue(all(c[2] == "Bearer k" for c in self.calls if c[1] == "/switch"))
+        for bad in ("yes", None):
+            with self.assertRaises(b.ApiError):
+                b.switch_reranker(bad)
+
+    def test_turned_off_after_idle_minutes_but_not_while_used(self):
+        b = self.brain_with(BRAIN_RERANK_IDLE="15")
+        self.assertFalse(b.rerank_idle_check())                  # just started: not idle yet
+        b._rerank_used = time.time() - 16 * 60
+        self.assertEqual(b.rerank("q", ["a"]), [0.9])            # used now: the clock starts again
+        self.assertFalse(b.rerank_idle_check())
+        b._rerank_used = time.time() - 16 * 60
+        self.assertTrue(b.rerank_idle_check())
+        self.assertFalse(self.power["on"])
+        self.assertFalse(b.rerank_idle_check())                  # already off: nothing to do
+        b2 = self.brain_with(BRAIN_RERANK_IDLE="0")              # 0 = never
+        b2._rerank_used = 0
+        self.power["on"] = True
+        self.assertFalse(b2.rerank_idle_check())
+
+    def test_no_button_without_switch_or_key(self):
+        b = load_brain(self.vault, BRAIN_RERANK_URL=self.base)
+        self.assertIsNone(b.chat_status()["reranker"]["switch"])
+        with self.assertRaises(b.ApiError):
+            b.switch_reranker(False)
+        b = load_brain(self.vault, BRAIN_RERANK_URL=self.base, BRAIN_RERANK_SWITCH=self.base + "/switch")
+        self.assertIsNone(b.chat_status()["reranker"]["switch"])
+        self.assertNotIn("/switch", [c[1] for c in self.calls])  # no key: never asked
+
+
+class TestRerankSwitchScript(unittest.TestCase):
+    """nas/web-host/rerank-switch.py, the switch that runs next to the reranker (with a fake docker)."""
+
+    def test_key_start_stop(self):
+        tmp = Path(tempfile.mkdtemp(prefix="rr-switch-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        state = tmp / "running"
+        fake = tmp / "docker"
+        fake.write_text("#!/bin/sh\ncase \"$1\" in\n  inspect) [ -f %s ] && echo true || echo false ;;\n"
+                        "  start) touch %s ;;\n  stop) rm -f %s ;;\nesac\n" % (state, state, state))
+        fake.chmod(0o755)
+        spec = importlib.util.spec_from_file_location("rerank_switch", Path(__file__).parent.parent / "nas" / "web-host" / "rerank-switch.py")
+        os.environ.update(RERANK_DOCKER=str(fake), RERANK_SWITCH_KEY_FILE=str(tmp / "key"))
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("RERANK_DOCKER", "RERANK_SWITCH_KEY_FILE")])
+        sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+        sw.Switch.key = sw.load_key()
+        self.assertEqual(len(sw.Switch.key), 48)
+        self.assertEqual(oct((tmp / "key").stat().st_mode & 0o777), "0o600")
+        srv = sw.ThreadingHTTPServer(("127.0.0.1", 0), sw.Switch)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        url = f"http://127.0.0.1:{srv.server_address[1]}/switch"
+
+        def call(body=None, key=sw.Switch.key):
+            req = urllib.request.Request(url, json.dumps(body).encode() if body is not None else None,
+                                         {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            return json.loads(urllib.request.urlopen(req, timeout=10).read())
+        self.assertEqual(call(), {"on": False})
+        self.assertEqual(call({"on": True}), {"on": True})
+        self.assertTrue(state.exists())
+        self.assertEqual(call({"on": False}), {"on": False})
+        for body, key, code in (({"on": True}, "wrong", 401), ({"on": "yes"}, sw.Switch.key, 400)):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                call(body, key)
+            self.assertEqual(e.exception.code, code)
+        self.assertFalse(state.exists())
 
 
 class TestChatFitsAndMatches(VaultTest):
