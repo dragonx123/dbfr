@@ -11,6 +11,7 @@ import json
 import re
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -2899,6 +2900,27 @@ class TestRerankSwitch(VaultTest):
         b = load_brain(self.vault, BRAIN_RERANK_URL=self.base, BRAIN_RERANK_SWITCH=self.base + "/switch")
         self.assertIsNone(b.chat_status()["reranker"]["switch"])
         self.assertNotIn("/switch", [c[1] for c in self.calls])  # no key: never asked
+
+
+class TestEmptyFolderGuard(unittest.TestCase):
+    """The containers wait when the brain folder is empty (an encrypted folder that's locked after a restart)."""
+
+    def test_containers_wait_for_the_folder(self):
+        text = (Path(__file__).parent.parent / "nas" / "docker-compose.yml").read_text()
+        lines = [json.loads(m) for m in re.findall(r'^    (?:command|entrypoint): (\[.*brain\.py \].*\])$', text, re.M)]
+        self.assertEqual([c[2].rsplit("exec ", 1)[1].split()[0] for c in lines], ["/init", "python3"])
+        for cmd in lines:
+            tmp = Path(tempfile.mkdtemp(prefix="brain-guard-"))
+            self.addCleanup(shutil.rmtree, tmp, True)
+            guard = cmd[2][:cmd[2].index("exit 1; }; ") + len("exit 1; }; ")].replace("/brain/brain.py", f"{tmp}/brain.py")
+            script = "sleep() { :; }; " + guard + "echo started"
+            r = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (1, ""))
+            self.assertIn("unlock it", r.stderr)
+            self.assertEqual(list(tmp.iterdir()), [])            # nothing written into the empty folder
+            (tmp / "brain.py").write_text("")
+            r = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "started\n", ""))
 
 
 class TestRerankSwitchScript(unittest.TestCase):

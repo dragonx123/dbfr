@@ -20,6 +20,8 @@ services:
     image: linuxserver/syncthing:v2.1.7-ls238@sha256:91e5a75d719b4f9919fc5332c7350d1477cf07bd62143506cec88694e94fbbc9
     container_name: brain-syncthing
     restart: unless-stopped
+    # Never sync an empty folder (see the brain service below), then start as the image normally does (/init).
+    entrypoint: ["sh", "-c", "[ -f /brain/brain.py ] || { echo '[brain] Syncthing is waiting: the brain folder is empty. If it is an encrypted shared folder, unlock it (NAS Control Panel, Shared Folder); it locks when the NAS restarts. Nothing was changed. Trying again in a minute.' >&2; sleep 60; exit 1; }; exec /init"]
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-10}
@@ -43,7 +45,9 @@ services:
     # numpy makes automatic linking fast for big vaults; if the install fails it still works, just slower.
     # The Python packages are pinned to fixed versions too (changed on purpose, like the images).
     # linecast (🌌 night sky in Brain Chat) installs on its own, so a problem with it can't stop the others.
-    command: ["sh", "-c", "pip install --quiet --user --retries 1 --timeout 15 numpy==2.5.5 anthropic==2.14.0 cryptography==50.0.2 || true; pip install --quiet --user --retries 1 --timeout 15 linecast==2.14.1 || true; exec python3 /brain/brain.py serve --port 8765"]
+    # An empty /brain means the folder isn't there, usually an encrypted one that's still locked after a restart. Say so,
+    # wait and exit: Docker starts the container again, which is also what makes it see the folder once it's unlocked.
+    command: ["sh", "-c", "[ -f /brain/brain.py ] || { echo '[brain] Brain is waiting: the brain folder is empty. If it is an encrypted shared folder, unlock it (NAS Control Panel, Shared Folder); it locks when the NAS restarts. Nothing was changed. Trying again in a minute.' >&2; sleep 60; exit 1; }; pip install --quiet --user --retries 1 --timeout 15 numpy==2.5.5 anthropic==2.14.0 cryptography==50.0.2 || true; pip install --quiet --user --retries 1 --timeout 15 linecast==2.14.1 || true; exec python3 /brain/brain.py serve --port 8765"]
     environment:
       - BRAIN_DIR=/brain
       - TZ=${TZ:-Etc/UTC}
