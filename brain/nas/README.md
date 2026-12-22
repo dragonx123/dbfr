@@ -289,6 +289,7 @@ Good to know:
 
 - **History:** the NAS saves a version of every note each time it changes, from any device, Obsidian, the web app or an AI. In the web app, open a note and press **🕘** to see versions, what changed and **Restore**. **🗑** in the side menu lists recently deleted notes to bring back. In Obsidian, use the Brain plugin's commands. History is kept in `.brain-history` on the NAS only (it never syncs to phones): every version for 30 days, then one a day for a year, then one a week.
 - **Backups:** every night at 03:30 the NAS writes `brain-<date>.tar.gz` (notes, attachments, Obsidian settings, history) to the backup folder you chose in the installer. A USB drive is best, so one broken disk can't take both. It keeps 14 daily and 8 weekly copies. **⚙ Status → 💾 Back up now** makes one immediately.
+- **Brain folder on an encrypted share:** it locks when the NAS restarts. `brain-server` and `brain-syncthing` then wait and say so in their logs, without syncing or changing anything. Unlock the folder (Control Panel → Shared Folder) and both start by themselves within a minute or two.
 - **Restore from a backup:** stop the brain (`sudo docker stop brain-server brain-syncthing`), unpack the archive over the brain folder (`tar -xzf brain-<date>.tar.gz -C /volume1/`), and start them again.
 - For a copy outside your home, also point UGOS **Sync & Backup** at the backup folder.
 
