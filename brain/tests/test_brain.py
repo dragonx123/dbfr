@@ -3005,8 +3005,9 @@ class TestChatFitsAndMatches(VaultTest):
         b = self.brain
         h = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i} " + "x" * 1000} for i in range(10)]
         kept, dropped = b.fit_history(h, 3500)
-        self.assertEqual(dropped, 8); self.assertEqual(kept[0]["role"], "user")   # starts on the user's turn
+        self.assertTrue(0 < dropped < 8); self.assertEqual(kept[0]["role"], "user")   # starts on the user's turn
         self.assertEqual(kept[-1]["content"], h[-1]["content"])
+        self.assertLessEqual(sum(b._msg_chars(m) for m in kept), 3500)
         self.assertEqual(b.fit_history(h, 10**6), (h, 0))
         huge = [{"role": "user", "content": "START " + "y" * 50000 + " END"}]
         kept, dropped = b.fit_history(huge, 3000)
@@ -3030,6 +3031,56 @@ class TestChatFitsAndMatches(VaultTest):
         CHAT_LOG.clear()
         events = list(b.chat_stream([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}, msgs[-1]], "auto"))  # short: untouched
         self.assertFalse(any(e["type"] == "trimmed" for e in events))
+
+    def test_a_long_last_answer_is_shortened_not_forgotten(self):
+        b = self.brain
+        h = [{"role": "user", "content": "My NAS is called Codex."}, {"role": "assistant", "content": "Noted."},
+             {"role": "user", "content": "Write the full plan"}, {"role": "assistant", "content": "FIRST " + "step " * 1600 + "LAST"},
+             {"role": "user", "content": "make step 3 shorter"}]
+        kept, dropped = b.fit_history(h, 4700)
+        self.assertEqual(dropped, 0)
+        self.assertEqual([kept[i]["content"] for i in (0, 1, 2, 4)], [h[i]["content"] for i in (0, 1, 2, 4)])
+        self.assertTrue(kept[3]["content"].startswith("FIRST") and kept[3]["content"].endswith("LAST"))
+        self.assertGreater(len(kept[3]["content"]), 2500)
+        for room in range(200, 9000, 150):                                         # never over, always the newest
+            kept, _ = b.fit_history(h, room)
+            self.assertLessEqual(sum(b._msg_chars(m) for m in kept), room)
+            self.assertEqual(kept[-1], h[-1])
+
+    def test_left_out_messages_leave_a_short_list(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_CHAT_PC_CTX="4096")
+        msgs = [{"role": "user", "content": "I'm planning a trip to Kyoto in April."}, {"role": "assistant", "content": "Nice! " * 100}]
+        for i in range(18):
+            msgs += [{"role": "user", "content": f"question {i} " + "word " * 100}, {"role": "assistant", "content": "answer " * 300}]
+        msgs.append({"role": "user", "content": "where am I going again?"})
+        CHAT_LOG.clear()
+        list(b.chat_stream(msgs, "auto"))
+        self.assertIn("trip to Kyoto in April", CHAT_LOG[0]["messages"][0]["content"])
+        self.assertLess(len(json.dumps(CHAT_LOG[0]["messages"])) + len(json.dumps(CHAT_LOG[0].get("tools", []))), 3 * (4096 - 1024))
+
+    def test_memories_come_from_the_whole_chat(self):
+        b, seen = self.brain, []
+        real, b.chat_complete = b.chat_complete, lambda msgs, **k: seen.append(msgs[-1]["content"]) or "[]"
+        try:
+            b.suggest_memories([{"role": "user", "content": "I have a Fujifilm camera"}] + [
+                {"role": r, "content": c} for _ in range(12) for r, c in (("assistant", "y " * 700), ("user", "ok, next"))])
+        finally:
+            b.chat_complete = real
+        self.assertIn("Fujifilm", seen[0])
+
+    def test_context_size_comes_from_llama_server(self):
+        b = self.brain
+        real = b.http_json
+
+        def fake(url, *a, **k):
+            if url.endswith("/api/ps"):
+                raise OSError("404")
+            return {"default_generation_settings": {"n_ctx": 32768}} if url.endswith("/props") else real(url, *a, **k)
+        b.http_json = fake
+        try:
+            self.assertEqual(b.backend_ctx({"name": "api_qwen", "url": "http://llama.example/v1", "model": "qwen4", "key": ""}), 32768)
+        finally:
+            b.http_json = real
 
     def test_context_size_comes_from_ollama(self):
         b = self.brain

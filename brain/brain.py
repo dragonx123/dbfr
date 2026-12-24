@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.31.2"
+VERSION = "0.32.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1834,17 +1834,18 @@ CHARS_PER_TOKEN = 3.0   # on the safe side: English is ~4 characters a token, co
 
 def backend_ctx(b: dict) -> int:
     """How many tokens the AI on this backend can hold: BRAIN_CHAT_<NAME>_CTX, else what Ollama says
-    for the loaded model (ollama ps), else 8192. Cached for 5 minutes."""
+    for the loaded model (ollama ps) or llama.cpp's server says (/props), else 8192. Cached for 5 minutes (a guess: 20 s,
+    because Ollama only knows once the model is loaded)."""
     env = os.environ.get(f"BRAIN_CHAT_{b['name'].upper()}_CTX", "").strip()
     if env.isdigit() and int(env) >= 1024:
         return int(env)
     key = (b["url"], b.get("model") or "")
     hit = _ctx_cache.get(key)
-    if hit and time.time() - hit[0] < 300:
+    if hit and time.time() < hit[0]:
         return hit[1]
     ctx = 0
+    base = re.sub(r"/v1/?$", "", b["url"])
     try:
-        base = re.sub(r"/v1/?$", "", b["url"])
         models = http_json(base + "/api/ps", key=b.get("key", ""), timeout=2).get("models", [])
         want = (b.get("model") or "").split(":")[0]
         for m in models:
@@ -1854,8 +1855,15 @@ def backend_ctx(b: dict) -> int:
                 break
     except Exception:
         pass
-    ctx = ctx if ctx >= 1024 else 8192
-    _ctx_cache[key] = (time.time(), ctx)
+    if ctx < 1024:
+        try:
+            props = http_json(base + "/props", key=b.get("key", ""), timeout=2)
+            ctx = int((props.get("default_generation_settings") or {}).get("n_ctx") or 0)
+        except Exception:
+            pass
+    known = ctx >= 1024
+    ctx = ctx if known else 8192
+    _ctx_cache[key] = (time.time() + (300 if known else 20), ctx)
     return ctx
 
 
@@ -1866,25 +1874,59 @@ def _msg_chars(m: dict) -> int:
     return sum(len(p.get("text", "")) if p.get("type") == "text" else 3000 for p in c or [] if isinstance(p, dict)) + 20
 
 
+def shorten(text: str, size: int, why: str = "shortened") -> str:
+    """The start and the end of a text that's too long, about `size` characters together."""
+    if len(text) <= size:
+        return text
+    size = max(60, size - 40)
+    return text[: size * 2 // 3].rstrip() + f"\n\n[… {why} …]\n\n" + text[-(size // 3):].lstrip()
+
+
 def fit_history(history: list[dict], room: int) -> tuple[list[dict], int]:
     """Keep the newest messages that fit in `room` characters (the newest one always, cut if it must be).
+    When they don't all fit, long older messages are shortened before any is left out, and the last exchange
+    gets the most space: "make step 3 shorter" needs the answer it's about.
     Returns (messages, how many older ones were left out)."""
-    keep, used = [], 0
-    for m in reversed(history):
-        n = _msg_chars(m)
-        if used + n > room:
-            if not keep and isinstance(m.get("content"), str):
-                c, r = m["content"], max(800, room - 100)
-                keep.append(dict(m, content=c[: r * 2 // 3] + "\n\n[… middle left out: too long for the AI's memory …]\n\n" + c[-(r // 3):]))
-            elif not keep:
-                keep.append(m)
+    if sum(map(_msg_chars, history)) <= room or not history:
+        return history, 0
+    last = history[-1]
+    if _msg_chars(last) > room and isinstance(last.get("content"), str):
+        last = dict(last, content=shorten(last["content"], max(800, room - 100), "middle left out: too long for the AI's memory"))
+    keep, left = [last], room - _msg_chars(last)
+    for back, m in enumerate(reversed(history[:-1]), 1):
+        if isinstance(m.get("content"), str):
+            if back <= 2:     # the answer just given, and the question it answered
+                most = int(left * (0.7 if m.get("role") == "assistant" else 0.5)) - 20
+            else:
+                most = 500 if m.get("role") == "assistant" else 800
+            most = min(most, left - 20)
+            if most < 60:
+                break
+            m = dict(m, content=shorten(m["content"], most))
+        if _msg_chars(m) > left:
             break
         keep.append(m)
-        used += n
+        left -= _msg_chars(m)
     keep.reverse()
     while len(keep) > 1 and keep[0].get("role") != "user":   # start on the user's turn
         keep.pop(0)
     return keep, len(history) - len(keep)
+
+
+def recap(left_out: list[dict], size: int = 1200) -> str:
+    """What the user said in messages that no longer fit, one short line each (the first one and the newest ones)."""
+    said = [re.sub(r"\s+", " ", m["content"]).strip() for m in left_out
+            if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    lines = ["- " + (t[:157] + "…" if len(t) > 160 else t) for t in said if len(t) > 3]
+    if not lines:
+        return ""
+    first, rest, used = lines[0], [], len(lines[0])
+    for ln in reversed(lines[1:]):
+        if used + len(ln) + 1 > size:
+            break
+        rest.append(ln)
+        used += len(ln) + 1
+    return "\n".join([first] + rest[::-1])
 
 
 def http_json(url: str, payload=None, key: str = "", timeout: float = 5.0, stream: bool = False):
@@ -2599,7 +2641,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"],
            **({"cloud": True} if level < CHAT_LEVEL else {})}
 
-    history = [{"role": m["role"], "content": str(m.get("content", ""))[:8000]}
+    history = [{"role": m["role"], "content": shorten(str(m.get("content", "")), 8000)}
                for m in messages[-40:] if m.get("role") in ("user", "assistant")
                and (str(m.get("content", "")).strip() or (m is messages[-1] and m.get("images")))]
     ctx = backend_ctx(chosen)
@@ -2650,11 +2692,16 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                + (teach_note(use_tools) if teach else "") + (skills_note(level) if use_tools else ""))
     tools = tools_for(ask, web, teach)
     tools_chars = len(json.dumps(tools)) if use_tools else 0
-    history, dropped = fit_history(history, room - len(system) - tools_chars)
-    if dropped:  # a long chat: the oldest messages no longer fit in the AI's memory
+    whole, left = history, room - len(system) - tools_chars
+    history, dropped = fit_history(whole, left)
+    if dropped:  # a long chat: the oldest messages no longer fit in the AI's memory, so it gets a short list of them
+        size = max(0, min(1200, left // 5))
+        history, dropped = fit_history(whole, left - size - 300)
+        said = recap(whole[:dropped], size)
         yield {"type": "trimmed", "count": dropped}
         system += ("\n\n(This is a long chat: its oldest messages were left out to fit your memory. "
-                   "If the user refers to something you can't see, ask them to repeat it.)")
+                   "If the user refers to something you can't see, ask them to repeat it.)"
+                   + (f"\nWhat the user said in them, shortened:\n{said}" if said else ""))
     convo = [{"role": "system", "content": system}] + history
 
     for _round in range(5):  # model may call brain tools a few times before answering
@@ -2763,7 +2810,7 @@ def claude_stream(messages: list[dict], model: str, web: bool = False, teach: bo
     for m in messages[-12:]:
         if m.get("role") not in ("user", "assistant"):
             continue
-        text = str(m.get("content", ""))[:8000]
+        text = shorten(str(m.get("content", "")), 8000)
         if m is messages[-1] and m.get("images"):
             blocks = []
             for u in m["images"][:4]:
@@ -4628,8 +4675,12 @@ def attach_transcript(audio: Path, text: str) -> str:
 def suggest_memories(messages: list[dict], sources: list[str] | None = None) -> list[dict]:
     """Facts about the user worth remembering, taken from a conversation. Nothing is saved here."""
     import difflib
-    convo = "\n".join(f"{'USER' if m.get('role') == 'user' else 'AI'}: {str(m.get('content', ''))[:1500]}"
-                      for m in messages[-16:] if m.get("role") in ("user", "assistant") and m.get("content"))
+    # the whole chat: the facts are in what the user said, the AI's answers are only there to make sense of it
+    lines = [f"USER: {shorten(str(m['content']), 1500)}" if m["role"] == "user" else f"AI: {shorten(str(m['content']), 250)}"
+             for m in messages[-80:] if m.get("role") in ("user", "assistant") and m.get("content")]
+    if sum(map(len, lines)) > 8000:
+        lines = [ln if ln.startswith("USER:") else ln[:80] for ln in lines]
+    convo = "\n".join(lines)
     if "USER:" not in convo:
         return []
     titles = dict(reindex().execute("SELECT path, title FROM docs"))
