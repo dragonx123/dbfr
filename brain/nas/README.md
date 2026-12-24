@@ -176,7 +176,7 @@ Phone / any browser ──▶ NAS ──▶ PC with 4070 Super   (when the PC is
                              └─▶ small model on NAS   (when both are off: slower, always there)
 ```
 
-- **Auto** uses the PC when it's reachable, else the mini PC, else the NAS. You can pick any one of them, or a single model on it, from the menu.
+- **Auto** uses your own AI from 🔌 Connections when it's on (untick **Let Auto use it** there to skip it), else the PC, else the mini PC, else the NAS. You can pick any one of them, or a single model on it, from the menu.
 - On the PC or mini PC it can also *use* your brain: search more, open notes, and save memories when you say "remember that…".
 - **🔌 Another AI server:** add any OpenAI-style AI server in **🔌 Connections → Your APIs** with an address ending in `/v1` (and its key, if it needs one). Its models then show up in the chat menu with a 🔌. It uses your brain's tools like the PC does, but since Brain can't tell whose computer it is, it only sees 🌐 normal notes (never 🏠 local or 🔒 private), and Auto never picks it. If it runs on your own computer, tick **🏠 This AI runs on my own computer** when you edit it: then it also sees 🏠 local notes, like your PC (🔒 private notes never). A local server like llama.cpp's `llama-server` usually speaks plain `http://`, not `https://`.
 - **💾 Save** stores the conversation as a note in `notes/chats/`. Saved chats aren't fed back into new chats.
@@ -288,8 +288,9 @@ Good to know:
 ## Version history and backups
 
 - **History:** the NAS saves a version of every note each time it changes, from any device, Obsidian, the web app or an AI. In the web app, open a note and press **🕘** to see versions, what changed and **Restore**. **🗑** in the side menu lists recently deleted notes to bring back. In Obsidian, use the Brain plugin's commands. History is kept in `.brain-history` on the NAS only (it never syncs to phones): every version for 30 days, then one a day for a year, then one a week.
-- **Backups:** every night at 03:30 the NAS writes `brain-<date>.tar.gz` (notes, attachments, Obsidian settings, history) to the backup folder you chose in the installer. A USB drive is best, so one broken disk can't take both. It keeps 14 daily and 8 weekly copies. **⚙ Status → 💾 Back up now** makes one immediately.
+- **Backups:** every night at 03:30 the NAS writes `brain-<date>.tar.gz` (notes, attachments, Obsidian settings, history, 🎓 study progress, chats and watched pages) to the backup folder you chose in the installer. A USB drive is best, so one broken disk can't take both. It keeps 14 daily and 8 weekly copies. **⚙ Status → 💾 Back up now** makes one immediately.
 - **Brain folder on an encrypted share:** it locks when the NAS restarts. `brain-server` and `brain-syncthing` then wait and say so in their logs, without syncing or changing anything. Unlock the folder (UGREEN: **Files → Management → Shared folder management → ··· → Mount**, with its key) and both start by themselves within a minute or two.
+- **🔌 Connections** hold your API keys, so they're only in the locked off-site copies (`brain-<date>.connections.json.enc`). Without an off-site folder they aren't backed up: keep your keys in your password manager.
 - **Restore from a backup:** stop the brain (`sudo docker stop brain-server brain-syncthing`), unpack the archive over the brain folder (`tar -xzf brain-<date>.tar.gz -C /volume1/`), and start them again.
 - For a copy outside your home, also point UGOS **Sync & Backup** at the backup folder.
 
@@ -427,6 +428,27 @@ sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_RERANK_SWITCH=http://<mini-pc
 sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_RERANK_KEY=<the key>'
 ```
 
+## Alert when Brain is down (optional)
+
+A NAS that's off, or a folder that locked itself after a restart, can't tell you. `brain-watch.py` runs on another computer
+that's always on (the mini PC), asks Brain every 2 minutes if it's there, and sends your phone an alert after 3 misses, a
+reminder once a day, and a message when it's back. On that computer (Linux, no `sudo` needed for the first part):
+```bash
+mkdir -p ~/apps/brain-watch ~/.config/brain ~/.config/systemd/user
+curl -fsSL https://raw.githubusercontent.com/dragonx123/dbfr/main/brain/nas/web-host/brain-watch.py -o ~/apps/brain-watch/brain-watch.py
+(umask 077; printf 'BRAIN_WATCH_URL=http://<nas-ip>:8765\nBRAIN_WATCH_NTFY=https://ntfy.sh/brain-%s\n' "$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > ~/.config/brain/watch.env)
+grep NTFY ~/.config/brain/watch.env
+```
+In the **ntfy** app on your phone, add that topic (the part after `ntfy.sh/`) on the server `ntfy.sh`. Then test it and leave it on:
+```bash
+python3 ~/apps/brain-watch/brain-watch.py --test
+printf '[Unit]\nDescription=Alert when Brain is down\n\n[Service]\nExecStart=/usr/bin/python3 %%h/apps/brain-watch/brain-watch.py\nRestart=always\nRestartSec=60\n\n[Install]\nWantedBy=default.target\n' > ~/.config/systemd/user/brain-watch.service
+systemctl --user daemon-reload && systemctl --user enable --now brain-watch
+sudo loginctl enable-linger "$USER"
+```
+It uses the public `ntfy.sh` on purpose: the ntfy on the NAS goes down with the NAS. The messages only say that Brain is
+down and how to unlock it, never an address or anything from your notes, and the topic's long random name keeps it to yourself.
+
 ## Read answers aloud (🔊)
 
 With a Kokoro voice server on another computer (the same one Byte uses works), each Brain Chat answer gets a 🔊 button.
@@ -492,7 +514,7 @@ It checks every 3 hours to once a week (your choice) and tells you with a task d
 
 ## Your chats
 
-Every Brain Chat is kept on the NAS after each answer, so you can reopen it on any device: **🕘 Chats** in the web app, or **Chats** / "Brain: Open a past chat" in Obsidian. **🗑** deletes a chat for good. Chats are not notes: they don't sync, aren't searched, and aren't in backups. Use **Save to brain** to keep one as a note.
+Every Brain Chat is kept on the NAS after each answer, so you can reopen it on any device: **🕘 Chats** in the web app, or **Chats** / "Brain: Open a past chat" in Obsidian. Search them with the box at the top. Your own AIs can also look through them ("what did we decide about the NAS last week?"); Claude only sees chats that were entirely with Claude. **🗑** deletes a chat for good, though older backups can still hold it for about 10 weeks. Chats are not notes: they don't sync, and note search leaves them out. Use **Save to brain** to keep one as a note.
 
 ## Look, and home-screen shortcuts
 

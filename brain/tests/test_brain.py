@@ -643,6 +643,52 @@ class TestHistory(VaultTest):
         self.assertEqual(lines.count(".brain"), 1)
 
 
+class TestBrainWatch(unittest.TestCase):
+    """nas/web-host/brain-watch.py: the alert when Brain is down."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("brain_watch", Path(__file__).parent.parent / "nas" / "web-host" / "brain-watch.py")
+        self.w = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.w)
+
+    def test_when_it_tells(self):
+        sent, works = [], [True]
+        w = self.w.Watch(lambda title, *a: (sent.append(title) or True) if works[0] else False)
+        for i in range(2):
+            w.step("down", 120.0 * i)
+        w.step("", 240)                                                           # a short hiccup: quiet
+        self.assertEqual(sent, [])
+        works[0] = False                                                         # no internet: tries again until it's through
+        for i in range(5):
+            w.step("down", 1000 + 120.0 * i)
+        self.assertEqual(sent, []); works[0] = True
+        for i in range(5, 20):
+            w.step("down", 1000 + 120.0 * i)
+        self.assertEqual(sent, ["Brain is down"])
+        w.step("down", 1000 + 90000)
+        w.step("", 1000 + 90120); w.step("", 1000 + 90240)
+        self.assertEqual(sent, ["Brain is down", "Brain is still down", "Brain is back"])
+
+    def test_what_it_says(self):
+        import http.server
+        code = [200]
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(s):
+                s.send_response(code[0]); s.end_headers(); s.wfile.write(b"{}")
+
+            def log_message(s, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{srv.server_port}/"
+        self.assertEqual(self.w.check(url), "")
+        code[0] = 503; self.assertIn("locked", self.w.check(url))
+        srv.shutdown(); srv.server_close()
+        gone = self.w.check(url)
+        self.assertIn("Brain isn't running", gone); self.assertNotIn("127.0.0.1", gone)
+
+
 class TestBackups(VaultTest):
     def test_backup_contents_and_rotation(self):
         import tarfile
@@ -654,6 +700,11 @@ class TestBackups(VaultTest):
             names = tarfile.open(arc).getnames()
             self.assertIn("brain/notes/a.md", names)
             self.assertFalse(any("/.brain/" in n for n in names))       # the index is rebuilt, not backed up
+            b.STUDY_FILE.parent.mkdir(exist_ok=True); b.STUDY_FILE.write_text("{}")
+            b.CONN_FILE.write_text('{"apis": [{"key": "sk-zebra"}]}')
+            cid = b.store_chat(None, [{"role": "user", "content": "hi"}])["id"]
+            names = tarfile.open(b.do_backup(str(out))).getnames()
+            self.assertEqual({n for n in names if "/.brain/" in n}, {"brain/.brain/study.json", f"brain/.brain/chats/{cid}.json"})   # never the keys
             for i in range(30):                                          # rotation
                 (out / f"brain-{(b.now().date() - __import__('datetime').timedelta(days=i + 1)).isoformat()}-0330.tar.gz").write_bytes(b"x")
             b.prune_backups(out)
@@ -3178,6 +3229,78 @@ class TestChatFitsAndMatches(VaultTest):
         for ask in ["what's the weather?", "make step 3 shorter", "write an email to my boss", "how do I chat with friends"]:
             self.assertFalse(b.PAST_CHAT_RE.search(ask), ask)
 
+    def test_skills_are_not_used_as_notes(self):
+        write(self.vault, "skills/writer/SKILL.md", "---\nname: writer\ndescription: Write a short email or answer\n---\n# Writer\nwrite short email answer")
+        write(self.vault, "notes/mail.md", "# Email\nMy email signature is short.")
+        b = self.brain; b.reindex()
+        _, sources = b.build_context([{"role": "user", "content": "write a short email"}], 10000)
+        self.assertEqual([x["path"] for x in sources], ["notes/mail.md"])
+
+    def test_pinned_notes_stay_in_view_and_stay_private(self):
+        write(self.vault, "notes/plan.md", "# Plan\nThe walrus trip. " + "x " * 9000 + "END")
+        write(self.vault, "notes/bank.md", "---\nprivate: local\n---\n# Bank\nzebra")
+        write(self.vault, "notes/diary.md", "---\nprivate: true\n---\n# Diary\nflamingo")
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        pins = ["notes/plan.md", "notes/bank.md", "notes/diary.md", "notes/gone.md"]
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "tell me a joke"}], "auto", pins=pins))
+        rules = CHAT_LOG[0]["messages"][0]["content"]                             # in the rules, so it's only read once
+        self.assertIn("walrus", rules); self.assertIn("END", rules); self.assertIn("zebra", rules)
+        self.assertNotIn("flamingo", told(CHAT_LOG[0]))
+        self.assertIn({"type": "pins_hidden", "titles": ["Diary"]}, events)
+        text, sources, unseen = b.pinned_notes(pins, 5000, b.PUBLIC)
+        self.assertNotIn("zebra", text); self.assertEqual(unseen, ["Bank", "Diary"])
+        self.assertEqual([x["path"] for x in sources], ["notes/plan.md"]); self.assertLess(len(text), 5400)
+        self.assertEqual(b.pinned_notes(None, 5000, 0), ("", [], [])); self.assertEqual(b.pinned_notes("x", 5000, 0)[0], "")
+        r = b.store_chat(None, [{"role": "user", "content": "hi"}], pins=pins[:1])
+        b.store_chat(r["id"], [{"role": "user", "content": "hi"}])                 # an older app that doesn't send pins
+        self.assertEqual(b.load_chat(r["id"])["pins"], pins[:1])
+
+    def test_auto_uses_my_own_ai_from_connections_first(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        add = lambda **k: b.web_api("POST", "connections/api", {}, {"name": "Qwen", "base": AI_URL + "/v1", **k})
+        add(own=False)
+        self.assertEqual(b.pick_backend("auto")[0]["name"], "pc")                 # someone else's server: never by itself
+        add(own=True)
+        self.assertEqual(b.pick_backend("auto")[0]["name"], "conn-qwen")
+        self.assertEqual(b.pick_backend("pc")[0]["name"], "pc")
+        events = list(b.chat_stream([{"role": "user", "content": "hi"}], "auto"))
+        self.assertEqual(events[0]["label"], "Qwen"); self.assertNotIn("cloud", events[0])
+        add(auto=False)
+        self.assertEqual(b.pick_backend("auto")[0]["name"], "pc")
+        add(auto=True, base="http://127.0.0.1:9/v1")                               # switched off: the next one
+        self.assertEqual(b.pick_backend("auto")[0]["name"], "pc")
+
+    def test_speed_and_saving_one_answer(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        speed = [e for e in b.chat_stream([{"role": "user", "content": "hi"}], "auto") if e["type"] == "speed"]
+        self.assertEqual(len(speed), 1); self.assertEqual(speed[0]["tps"], 0)      # five words: too short to tell
+        used = [{"path": "notes/gpu.md", "title": "GPU"}]
+        r = b.web_api("POST", "chat/save-answer", {}, {"question": "What GPU do I have?", "answer": "<think>hm</think>A 4070.", "sources": used, "via": "PC · qwen"})
+        text = (self.vault / r["path"]).read_text()
+        self.assertTrue(r["local"]); self.assertIn("# What GPU do I have", text); self.assertIn("A 4070.", text)
+        self.assertIn("[[notes/gpu|GPU]]", text); self.assertIn("> What GPU do I have?", text); self.assertNotIn("hm", text.split("# What")[1])
+        r = b.web_api("POST", "chat/save-answer", {}, {"question": "q", "answer": "## Fan **guide**\nUse Noctua.", "via": "☁️ Claude · Opus"})
+        self.assertFalse(r["local"]); self.assertIn("# Fan guide\n\nUse Noctua.", (self.vault / r["path"]).read_text())
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "chat/save-answer", {}, {"question": "q", "answer": " "})
+
+    def test_chat_list_search_and_locked_folder(self):
+        b = self.brain
+        b.store_chat(None, [{"role": "user", "content": "NAS?"}, {"role": "assistant", "content": "Get the UGREEN with two disks"}])
+        b.store_chat(None, [{"role": "user", "content": "Tomatoes?"}])
+        self.assertEqual([c["title"] for c in b.list_chats("ugreen disks")], ["NAS?"])
+        self.assertIn("UGREEN", b.list_chats("ugreen")[0]["preview"])
+        self.assertEqual(len(b.list_chats()), 2); self.assertEqual(b.list_chats("ugreen tomatoes"), [])
+        write(self.vault, "notes/a.md", "# A")
+        self.assertTrue(b.notes_there())
+        real, empty = b.VAULT, Path(tempfile.mkdtemp())
+        try:
+            b.VAULT = empty; self.assertFalse(b.notes_there())                    # locked while running
+            b.VAULT = real; self.assertTrue(b.notes_there())
+        finally:
+            b.VAULT = real; empty.rmdir()
+
     def test_context_size_comes_from_llama_server(self):
         b = self.brain
         real = b.http_json
@@ -3375,6 +3498,14 @@ class TestSaveWatchVideoBackup(VaultTest):
             self.assertNotIn("message", r)
             enc = next(off.glob("brain-*.tar.gz.enc"))
             self.assertNotIn(b"zebra", enc.read_bytes())
+            self.assertFalse(list(off.glob("*.connections.json.enc")))      # nothing saved in Connections yet
+            b.CONN_FILE.write_text('{"apis": [{"key": "sk-giraffe"}]}')
+            b.offsite_backup(Path(r["path"]))
+            keys = next(off.glob("brain-*.connections.json.enc"))
+            self.assertNotIn(b"giraffe", keys.read_bytes())
+            b.decrypt_file(keys, off / "k.json", "pw-123")
+            self.assertIn("sk-giraffe", (off / "k.json").read_text())
+            self.assertTrue(enc.exists())
             out = Path(tempfile.mkdtemp()) / "x.tar.gz"
             b.decrypt_file(enc, out, "pw-123")
             self.assertEqual(out.read_bytes(), Path(r["path"]).read_bytes())

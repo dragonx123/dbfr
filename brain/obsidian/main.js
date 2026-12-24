@@ -27,6 +27,7 @@ const splitThink = text => {
 class BrainPlugin extends Plugin {
   async onload() {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
+    this.pins = [];  // 📌 notes kept in view for this chat
     this.chat = [];  // the current conversation (kept while Obsidian is open)
     this.chatId = null;  // its id on the NAS (every chat is kept there: "Chats")
     this.registerView(VIEW, leaf => new ChatView(leaf, this));
@@ -172,7 +173,7 @@ class BrainPlugin extends Plugin {
   async openChat_(id) {
     const c = await this.api("GET", "chats/one?id=" + encodeURIComponent(id));
     this.chat = c.messages.map(m => Object.assign({}, m, { tools: [] }));
-    this.chatId = c.id;
+    this.chatId = c.id; this.pins = c.pins || [];
     await this.openChat();
     this.app.workspace.getLeavesOfType(VIEW).forEach(l => l.view.render && l.view.render());
   }
@@ -181,15 +182,15 @@ class BrainPlugin extends Plugin {
   async storeChat() {
     const msgs = this.chat.filter(m => (m.content || "").trim() || (m.images || []).length || m.pics)
       .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
-                   pics: (m.images || []).length || m.pics || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut }));
+                   pics: (m.images || []).length || m.pics || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut, speed: m.speed }));
     if (!msgs.some(m => m.role === "user")) return;
-    try { const r = await this.api("PUT", "chats", { id: this.chatId, messages: msgs, backend: this.settings.backend }); this.chatId = r.id; } catch (e) { }
+    try { const r = await this.api("PUT", "chats", { id: this.chatId, messages: msgs, backend: this.settings.backend, pins: this.pins }); this.chatId = r.id; } catch (e) { }
   }
 
   /* Brain Chat. Streams word by word where the platform allows it (desktop);
      otherwise (e.g. some phones) the whole answer arrives at once. */
   async chatStream(messages, onEvent, signal, more) {
-    const body = JSON.stringify({ messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk), teach: !!this.settings.teach, id: this.chatId || "", continue: !!more });
+    const body = JSON.stringify({ messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk), teach: !!this.settings.teach, id: this.chatId || "", continue: !!more, pins: this.pins });
     const handleText = text => {
       for (const block of text.split("\n\n")) {
         const line = block.trim();
@@ -239,10 +240,15 @@ class ChatView extends ItemView {
     this.modelSel.onchange = async () => { this.plugin.settings.backend = this.modelSel.value; await this.plugin.saveSettings(); this.renderCloudNote(); };
     this.refreshModels();
     const newBtn = top.createEl("button", { text: "New", cls: "brain-small" });
-    newBtn.onclick = () => { if (this.busy) this.abort && this.abort.abort(); this.plugin.chat = []; this.plugin.chatId = null; this.render(); };
+    newBtn.onclick = () => { if (this.busy) this.abort && this.abort.abort(); this.plugin.chat = []; this.plugin.chatId = null; this.plugin.pins = []; this.render(); };
     const chatsBtn = top.createEl("button", { text: "Chats", cls: "brain-small" });
     chatsBtn.title = "Your past chats (kept on the NAS)";
     chatsBtn.onclick = () => this.plugin.showChats();
+    const pinBtn = top.createEl("button", { text: "📌", cls: "brain-small", attr: { title: "Pin a note: the AI keeps it in view for this whole chat", "aria-label": "Pin a note" } });
+    pinBtn.onclick = () => {
+      if (this.plugin.pins.length >= 3) { new Notice("🧠 Up to 3 notes can be pinned. Unpin one first."); return; }
+      new PinModal(this.plugin, path => { if (!this.plugin.pins.includes(path)) this.plugin.pins.push(path); this.renderThumbs(); if (this.plugin.chat.length) this.plugin.storeChat(); }).open();
+    };
     const saveBtn = top.createEl("button", { text: "Save", cls: "brain-small" });
     saveBtn.title = "Save this conversation as a note";
     saveBtn.onclick = async () => {
@@ -293,7 +299,7 @@ class ChatView extends ItemView {
     let st;
     try { st = await this.plugin.api("GET", "chat/status"); } catch (e) { st = { backends: [], claude: { models: [] } }; }
     const has = n => st.backends.some(b => b.name === n);
-    const opts = [["auto", ["Auto", [["pc", "PC"], ["laptop", "mini PC"], ["nas", "NAS"]].filter(([n]) => has(n)).map(([, l]) => l).join(", else ")].filter(Boolean).join(" (") + (st.backends.length ? ")" : "")]];
+    const opts = [["auto", ["Auto", [...(st.conns || []).filter(c => c.auto).map(c => c.label), ...[["pc", "PC"], ["laptop", "mini PC"], ["nas", "NAS"]].filter(([n]) => has(n)).map(([, l]) => l)].join(", else ")].filter(Boolean).join(" (") + (st.backends.length || (st.conns || []).some(c => c.auto) ? ")" : "")]];
     const nas = st.backends.find(b => b.name === "nas");
     for (const [name, icon, label] of [["pc", "🖥", "PC"], ["laptop", "💻", "Mini PC"]]) {
       const c = st.backends.find(b => b.name === name); if (!c) continue;
@@ -335,6 +341,13 @@ class ChatView extends ItemView {
 
   renderThumbs() {
     this.thumbs.empty();
+    for (const p of this.plugin.pins) {
+      const chip = this.thumbs.createDiv({ cls: "brain-pin", attr: { title: p } });
+      chip.createSpan({ text: "📌 " + p.split("/").pop().replace(/\.md$/, "") });
+      chip.createEl("button", { text: "×", attr: { type: "button", "aria-label": "Unpin" } }).onclick = () => {
+        this.plugin.pins = this.plugin.pins.filter(x => x !== p); this.renderThumbs(); if (this.plugin.chat.length) this.plugin.storeChat();
+      };
+    }
     this.pics.forEach((u, i) => {
       const t = this.thumbs.createDiv("brain-th");
       t.createEl("img", { attr: { src: u, alt: "attached picture" } });
@@ -345,6 +358,7 @@ class ChatView extends ItemView {
 
   async render() {
     const msgs = this.plugin.chat;
+    if (this.pinsShown !== this.plugin.pins.join()) { this.pinsShown = this.plugin.pins.join(); this.renderThumbs(); }
     this.list.empty();
     if (!msgs.length) {
       const e = this.list.createDiv("brain-empty");
@@ -383,12 +397,18 @@ class ChatView extends ItemView {
         const s = row.createDiv("brain-sources");
         for (const src of m.sources) s.createEl("a", { text: "📄 " + src.title, cls: "brain-src", attr: { "data-path": src.path, href: "#" } });
       }
+      if (m.speed) row.createDiv({ cls: "brain-tool", text: `⚡ ${m.speed.tps ? Math.round(m.speed.tps) + " tokens/s · " : ""}started in ${m.speed.first} s` });
       if (m.cut && !(this.busy && i === msgs.length - 1)) row.createDiv({ cls: "brain-tool", text: "✂️ The answer was cut off: the AI ran out of room." });
       if (!this.busy) {
         const last = i === msgs.length - 1 && i > 0;
         this.actions(row, [
           last && m.cut && ["▶ Continue", "Carry on with this answer", () => this.answer(m)],
           answer && ["📋 Copy", "Copy the answer", async () => { await navigator.clipboard.writeText(answer.trim()); new Notice("🧠 Copied"); }],
+          answer && ["💾 Save", "Save this answer as a note", async () => {
+            const u = msgs[i - 1];
+            try { const r = await this.plugin.api("POST", "chat/save-answer", { question: u?.role === "user" ? u.content : "", answer, via: m.via, sources: m.sources }); new Notice("🧠 Saved → " + r.path + (r.local ? " (local: only your own AIs see it)" : "")); }
+            catch (e) { new Notice("🧠 " + e.message); }
+          }],
           last && ["🔄 Try again", "Ask again, with the AI picked at the top", () => this.retryLast()]]);
       }
     }
@@ -487,6 +507,8 @@ class ChatView extends ItemView {
         else if (ev.type === "sources") ai.sources = more ? [...ai.sources || [], ...ev.items.filter(x => !(ai.sources || []).some(y => y.path === x.path))] : ev.items;
         else if (ev.type === "text") { const t = lead ? ev.text.replace(/^ +/, "") : ev.text; if (t) lead = false; ai.content += t; }
         else if (ev.type === "cut") ai.cut = true;
+        else if (ev.type === "speed") ai.speed = { first: ev.first, tps: ev.tps };
+        else if (ev.type === "pins_hidden") ai.tools.push(`🔒 This AI may not see your pinned ${ev.titles.map(t => `“${t}”`).join(", ")}`);
         else if (ev.type === "think") ai.think = (ai.think || "") + ev.text;
         else if (ev.type === "tool") { (ai.did = ai.did || []).push(ev.name); ai.tools.push(toolText(ev.name, ev.args || {})); }
         else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
@@ -510,7 +532,17 @@ class ChatsModal extends Modal {
   onOpen() { this.titleEl.setText("🕘 Your chats"); this.paint(); }
   paint() {
     const c = this.contentEl; c.empty();
-    if (!this.chats.length) { c.createEl("p", { text: "No saved chats yet. Chats are kept automatically after each answer." }); return; }
+    const box = c.createEl("input", { cls: "brain-find", attr: { type: "search", placeholder: "Search your chats…" } });
+    box.value = this.find || "";
+    box.oninput = () => {
+      this.find = box.value; clearTimeout(this.timer);
+      this.timer = setTimeout(async () => {
+        const f = this.find;
+        try { const r = await this.plugin.api("GET", "chats?find=" + encodeURIComponent(f)); if (f === this.find) { this.chats = r.chats; this.paint(); this.contentEl.querySelector(".brain-find").focus(); } }
+        catch (e) { new Notice("🧠 " + e.message); }
+      }, 300);
+    };
+    if (!this.chats.length) { c.createEl("p", { text: this.find ? "No chat has all of those words." : "No saved chats yet. Chats are kept automatically after each answer." }); return; }
     const list = c.createDiv("brain-chats");
     for (const ch of this.chats) {
       const row = list.createDiv("brain-chat-row" + (ch.id === this.plugin.chatId ? " is-current" : ""));
@@ -525,14 +557,14 @@ class ChatsModal extends Modal {
           await this.plugin.api("DELETE", "chats?id=" + encodeURIComponent(ch.id));
           this.chats = this.chats.filter(x => x.id !== ch.id);
           if (ch.id === this.plugin.chatId) {
-            this.plugin.chat = []; this.plugin.chatId = null;
+            this.plugin.chat = []; this.plugin.chatId = null; this.plugin.pins = [];
             this.plugin.app.workspace.getLeavesOfType(VIEW).forEach(l => l.view.render && l.view.render());
           }
           new Notice("🧠 Chat deleted"); this.paint();
         } catch (e) { new Notice("🧠 " + e.message); }
       };
     }
-    c.createEl("p", { cls: "brain-fix", text: "Chats are kept on your NAS. 🗑 deletes one for good." });
+    c.createEl("p", { cls: "brain-fix", text: "Chats are kept on your NAS. 🗑 deletes one for good; older backups on your NAS can still hold it for about 10 weeks." });
   }
   onClose() { this.contentEl.empty(); }
 }
@@ -563,6 +595,16 @@ class ListModal extends SuggestModal {
   getSuggestions(q) { q = q.toLowerCase(); return this.items.filter(i => i.title.toLowerCase().includes(q)); }
   renderSuggestion(i, el) { el.createDiv({ text: i.title }); el.createDiv({ text: i.note, cls: "brain-result-path" }); }
   onChooseSuggestion(i) { this.plugin.openNote(i.path); }
+}
+
+class PinModal extends SuggestModal {
+  constructor(plugin, onPick) { super(plugin.app); this.onPick = onPick; this.setPlaceholder("Pin which note?"); }
+  getSuggestions(q) {
+    q = q.toLowerCase();
+    return this.app.vault.getMarkdownFiles().filter(f => f.path.toLowerCase().includes(q)).sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, 50);
+  }
+  renderSuggestion(f, el) { el.createDiv({ text: f.basename }); el.createDiv({ text: f.path, cls: "brain-result-path" }); }
+  onChooseSuggestion(f) { this.onPick(f.path); }
 }
 
 class TextModal extends Modal {
