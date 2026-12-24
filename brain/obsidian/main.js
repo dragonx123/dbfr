@@ -181,15 +181,15 @@ class BrainPlugin extends Plugin {
   async storeChat() {
     const msgs = this.chat.filter(m => (m.content || "").trim() || (m.images || []).length || m.pics)
       .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
-                   pics: (m.images || []).length || m.pics || 0, via: m.via, sources: m.sources, error: m.error }));
+                   pics: (m.images || []).length || m.pics || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut }));
     if (!msgs.some(m => m.role === "user")) return;
     try { const r = await this.api("PUT", "chats", { id: this.chatId, messages: msgs, backend: this.settings.backend }); this.chatId = r.id; } catch (e) { }
   }
 
   /* Brain Chat. Streams word by word where the platform allows it (desktop);
      otherwise (e.g. some phones) the whole answer arrives at once. */
-  async chatStream(messages, onEvent, signal) {
-    const body = JSON.stringify({ messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk), teach: !!this.settings.teach });
+  async chatStream(messages, onEvent, signal, more) {
+    const body = JSON.stringify({ messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk), teach: !!this.settings.teach, id: this.chatId || "", continue: !!more });
     const handleText = text => {
       for (const block of text.split("\n\n")) {
         const line = block.trim();
@@ -364,6 +364,7 @@ class ChatView extends ItemView {
         if (m.images?.length) { const ps = bub.createDiv("brain-pics"); m.images.forEach(u => ps.createEl("img", { attr: { src: u, alt: "" } })); }
         else if (m.pics) bub.createDiv({ cls: "brain-pics", text: `🖼 ${m.pics} picture${m.pics > 1 ? "s" : ""}` });
         bub.createSpan({ text: m.content });
+        if (!this.busy && i === msgs.length - 2) this.actions(row, [["✏️ Edit", "Edit this message and ask again", () => this.editLast()]]);
         continue;
       }
       if (m.via) row.createDiv({ cls: "brain-via", text: m.via });
@@ -381,6 +382,14 @@ class ChatView extends ItemView {
       if (m.sources && m.sources.length) {
         const s = row.createDiv("brain-sources");
         for (const src of m.sources) s.createEl("a", { text: "📄 " + src.title, cls: "brain-src", attr: { "data-path": src.path, href: "#" } });
+      }
+      if (m.cut && !(this.busy && i === msgs.length - 1)) row.createDiv({ cls: "brain-tool", text: "✂️ The answer was cut off: the AI ran out of room." });
+      if (!this.busy) {
+        const last = i === msgs.length - 1 && i > 0;
+        this.actions(row, [
+          last && m.cut && ["▶ Continue", "Carry on with this answer", () => this.answer(m)],
+          answer && ["📋 Copy", "Copy the answer", async () => { await navigator.clipboard.writeText(answer.trim()); new Notice("🧠 Copied"); }],
+          last && ["🔄 Try again", "Ask again, with the AI picked at the top", () => this.retryLast()]]);
       }
     }
     if (!this.busy && msgs.length >= 2 && (this.memAsked || 0) < msgs.length && msgs[msgs.length - 1].content) {
@@ -403,21 +412,65 @@ class ChatView extends ItemView {
     } catch (e) { btn.disabled = false; btn.setText("💡 Remember anything from this chat?"); new Notice("🧠 " + e.message); }
   }
 
+  actions(row, list) {
+    const box = row.createDiv("brain-acts");
+    for (const [text, title, fn] of list.filter(Boolean)) box.createEl("button", { text, attr: { title } }).onclick = fn;
+  }
+
+  lastPair() {
+    const c = this.plugin.chat, user = c[c.length - 2], ai = c[c.length - 1];
+    return !this.busy && user?.role === "user" && ai?.role === "assistant" ? { user, ai } : null;
+  }
+
+  // Asking again runs the tools again, so say so when the last answer saved something.
+  mayRepeat(ai) {
+    const writes = ["remember", "journal", "add_task", "build_wiki", "save_page", "watch_page", "video_to_note", "save_flashcards", "call_api"];
+    return !(ai.did || []).some(n => writes.includes(n)) || confirm("That answer also saved or changed something. Asking again may do it twice. Go on?");
+  }
+
+  retryLast() {
+    const p = this.lastPair(); if (!p) return;
+    if (p.user.pics && !p.user.images) { new Notice("🧠 The picture isn't kept, so add it again and ask."); return; }
+    if (!this.mayRepeat(p.ai)) return;
+    this.plugin.chat.pop(); this.memAsked = 0; this.answer();
+  }
+
+  editLast() {   // back into the box: the old message goes when the new one is sent
+    const p = this.lastPair(); if (!p) return;
+    this.editing = p.user; this.input.value = p.user.content; this.pics = [...(p.user.images || [])]; this.renderThumbs(); this.input.focus();
+    new Notice("🧠 Change your message and send it. Empty the box to leave it as it was.");
+  }
+
   async ask() {
     const text = this.input.value.trim();
-    if ((!text && !this.pics.length) || this.busy) return;
+    if (this.busy) return;
+    if (!text && !this.pics.length) { this.editing = null; return; }
     if (!this.plugin.base()) { new Notice("🧠 Add your brain's address and token in Settings → Brain first."); return; }
-    this.input.value = "";
-    const chat = this.plugin.chat, pics = this.pics.splice(0);
+    const chat = this.plugin.chat, p = this.lastPair();
+    if (this.editing && p && p.user === this.editing) {
+      if (!this.mayRepeat(p.ai)) return;
+      chat.splice(-2); this.memAsked = 0;
+    }
+    this.editing = null; this.input.value = "";
+    const pics = this.pics.splice(0);
     this.renderThumbs();
     chat.push(pics.length ? { role: "user", content: text, images: pics } : { role: "user", content: text });
-    const ai = { role: "assistant", content: "", think: "", tools: [], sources: [] };
-    chat.push(ai);
+    await this.answer();
+  }
+
+  // Answer the last message. `more`: an answer that was cut off, to carry on with.
+  async answer(more) {
+    if (this.busy) return;
+    const chat = this.plugin.chat;
+    let ai = more, lead = false;
+    if (more) {   // the last word may be half a word: drop it, the AI writes it again
+      more.content = more.content.replace(/(\s)\S{1,40}$/, "$1"); more.cut = false; more.error = ""; lead = true;
+    } else { ai = { role: "assistant", content: "", think: "", tools: [], did: [], sources: [] }; chat.push(ai); }
     this.busy = true; this.send.setText("Stop"); this.abort = new AbortController();
     let pending = false;
     const paint = () => { if (!pending) { pending = true; window.requestAnimationFrame(() => { pending = false; this.render(); }); } };
     const toolText = (name, a) => ({
-      search_brain: `🔎 Searched your brain for “${a.query || ""}”`, read_note: `📄 Read ${a.path || "a note"}`,
+      search_chats: "💬 Looked through your other chats", search_brain: `🔎 Searched your brain for “${a.query || ""}”`, read_note: `📄 Read ${a.path || "a note"}`,
       remember: `💾 Remembered: ${a.fact || ""}`, journal: "📓 Added to journal", add_task: `☑ Added task: ${a.text || ""}`,
       list_tasks: "☑ Looked at your tasks", connections: `🕸️ Looked at connections of ${a.path || ""}`, linked: `🔗 Looked at what ${a.path || "a note"} is linked to`, briefing: `📋 Gathered a briefing on ${a.topic || ""}`, use_skill: `🧰 Used the ${a.name || ""} skill`,
       web_search: `🌐 Searched the web for “${a.query || ""}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${(String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1]}`, get_weather: `🌦 Checked the weather${a.place ? " in " + a.place : ""}`, save_page: `💾 Saved ${a.url || "a page"}`, build_wiki: `📚 Built wiki pages from ${a.path || "a source"}`, watch_page: `👁 Watching ${a.url || "a page"}`, video_to_note: `🎬 Making notes from ${a.url || "a video"}`,
@@ -426,19 +479,20 @@ class ChatView extends ItemView {
       call_api: `🔌 Asked ${a.name || "an API"}${a.path ? " " + a.path : ""}`,
     }[name] || "🛠️ " + name);
     try {
-      const sent = chat.slice(0, -1), lastIx = sent.length - 1;  // only the newest message carries its pictures
+      const sent = more ? chat.slice() : chat.slice(0, -1), lastIx = sent.length - 1;  // only the newest message carries its pictures
       const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content,
                                              ...(i === lastIx && m.images ? { images: m.images } : {}) }));
       await this.plugin.chatStream(history, ev => {
         if (ev.type === "backend") ai.via = `${ev.label} · ${String(ev.model).split("/").pop()}`;
-        else if (ev.type === "sources") ai.sources = ev.items;
-        else if (ev.type === "text") ai.content += ev.text;
-        else if (ev.type === "think") ai.think += ev.text;
-        else if (ev.type === "tool") ai.tools.push(toolText(ev.name, ev.args || {}));
+        else if (ev.type === "sources") ai.sources = more ? [...ai.sources || [], ...ev.items.filter(x => !(ai.sources || []).some(y => y.path === x.path))] : ev.items;
+        else if (ev.type === "text") { const t = lead ? ev.text.replace(/^ +/, "") : ev.text; if (t) lead = false; ai.content += t; }
+        else if (ev.type === "cut") ai.cut = true;
+        else if (ev.type === "think") ai.think = (ai.think || "") + ev.text;
+        else if (ev.type === "tool") { (ai.did = ai.did || []).push(ev.name); ai.tools.push(toolText(ev.name, ev.args || {})); }
         else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
         else if (ev.type === "error") ai.error = ev.message;
         paint();
-      }, this.abort.signal);
+      }, this.abort.signal, more);
     } catch (e) {
       ai.error = e.name === "AbortError" ? (ai.content ? "" : "Stopped.") : e.message;
     } finally {

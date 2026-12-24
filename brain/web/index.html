@@ -475,6 +475,13 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
 .think div { white-space: pre-wrap; border-left: 2px solid var(--border); padding-left: 10px; margin-top: 4px; max-height: 240px; overflow-y: auto; }
 .toolline { font-size: 13px; color: var(--muted); margin: 3px 0; }
 .srcs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.msg-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.msg.user:has(.msg-acts) { flex-direction: column; align-items: flex-end; }
+.msg-acts button { border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 99px; padding: 2px 10px; font-size: 13px; cursor: pointer; opacity: .75; }
+.msg-acts button:hover { opacity: 1; }
+.cut { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.edit-note { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.thumbs .edit-note button { position: static; width: auto; height: auto; border-radius: 6px; border: none; background: none; color: var(--accent); cursor: pointer; font-size: 13px; padding: 4px; }
 .msg.ai button.speak { margin-top: 6px; border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 99px; padding: 2px 10px; font-size: 13px; cursor: pointer; opacity: .75; }
 .msg.ai button.speak:hover, .msg.ai button.speak.on { opacity: 1; }
 .srcs a { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); text-decoration: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3520,7 +3527,7 @@ const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
 async function storeChat() {
   const msgs = CHAT.messages.filter(m => (m.content || "").trim() || m.images?.length || m.picCount)
     .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
-                 pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error }));
+                 pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut }));
   if (!msgs.some(m => m.role === "user")) return;
   try { const r = await api("PUT", "chats", { id: CHAT.id, messages: msgs, backend: CHAT.backend }); setChatId(r.id); } catch { }
 }
@@ -3541,7 +3548,7 @@ async function showChats() {
       try {
         const c = await api("GET", "chats/one?" + q({ id: b.dataset.id }));
         if (CHAT.busy) CHAT.abort?.abort();
-        CHAT.messages = c.messages.map(({ pics, ...m }) => pics ? { ...m, picCount: pics } : m);
+        stopEditing(); CHAT.messages = c.messages.map(({ pics, ...m }) => pics ? { ...m, picCount: pics } : m);
         setChatId(c.id); saveChatLocal(); closeModal();
         if (S.view !== "chat") go("#chat"); else { renderMsgs(); renderChatTop(); }
       } catch (e) { if (e.message !== "auth") toast(e.message); }
@@ -3559,7 +3566,7 @@ async function showChats() {
   };
   modal(`<div class="box"></div>`, paint);
 }
-function newChat() { if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; setChatId(null); saveChatLocal(); renderMsgs(); renderChatTop(); }
+function newChat() { stopEditing(); if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; setChatId(null); saveChatLocal(); renderMsgs(); renderChatTop(); }
 // pictures aren't kept in the browser's storage (too big); the conversation text is
 const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60).map(({ images, ...m }) => images ? { ...m, picCount: images.length } : m)));
 
@@ -3737,7 +3744,7 @@ async function liveLoop() {
 }
 
 function renderMsg(m, live, i) {
-  if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div></div>`;
+  if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div>${!CHAT.busy && i === CHAT.messages.length - 2 ? `<div class="msg-acts"><button data-act="edit" title="Edit this message and ask again">✏️ Edit</button></div>` : ""}</div>`;
   const { think, answer } = splitThink(m.content || "");
   const th = (m.think || "") + think;
   return `<div class="msg ai"><div class="bubble">
@@ -3748,6 +3755,8 @@ function renderMsg(m, live, i) {
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ""}
     ${m.sources?.length ? `<div class="srcs">${m.sources.map(s => `<a href="${noteHref(s.path)}" title="${esc(s.path)}">📄 ${esc(s.title)}</a>`).join("")}</div>` : ""}
     ${S.info?.speak && !live && answer ? `<button class="speak${SPEAK.i === i ? " on" : ""}" data-i="${i}" title="${SPEAK.i === i ? "Stop reading" : "Read aloud"}">${SPEAK.i === i ? "⏹ Stop" : "🔊"}</button>` : ""}
+    ${m.cut && !live ? `<div class="cut">✂️ The answer was cut off: the AI ran out of room.</div>` : ""}
+    ${!live && !CHAT.busy ? `<div class="msg-acts">${m.cut && i === CHAT.messages.length - 1 ? `<button data-act="continue">▶ Continue</button>` : ""}${answer ? `<button data-act="copy" data-i="${i}" title="Copy the answer">📋 Copy</button>` : ""}${i === CHAT.messages.length - 1 && i > 0 ? `<button data-act="retry" title="Ask again, with the AI picked at the top">🔄 Try again</button>` : ""}</div>` : ""}
   </div></div>`;
 }
 
@@ -3762,6 +3771,7 @@ function renderMsgs(scroll = true) {
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
+  $("#msgsInner").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ({ edit: editLast, retry: retryLast, continue: continueLast, copy: () => copyMsg(+b.dataset.i) })[b.dataset.act]());
   $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
   $("#msgsInner").querySelectorAll(".suggest button").forEach(b => b.onclick = () => { $("#chatInput").value = b.textContent; sendChat(); });
   if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
@@ -3883,18 +3893,65 @@ function showChat() {
 }
 function renderThumbs() {
   const box = $("#thumbs"); if (!box) return;
-  box.innerHTML = CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
-  box.querySelectorAll("button").forEach(b => b.onclick = () => { CHAT.pics.splice(+b.dataset.i, 1); renderThumbs(); });
+  box.innerHTML = (CHAT.editing ? `<div class="edit-note">✏️ Editing your last message <button type="button" id="editCancel">Cancel</button></div>` : "") + CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+  box.querySelectorAll(".th button").forEach(b => b.onclick = () => { CHAT.pics.splice(+b.dataset.i, 1); renderThumbs(); });
+  $("#editCancel") && ($("#editCancel").onclick = () => { stopEditing(); $("#chatInput").value = ""; });
+}
+function stopEditing() { if (CHAT.editing) { CHAT.editing = false; CHAT.pics = []; renderThumbs(); } }
+
+/* try again, edit, continue, copy */
+const CHAT_WRITES = ["remember", "journal", "add_task", "build_wiki", "save_page", "watch_page", "video_to_note", "save_flashcards", "call_api"];
+// Asking again runs the tools again, so say so when the last answer saved something.
+const mayRepeat = ai => !(ai?.did || []).some(n => CHAT_WRITES.includes(n)) || confirm("That answer also saved or changed something (see the lines above it). Asking again may do it twice. Go on?");
+function lastPair() {
+  const n = CHAT.messages.length, user = CHAT.messages[n - 2], ai = CHAT.messages[n - 1];
+  return !CHAT.busy && user?.role === "user" && ai?.role === "assistant" ? { user, ai } : null;
+}
+function retryLast() {
+  const p = lastPair(); if (!p) return;
+  if (p.user.picCount && !p.user.images) { toast("The picture isn't kept, so add it again and ask"); return; }
+  if (!mayRepeat(p.ai)) return;
+  stopEditing(); CHAT.messages.pop(); CHAT.memAsked = 0; askAI();
+}
+function editLast() {
+  const p = lastPair(), inp = $("#chatInput"); if (!p) return;
+  CHAT.editing = true; CHAT.pics = [...(p.user.images || [])]; renderThumbs();
+  inp.value = p.user.content; inp.dispatchEvent(new Event("input")); inp.focus();
+  if (p.user.picCount && !p.user.images) toast("The picture isn't kept, so add it again if you need it");
+}
+function continueLast() { const p = lastPair(); if (p?.ai.cut) askAI(p.ai); }
+async function copyMsg(i) {
+  const text = splitThink(CHAT.messages[i]?.content || "").answer.trim();
+  try { await navigator.clipboard.writeText(text); }
+  catch {  // http:// pages have no clipboard: the old way
+    const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select();
+    const ok = document.execCommand("copy"); t.remove(); if (!ok) { toast("Couldn't copy. Select the text instead."); return; }
+  }
+  toast("Copied");
 }
 function updateSendBtn() { const b = $("#sendBtn"); if (b) { b.innerHTML = CHAT.busy ? "■" : ICON.send; b.title = CHAT.busy ? "Stop" : "Send"; } }
 
 async function sendChat() {
-  const inp = $("#chatInput"), text = inp.value.trim(), pics = CHAT.pics.splice(0);
-  if ((!text && !pics.length) || CHAT.busy) return;
+  const inp = $("#chatInput"), text = inp.value.trim();
+  if ((!text && !CHAT.pics.length) || CHAT.busy) return;
+  if (CHAT.editing) {
+    const p = lastPair();
+    if (p && !mayRepeat(p.ai)) return;
+    if (p) { CHAT.messages.splice(-2); CHAT.memAsked = 0; }
+    CHAT.editing = false;
+  }
+  const pics = CHAT.pics.splice(0);
   inp.value = ""; inp.style.height = "auto"; renderThumbs();
   CHAT.messages.push(pics.length ? { role: "user", content: text, images: pics } : { role: "user", content: text });
-  const ai = { role: "assistant", content: "", think: "", tools: [], sources: [] };
-  CHAT.messages.push(ai); CHAT.busy = true; updateSendBtn(); renderMsgs();
+  await askAI();
+}
+// Answer the last message. `more`: an answer that was cut off, to carry on with.
+async function askAI(more) {
+  let ai = more, lead = false;
+  if (more) {   // the last word may be half a word: drop it, the AI writes it again
+    more.content = more.content.replace(/(\s)\S{1,40}$/, "$1"); more.cut = false; more.error = ""; lead = true;
+  } else { ai = { role: "assistant", content: "", think: "", tools: [], did: [], sources: [] }; CHAT.messages.push(ai); }
+  CHAT.busy = true; updateSendBtn(); renderMsgs();
   CHAT.abort = new AbortController();
   let pending = false;
   const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; renderMsgs(); }); } };
@@ -3902,9 +3959,9 @@ async function sendChat() {
     const headers = { "Content-Type": "application/json" };
     if (S.token) headers.Authorization = "Bearer " + S.token;
     // only the newest message carries its pictures; older turns are text
-    const sent = CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
+    const sent = more ? CHAT.messages.slice() : CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach }), signal: CHAT.abort.signal });
+    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, id: CHAT.id || "", continue: !!more }), signal: CHAT.abort.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
     if (!r.ok || !r.body) throw new Error("Server error " + r.status);
     const reader = r.body.getReader(), dec = new TextDecoder();
@@ -3919,12 +3976,14 @@ async function sendChat() {
         if (!line.startsWith("data:")) continue;
         let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
         if (ev.type === "backend") ai.via = `${ev.label} · ${ev.model.split("/").pop()}`;
-        else if (ev.type === "sources") ai.sources = ev.items;
-        else if (ev.type === "text") ai.content += ev.text;
-        else if (ev.type === "think") ai.think += ev.text;
+        else if (ev.type === "sources") ai.sources = more ? [...ai.sources || [], ...ev.items.filter(x => !(ai.sources || []).some(y => y.path === x.path))] : ev.items;
+        else if (ev.type === "text") { const t = lead ? ev.text.replace(/^ +/, "") : ev.text; if (t) lead = false; ai.content += t; }
+        else if (ev.type === "cut") ai.cut = true;
+        else if (ev.type === "think") ai.think = (ai.think || "") + ev.text;
         else if (ev.type === "tool") {
           const a = ev.args || {};
-          ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
+          (ai.did ||= []).push(ev.name); ai.tools ||= [];
+          ai.tools.push({ search_chats: `💬 Looked through your other chats`, search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
             remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`, linked: `🔗 Looked at what ${esc(a.path || "a note")} is linked to`, briefing: `📋 Gathered a briefing on ${esc(a.topic || "")}`, today: `☀️ Gathered today: tasks, weather and new notes`, use_skill: `🧰 Used the ${esc(a.name || "")} skill`,
             web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
@@ -3935,7 +3994,7 @@ async function sendChat() {
             video_to_note: `🎬 Making notes from ${esc(a.url || "a video")}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
-        else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
+        else if (ev.type === "trimmed") (ai.tools ||= []).push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
         else if (ev.type === "error") ai.error = ev.message;
         paint();
       }

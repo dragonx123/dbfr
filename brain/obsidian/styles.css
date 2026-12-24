@@ -61,3 +61,6 @@
 .brain-chat-row.is-current .brain-result-title { color: var(--text-accent); }
 .brain-chat-open { flex: 1; min-width: 0; text-align: left; height: auto; padding: 6px 8px; display: block; box-shadow: none; background: transparent; }
 .brain-chat-open:hover { background: var(--background-modifier-hover); }
+.brain-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.brain-acts button { font-size: var(--font-ui-smaller); padding: 2px 8px; height: auto; color: var(--text-muted); box-shadow: none; background: none; border: 1px solid var(--background-modifier-border); }
+.brain-acts:empty { display: none; }
