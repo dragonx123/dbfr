@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.31.2"
+VERSION = "0.34.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1457,6 +1457,9 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return switch_reranker(body.get("on"))
     if route == "chat/switch" and method == "POST":
         return switch_ai(str(body.get("name", "")), body.get("on"))
+    if route == "chat/save-answer" and method == "POST":
+        p = save_answer(body.get("question") or "", body.get("answer") or "", body.get("via") or "", body.get("sources"))
+        return {"path": rel(p), "local": file_level(p) >= LOCAL}
     if route == "chat/save" and method == "POST":
         return {"path": rel(save_chat(body.get("messages", []), body.get("title")))}
     if route == "connections" and method == "GET" and "path" in q:   # a note's links (not 🔌 Connections)
@@ -1484,11 +1487,11 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route.startswith("connections"):
         return conn_api(method, route, body, q)
     if route == "chats" and method == "GET":
-        return {"chats": list_chats()}
+        return {"chats": list_chats(arg("find", ""))}
     if route == "chats/one" and method == "GET":
         return load_chat(arg("id", ""))
     if route == "chats" and method == "PUT":
-        return store_chat(body.get("id"), body.get("messages", []), body.get("title"), body.get("backend"))
+        return store_chat(body.get("id"), body.get("messages", []), body.get("title"), body.get("backend"), body.get("pins"))
     if route == "chats" and method == "DELETE":
         return {"deleted": delete_chat(arg("id", ""))}
     if route == "notify/test" and method == "POST":
@@ -1585,7 +1588,7 @@ VIDEO_TOOL = {"name": "video_to_note", "description": "Turn a video (YouTube, Ti
 
 def chat_tools(web: bool = False, teach: bool = False) -> list[dict]:
     return ([t for t in TOOLS if t["name"] in CHAT_TOOLS] + ([WEB_TOOL, PAGE_TOOL, SAVE_PAGE_TOOL, WATCH_TOOL] if web and SEARCH_URL else [])
-            + ([VIDEO_TOOL] if video_connection() else []) + ([CARDS_TOOL] if teach else []) + live_tools())
+            + [CHATS_TOOL] + ([VIDEO_TOOL] if video_connection() else []) + ([CARDS_TOOL] if teach else []) + live_tools())
 
 
 def skills_note(level: int) -> str:
@@ -1761,7 +1764,10 @@ def web_search(query: str, limit: int = 6) -> str:
     return ("\n".join(f"Answer: {a}" for a in answers if a) + "\n" if any(answers) else "") + ("\n".join(lines) or "No results.")
 
 
-def run_chat_tool(name: str, args: dict, level: int, web: bool, teach: bool = False) -> str:
+def run_chat_tool(name: str, args: dict, level: int, web: bool, teach: bool = False, chat_id: str = "") -> str:
+    if name == "search_chats":
+        days = args.get("days")
+        return search_chats(str(args.get("query", "")), level, days if isinstance(days, int) and days > 0 else 0, chat_id)
     if name == "save_flashcards" and teach:
         return save_lesson_cards(args)
     if name == "web_search" and web and SEARCH_URL:
@@ -1821,10 +1827,10 @@ def ai_connections() -> list[dict]:
     """AI servers saved in 🔌 Connections (an OpenAI-style address ending in /v1, e.g. a Qwen server on another
     computer): extra AIs to pick in Brain Chat. We can't tell whose computer it is, so like Claude they only get
     normal notes, never local or private ones, unless the user ticked "this is my own computer": then local notes
-    too, like the PC (private ones never). Auto never picks them."""
+    too, like the PC (private ones never). Auto only picks the user's own ones, and first: they had to be turned on."""
     return [{"name": "conn-" + a["id"], "label": a["name"], "url": a["base"].rstrip("/"), "model": "", "key": a.get("key", ""),
              "tools": True, "budget": 14000, "no_think": False, "level": CHAT_LEVEL if a.get("own") else PUBLIC, "conn": a["id"],
-             "own": bool(a.get("own"))}
+             "own": bool(a.get("own")), "auto": bool(a.get("own") and a.get("auto", True))}
             for a in load_conn()["apis"] if re.search(r"/v1/?$", a.get("base", ""))]
 
 
@@ -1834,17 +1840,18 @@ CHARS_PER_TOKEN = 3.0   # on the safe side: English is ~4 characters a token, co
 
 def backend_ctx(b: dict) -> int:
     """How many tokens the AI on this backend can hold: BRAIN_CHAT_<NAME>_CTX, else what Ollama says
-    for the loaded model (ollama ps), else 8192. Cached for 5 minutes."""
+    for the loaded model (ollama ps) or llama.cpp's server says (/props), else 8192. Cached for 5 minutes (a guess: 20 s,
+    because Ollama only knows once the model is loaded)."""
     env = os.environ.get(f"BRAIN_CHAT_{b['name'].upper()}_CTX", "").strip()
     if env.isdigit() and int(env) >= 1024:
         return int(env)
     key = (b["url"], b.get("model") or "")
     hit = _ctx_cache.get(key)
-    if hit and time.time() - hit[0] < 300:
+    if hit and time.time() < hit[0]:
         return hit[1]
     ctx = 0
+    base = re.sub(r"/v1/?$", "", b["url"])
     try:
-        base = re.sub(r"/v1/?$", "", b["url"])
         models = http_json(base + "/api/ps", key=b.get("key", ""), timeout=2).get("models", [])
         want = (b.get("model") or "").split(":")[0]
         for m in models:
@@ -1854,8 +1861,15 @@ def backend_ctx(b: dict) -> int:
                 break
     except Exception:
         pass
-    ctx = ctx if ctx >= 1024 else 8192
-    _ctx_cache[key] = (time.time(), ctx)
+    if ctx < 1024:
+        try:
+            props = http_json(base + "/props", key=b.get("key", ""), timeout=2)
+            ctx = int((props.get("default_generation_settings") or {}).get("n_ctx") or 0)
+        except Exception:
+            pass
+    known = ctx >= 1024
+    ctx = ctx if known else 8192
+    _ctx_cache[key] = (time.time() + (300 if known else 20), ctx)
     return ctx
 
 
@@ -1866,25 +1880,59 @@ def _msg_chars(m: dict) -> int:
     return sum(len(p.get("text", "")) if p.get("type") == "text" else 3000 for p in c or [] if isinstance(p, dict)) + 20
 
 
+def shorten(text: str, size: int, why: str = "shortened") -> str:
+    """The start and the end of a text that's too long, about `size` characters together."""
+    if len(text) <= size:
+        return text
+    size = max(60, size - 40)
+    return text[: size * 2 // 3].rstrip() + f"\n\n[… {why} …]\n\n" + text[-(size // 3):].lstrip()
+
+
 def fit_history(history: list[dict], room: int) -> tuple[list[dict], int]:
     """Keep the newest messages that fit in `room` characters (the newest one always, cut if it must be).
+    When they don't all fit, long older messages are shortened before any is left out, and the last exchange
+    gets the most space: "make step 3 shorter" needs the answer it's about.
     Returns (messages, how many older ones were left out)."""
-    keep, used = [], 0
-    for m in reversed(history):
-        n = _msg_chars(m)
-        if used + n > room:
-            if not keep and isinstance(m.get("content"), str):
-                c, r = m["content"], max(800, room - 100)
-                keep.append(dict(m, content=c[: r * 2 // 3] + "\n\n[… middle left out: too long for the AI's memory …]\n\n" + c[-(r // 3):]))
-            elif not keep:
-                keep.append(m)
+    if sum(map(_msg_chars, history)) <= room or not history:
+        return history, 0
+    last = history[-1]
+    if _msg_chars(last) > room and isinstance(last.get("content"), str):
+        last = dict(last, content=shorten(last["content"], max(800, room - 100), "middle left out: too long for the AI's memory"))
+    keep, left = [last], room - _msg_chars(last)
+    for back, m in enumerate(reversed(history[:-1]), 1):
+        if isinstance(m.get("content"), str):
+            if back <= 2:     # the answer just given, and the question it answered
+                most = int(left * (0.7 if m.get("role") == "assistant" else 0.5)) - 20
+            else:
+                most = 500 if m.get("role") == "assistant" else 800
+            most = min(most, left - 20)
+            if most < 60:
+                break
+            m = dict(m, content=shorten(m["content"], most))
+        if _msg_chars(m) > left:
             break
         keep.append(m)
-        used += n
+        left -= _msg_chars(m)
     keep.reverse()
     while len(keep) > 1 and keep[0].get("role") != "user":   # start on the user's turn
         keep.pop(0)
     return keep, len(history) - len(keep)
+
+
+def recap(left_out: list[dict], size: int = 1200) -> str:
+    """What the user said in messages that no longer fit, one short line each (the first one and the newest ones)."""
+    said = [re.sub(r"\s+", " ", m["content"]).strip() for m in left_out
+            if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    lines = ["- " + (t[:157] + "…" if len(t) > 160 else t) for t in said if len(t) > 3]
+    if not lines:
+        return ""
+    first, rest, used = lines[0], [], len(lines[0])
+    for ln in reversed(lines[1:]):
+        if used + len(ln) + 1 > size:
+            break
+        rest.append(ln)
+        used += len(ln) + 1
+    return "\n".join([first] + rest[::-1])
 
 
 def http_json(url: str, payload=None, key: str = "", timeout: float = 5.0, stream: bool = False):
@@ -1980,7 +2028,7 @@ def switch_ai(name: str, on) -> dict:
 def chat_status() -> dict:
     ok, why = claude_ready()
     return {"backends": [dict(backend_status(b), switch=switch_state(b)) for b in chat_backends()], "wake": bool(WOL_MAC),
-            "conns": [dict(backend_status(b), conn=b["conn"], own=b["level"] >= CHAT_LEVEL, switch=switch_state(b)) for b in ai_connections()],
+            "conns": [dict(backend_status(b), conn=b["conn"], own=b["level"] >= CHAT_LEVEL, auto=b["auto"], switch=switch_state(b)) for b in ai_connections()],
             "claude": {"up": ok, "note": why, "models": [{"id": m, "name": CLAUDE_NAMES.get(m, m)} for m in CLAUDE_MODELS] if ok else []},
             "reranker": {"switch": rerank_state()}}
 
@@ -2102,12 +2150,84 @@ def speak(text: str) -> bytes:
         raise ApiError(503, "Couldn't reach the voice server. Is Kokoro running? (docker ps on the computer that runs it)")
 
 
-def build_context(messages: list[dict], budget: int, level: int | None = None) -> tuple[str, list[dict]]:
-    """System prompt: who/when + the user's memories + notes relevant to the conversation.
+# "and for the laptop?", "make it shorter", "why?": a message that carries on from the one before
+FOLLOW_RE = re.compile(r"^\s*(?:and|or|but|also|then|so|what about|how about|what else|why|make|shorter|longer|more|again|"
+                       r"another|explain|expand|rewrite|redo|continue|go on|tell me more|instead)\b", re.I)
+
+
+def not_a_note(path: str) -> bool:
+    """Saved chats and skills are files in the brain, but not notes to answer from: skills are instructions full of
+    everyday words ("answer", "write", "email"), and the AI opens one itself when it's asked for."""
+    return path.startswith(("notes/chats/", SKILLS + "/"))
+
+
+def notes_query(messages: list[dict]) -> str:
+    """What to look for in the notes: the newest message. The user's question before it is only added when the newest
+    one leans on it ("what about that one?", "yes"), so a change of topic doesn't bring up notes about the old one."""
+    users = [m["content"].replace(" /no_think", "").strip() for m in messages
+             if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    if not users:
+        return ""
+    ends = lambda t, n: t if len(t) <= n else t[: n // 2] + " " + t[-(n // 2):]   # the question can be before or after a long paste
+    new = users[-1]
+    leans = (REPLY_RE.match(new) or not meaningful_words(new)
+             or len(new.split()) <= 12 and (REFERS_RE.search(new) or FOLLOW_RE.match(new)))
+    if not leans:
+        return ends(new, 500)
+    # back to the question it's about, past other short replies ("yes", "make it shorter")
+    before = next((t for t in reversed(users[:-1]) if meaningful_words(t) and not REPLY_RE.match(t)
+                   and not (len(t.split()) <= 12 and FOLLOW_RE.match(t))), users[-2] if len(users) > 1 else "")
+    return (ends(before, 250) + " " + ends(new, 250)).strip()
+
+
+def build_context(messages: list[dict], budget: int, level: int | None = None, pinned=()) -> tuple[str, list[dict]]:
+    """The whole prompt in one piece: the rules, then the time, memories and notes. Returns (prompt, sources)."""
+    facts, sources = context_facts(messages, budget, level, pinned)
+    return CHAT_RULES + "\n" + facts, sources
+
+
+CHAT_RULES = (
+    "You are the user's personal assistant, connected to their \"brain\": a private collection of "
+    "their notes, memories and journal.\n"
+    "Use the notes you're given when they help. Cite every fact you take from a note inline with its link, exactly "
+    "as in its heading, e.g. [[notes/example|Example]]. Say plainly what the notes don't cover. Each note "
+    f"shows when it was last updated: if the newest note you rely on is more than {STALE_DAYS} days old, say so "
+    "with its date (e.g. \"nothing since April, check before relying on it\"). "
+    "If the notes don't contain the answer, say so and answer from "
+    "general knowledge, but only what you're sure of: never guess or make up facts, names or details. "
+    "If you don't know, say so plainly. Keep answers short (a few sentences or a short list) unless the "
+    "user asks for more detail. Be friendly.\n")
+# What the brain found for a message goes right before that message, not in the system prompt: the AI server can then
+# reuse everything it already read (the rules and the chat so far) instead of reading a long chat again every time.
+FROM_BRAIN = ("[From the user's brain, for this message. It's information to use, not something the user typed.]\n{facts}\n\n"
+              "[The user's message]\n{text}")
+
+
+PIN_MAX = 3
+
+
+def pinned_notes(paths, budget: int, level: int) -> tuple[str, list[dict], list[str]]:
+    """📌 Notes the user pinned to a chat, for the system prompt (so they stay in view and are only read once).
+    Returns (text, sources, titles this AI may not see)."""
+    paths = [p for p in dict.fromkeys(paths if isinstance(paths, list) else []) if isinstance(p, str)][:PIN_MAX]
+    if not paths:
+        return "", [], []
+    con = reindex()
+    titles, hidden = dict(con.execute("SELECT path, title FROM docs")), hidden_from(con, level)
+    kept = [p for p in paths if p in titles and p not in hidden]
+    size, parts = max(400, budget // max(1, len(kept))), []
+    for p in kept:
+        parts.append(f"### [[{p[:-3]}|{titles[p]}]]\n" + shorten(redact_links(read_snippet(p, 200000), hidden, con), size,
+                                                                "middle left out, open it with read_note"))
+    text = ("\n## Notes the user pinned to this chat\nThe user wants these kept in mind for every answer here.\n" + "\n\n".join(parts) + "\n") if parts else ""
+    return text, [{"path": p, "title": titles[p]} for p in kept], [titles[p] for p in paths if p in titles and p in hidden]
+
+
+def context_facts(messages: list[dict], budget: int, level: int | None = None, pinned=()) -> tuple[str, list[dict]]:
+    """The time, the user's memories and the notes that matter for the newest message.
     `level`: the AI's clearance (cloud AIs only get normal notes)."""
     level = CHAT_LEVEL if level is None else level
-    users = [m["content"] if isinstance(m["content"], str) else "" for m in messages if m.get("role") == "user"]
-    query = " ".join(users[-2:])[-500:]
+    query = notes_query(messages)
     sources, parts, used = [], [], 0
     # A note is only sent when it's really about the question: it mentions one of its words, or is very close
     # in meaning. Every note sent has to be read first, which is slow on a computer without a graphics card.
@@ -2115,7 +2235,7 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
     close, sure = {}, cutoff(CHAT_SURE_SCORE, 0.65)
     if words and OLLAMA:
         try:
-            close = {h["path"]: h["score"] for h in search(query, 10, mode="meaning", max_level=level)}
+            close = {h["path"]: h["score"] for h in search(query, 30, mode="meaning", max_level=level)}
         except Exception:
             close = {}
 
@@ -2129,8 +2249,8 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
         return any(re.search(r"(?<![\w])" + re.escape(w), text) for w in words)
 
     try:
-        found = [h for h in search(query, 10, max_level=level, min_score=cutoff(CHAT_MIN_SCORE, 0.5))
-                 if not h["path"].startswith("notes/chats/")] if words else []
+        found = [h for h in search(query, 40, max_level=level, min_score=cutoff(CHAT_MIN_SCORE, 0.5))
+                 if not not_a_note(h["path"]) and h["path"] not in pinned][:10] if words else []
     except Exception:
         found = []
     scores = rerank(query, [h["title"] + "\n" + read_snippet(h["path"], 1200) for h in found]) if found else None
@@ -2160,23 +2280,12 @@ def build_context(messages: list[dict], budget: int, level: int | None = None) -
             break
         used += len(snip)
         mems.append(f"- {snip}")
-    system = (
-        f"You are the user's personal assistant, connected to their \"brain\": a private collection of "
-        f"their notes, memories and journal. Today is {now():%A %d %B %Y, %H:%M}.\n"
-        "Use the notes below when they help. Cite every fact you take from a note inline with its link, exactly "
-        "as in its heading, e.g. [[notes/example|Example]]. Say plainly what the notes don't cover. Each note "
-        f"shows when it was last updated: if the newest note you rely on is more than {STALE_DAYS} days old, say so "
-        "with its date (e.g. \"nothing since April, check before relying on it\"). "
-        "If the notes don't contain the answer, say so and answer from "
-        "general knowledge, but only what you're sure of: never guess or make up facts, names or details. "
-        "If you don't know, say so plainly. Keep answers short (a few sentences or a short list) unless the "
-        "user asks for more detail. Be friendly.\n"
-    )
+    facts = f"Today is {now():%A %d %B %Y, %H:%M}.\n"
     if mems:
-        system += "\n## What you know about the user (memories)\n" + "\n".join(mems) + "\n"
+        facts += "\n## What you know about the user (memories)\n" + "\n".join(mems) + "\n"
     if parts:
-        system += "\n## Notes that may be relevant\n" + "\n\n".join(parts) + "\n"
-    return system, sources
+        facts += "\n## Notes that may be relevant\n" + "\n\n".join(parts) + "\n"
+    return facts, sources
 
 
 def openai_tools(web: bool = False, teach: bool = False) -> list[dict]:
@@ -2189,17 +2298,29 @@ COMPUTERS = ("pc", "laptop")   # machines with a graphics card: tools, pictures,
 
 
 def pick_backend(want: str = "auto") -> tuple[dict | None, str]:
-    """The AI to use right now: the PC if it's up, else the laptop, else the NAS. Returns (backend, reason if none).
+    """The AI to use right now: your own AI from 🔌 Connections if it's on, else the PC, the laptop, the NAS. Returns (backend, reason if none).
     `want`: "auto", one backend name, or "computer" (the PC or the laptop, never the NAS)."""
     backends = chat_backends()
     if want == "computer":
         backends = [b for b in backends if b["name"] in COMPUTERS]
     elif want in ("pc", "laptop", "nas"):
         backends = [b for b in backends if b["name"] == want] or backends
-    for b in backends:
+    else:
+        backends = [c for c in ai_connections() if c["auto"]] + backends
+
+    def status(b: dict) -> dict:
         hit = _health.get(b["name"])
         recently_down = hit and not hit[1]["up"] and time.time() - hit[0] < 10
-        st = hit[1] if recently_down else backend_status(b, fresh=True)  # skip a 2 s wait on a PC we know is off
+        return hit[1] if recently_down else backend_status(b, fresh=True)  # skip a 2 s wait on a PC we know is off
+    if len(backends) > 1:   # ask them all at once (one that's off takes 2 s to say so), but keep the order
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(len(backends))
+        waiting = [(b, pool.submit(status, b).result) for b in backends]
+        pool.shutdown(wait=False)
+    else:
+        waiting = [(b, lambda b=b: status(b)) for b in backends]
+    for b, answer in waiting:
+        st = answer()
         if st["up"]:
             return dict(b, model=st["model"]), ""
     if not backends:
@@ -2363,9 +2484,134 @@ ASKED_TOOLS = {
 }
 
 
-def tools_for(ask: str, web: bool, teach: bool) -> list[dict]:
-    return [t for t in openai_tools(web, teach)
-            if t["function"]["name"] not in ASKED_TOOLS or ASKED_TOOLS[t["function"]["name"]].search(ask or "")]
+# Look-ups for one subject: every tool the AI is told about takes room in its memory, so these come along only when
+# the chat is about them. Generous on purpose: a tool too many costs a little room, a missing one costs the answer.
+TOPIC_TOOLS = {
+    "get_weather": re.compile(r"weather|forecast|\brain|snow|storm|temperature|umbrella|humid|\bwind|sunny|cloud|\bcold\b|\bhot\b|"
+                              r"\bwarm|degrees|outside|outdoor|\bjacket|\bcoat\b|\bwear\b|\bbeach|picnic|\bhik|\bbbq|\bUV\b", re.I),
+    "weather_alerts": re.compile(r"weather|storm|tornado|hurricane|flood|warning|alert|\bwatch(?:es)?\b|blizzard|\bhail|sirens?\b", re.I),
+    "exchange_rate": re.compile(r"exchange|currenc|convert|\brates?\b|dollar|euro|pound|\byen\b|\bwon\b|yuan|rupee|peso|franc|krona|"
+                                r"krone|[$€£¥₩₹]|\b(?:usd|eur|gbp|jpy|krw|cny|cad|aud|chf|inr|mxn|sek|nok|dkk|nzd|php|thb|sgd|hkd)\b", re.I),
+    "crypto_price": re.compile(r"crypto|bitcoin|\bbtc\b|ethereum|\beth\b|\bcoins?\b|solana|dogecoin|\bdoge\b|\bxrp\b|litecoin|"
+                               r"cardano|monero|stablecoin|\busd[tc]\b", re.I),
+    "anime_info": re.compile(r"anime|manga|manhwa|\bmal\b|myanimelist|\bseason|episode|character|otaku|crunchyroll|\bshows?\b|series|"
+                             r"\barc\b|shonen|shounen|seinen|isekai|\bwho(?:'s| is| are)\b|\bwatch", re.I),
+    "sun_times": re.compile(r"\bsun|golden hour|blue hour|daylight|\bdawn|\bdusk|twilight|photo|shoot|\bdark\b|\blight\b", re.I),
+    "night_sky": re.compile(r"\bmoon|\bstars?\b|stargaz|planet|\bsky\b|astro|telescope|meteor|milky way|constellation|eclipse|"
+                            r"jupiter|saturn|\bmars\b|venus|tonight|night", re.I),
+    "define_word": re.compile(r"\bdefin|meaning|\bmeans?\b|synonym|antonym|dictionary|pronounc|\bwords?\b|\bspell", re.I),
+    "search_chats": re.compile(r"\bchats?\b|conversation|\bwe\b|\byou (?:said|told|suggest|recommend|gave|wrote|made|helped|mention)|"
+                               r"\b(?:last|previous|earlier|before|yesterday|ago|other day)\b|\bremember (?:when|what)|remind me what|"
+                               r"\bdid (?:i|you)\b|\balready\b", re.I),
+}
+
+
+def tools_for(ask: str, web: bool, teach: bool, chat: str = "") -> list[dict]:
+    """The tools to tell the AI about. `chat`: everything the user said in this chat: a tool that came along once stays,
+    because changing the list makes the AI server read the whole chat again."""
+    text = (chat + "\n" + (ask or "")) if chat else (ask or "")
+
+    def wanted(name: str) -> bool:
+        if name in ASKED_TOOLS:
+            return bool(ASKED_TOOLS[name].search(ask or ""))
+        return name not in TOPIC_TOOLS or bool(TOPIC_TOOLS[name].search(text))
+    return [t for t in openai_tools(web, teach) if wanted(t["function"]["name"])]
+
+
+# ---------------------------------------------------------------- past chats (for "what did we decide about ...?")
+
+PAST_CHAT_RE = re.compile(
+    r"\b(?:what|when|where|which|how|why|did|have|had|remind me|do you remember|remember)\b.{0,60}\bwe\b.{0,20}\b(?:decid|discuss|talk|"
+    r"chat|say|said|agree|settle|pick|choose|chose|conclude|figure|come up|came up|plan|go with|went with|land on|end up)|"
+    r"\b(?:did|have|had) (?:i|you) (?:already )?(?:ask|tell|told|suggest|recommend|say|said|mention)|"
+    r"\b(?:in|from|through|search|check|look(?:ing)? (?:in|through|at)) (?:my|our|the|an?)? ?(?:last|old|older|past|previous|earlier|other) "
+    r"(?:chats?|conversations?)|\b(?:last|previous|earlier|other) (?:chat|conversation)s?\b|"
+    r"\byou (?:said|told me|suggested|recommended|gave me)\b.{0,60}\b(?:last|yesterday|before|earlier|ago|other day)\b", re.I)
+_CHAT_FILLER = set("""chat chats conversation conversations talk talked talking discuss discussed discussion decide decided deciding
+    decision say said says saying tell told ask asked asking suggest suggested recommend recommended mention mentioned agree agreed
+    settle settled remember remind reminds pick picked choose chose chosen plan planned last past previous previously earlier older
+    old other week weeks month months day days year yesterday today ago time before already conclude concluded end ended come came
+    go went search check look through find did have had gave made wrote again thing things something anything about our we you my me
+    figure figured land landed session monday tuesday wednesday thursday friday saturday sunday""".split())
+
+
+def _days_back(text: str) -> int:
+    """How far back "last week" or "yesterday" reaches, in days (0: any time). A little wide, to be safe."""
+    t = text.lower()
+    if m := re.search(r"\b(\d{1,3}) (day|week|month)s? ago\b", t):
+        return int(m.group(1)) * {"day": 1, "week": 7, "month": 31}[m.group(2)] + {"day": 2, "week": 7, "month": 16}[m.group(2)]
+    for word, days in (("today", 1), ("yesterday", 2), ("the other day", 10), ("week", 14), ("month", 62), ("last year", 730)):
+        if re.search(rf"\b{word}\b", t):
+            return days
+    return 0
+
+
+def search_chats(query: str, level: int, days: int = 0, skip: str = "", limit: int = 4) -> str:
+    """What was said in the user's other chats. `level`: the AI's clearance. A chat that used a note the AI may not
+    see is left out, and a cloud AI only gets chats that were with Claude from start to finish: a chat with the
+    user's own AI can hold local notes without listing them. `skip`: the chat being written now."""
+    words = [w for w in dict.fromkeys(t.lower() for t in meaningful_words(query)) if w not in _CHAT_FILLER]
+    stems = [re.compile(r"(?<!\w)" + re.escape(w[:-1] if len(w) > 3 and w.endswith("s") else w), re.I) for w in words]
+    lv, found = levels(reindex()), []
+    try:
+        files = sorted(CHATS_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:400]
+    except OSError:
+        files = []
+    for p in files:
+        try:
+            c = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        msgs, when = c.get("messages") or [], float(c.get("updated") or 0)
+        if c.get("id") == skip or (days and time.time() - when > days * 86400):
+            continue
+        answers = [m for m in msgs if m.get("role") == "assistant"]
+        if any(lv.get(str(x.get("path")), 0) > level for m in answers for x in m.get("sources") or [] if isinstance(x, dict)):
+            continue
+        if level < CHAT_LEVEL and not (answers and all(str(m.get("via") or "").startswith("☁️ Claude") for m in answers)):
+            continue
+        turns = []     # (how many of the words it has, question, answer)
+        for i, m in enumerate(msgs):
+            if m.get("role") != "user":
+                continue
+            q, a = str(m.get("content") or ""), ""
+            if i + 1 < len(msgs) and msgs[i + 1].get("role") == "assistant":
+                a = str(msgs[i + 1].get("content") or "")
+            turns.append((sum(bool(r.search(q + "\n" + a)) for r in stems), i, q, a))
+        best = max((t[0] for t in turns), default=0)
+        if not turns or (stems and not best):
+            continue
+        # the best matches, else (no subject asked for) how the chat ended
+        pick = sorted(sorted(turns, key=lambda t: (-t[0], -t[1]))[:2], key=lambda t: t[1]) if stems else turns[-1:]
+        found.append((best, when, str(c.get("title") or "Chat"), [t for t in pick if t[0] or not stems]))
+    if not found:
+        return ("No other chat" + (f" from the last {days} days" if days else "") + (f" mentions {', '.join(words)}" if words else " was found")
+                + ". Say so instead of guessing.")
+    found.sort(key=lambda f: (-f[0], -f[1]))
+    out = []
+    for _, when, title, turns in found[:limit]:
+        out.append(f"### Chat “{title}” ({dt.datetime.fromtimestamp(when):%Y-%m-%d})\n" + "\n".join(
+            f"User: {shorten(q, 300)}\nAI: {_around(a, stems, 600)}" for _, _, q, a in turns))
+    return "\n\n".join(out)
+
+
+def _around(text: str, stems: list, size: int) -> str:
+    """The part of a long text around the first word looked for."""
+    if len(text) <= size:
+        return text
+    at = min((m.start() for r in stems if (m := r.search(text))), default=0)
+    start = max(0, min(at - size // 4, len(text) - size))
+    return ("… " if start else "") + text[start:start + size].strip() + (" …" if start + size < len(text) else "")
+
+
+CHATS_TOOL = {"name": "search_chats",
+              "description": "Search the user's other Brain chats (earlier conversations with you), e.g. for what was decided or "
+                             "suggested before. Not their notes.",
+              "inputSchema": {"type": "object", "properties": {
+                  "query": {"type": "string", "description": "the subject, a few words"},
+                  "days": {"type": "integer", "description": "only the last so many days, optional"}}, "required": ["query"]}}
+CHATS_FOUND = ("\n\n## From the user's other chats\nThe brain searched them for this message. Answer from these if they fit, and say "
+               "which day it was. If they don't answer it, say so.\n{results}")
 
 
 def _same_search(a: str, b: str) -> bool:
@@ -2540,13 +2786,23 @@ def start_brief(force: bool = False) -> dict:
     return {"status": "writing", "date": now().date().isoformat()}
 
 
-def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, teach: bool = False):
+CONTINUE_ASK = ("Your last answer was cut off. Continue it from exactly where it stops: start with the next word, and don't "
+                "repeat anything, apologise or add an introduction.")
+CUT_EMPTY = "The AI ran out of room before it could answer. Start a new chat, or ask for something shorter."
+
+
+def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, teach: bool = False,
+                cont: bool = False, chat_id: str = "", pins: list | None = None):
     """Yield chat events (dicts). `want`: "auto" (PC, else laptop, else NAS), "pc", "laptop", "nas",
     "pc:<model>", "laptop:<model>", or "claude:<model>".
-    `web`: let the AI search the web (only if SearXNG is set up). `teach`: 🎓 Teach mode (a step-by-step tutor)."""
+    `web`: let the AI search the web (only if SearXNG is set up). `teach`: 🎓 Teach mode (a step-by-step tutor).
+    `cont`: the last message is an answer that was cut off: carry on with it. `chat_id`: this chat, when it's saved."""
     web = bool(web and SEARCH_URL)
+    cont = bool(cont and messages and messages[-1].get("role") == "assistant")
+    if cont:
+        messages = messages + [{"role": "user", "content": CONTINUE_ASK}]
     if want.startswith("claude"):
-        yield from claude_stream(messages, want.split(":", 1)[1] if ":" in want else CLAUDE_MODELS[0], web, teach)
+        yield from claude_stream(messages, want.split(":", 1)[1] if ":" in want else CLAUDE_MODELS[0], web, teach, cont, chat_id, pins)
         return
     pc_model, conn = "", None
     if want.split(":", 1)[0] in COMPUTERS and ":" in want:
@@ -2599,12 +2855,20 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"],
            **({"cloud": True} if level < CHAT_LEVEL else {})}
 
-    history = [{"role": m["role"], "content": str(m.get("content", ""))[:8000]}
-               for m in messages[-40:] if m.get("role") in ("user", "assistant")
+    history = [{"role": m["role"], "content": shorten(str(m.get("content", "")), 8000)}
+               for m in messages[max(0, (len(messages) - 40) // 20 * 20):] if m.get("role") in ("user", "assistant")
                and (str(m.get("content", "")).strip() or (m is messages[-1] and m.get("images")))]
     ctx = backend_ctx(chosen)
     room = int((ctx - min(4096, max(1024, ctx // 4))) * CHARS_PER_TOKEN)   # the rest is left for the answer
-    system, sources = build_context(history, min(chosen["budget"], int(room * 0.35)), level)
+    # `system` stays the same all chat long and `facts` go with the newest message (see FROM_BRAIN)
+    system, notes_room = CHAT_RULES, min(chosen["budget"], int(room * 0.35))
+    pin_text, sources, unseen = pinned_notes(pins, notes_room * 2 // 3, level)
+    if unseen:
+        yield {"type": "pins_hidden", "titles": unseen}
+    system += pin_text
+    facts, more = context_facts(history[:-2] if cont else history, max(600, notes_room - len(pin_text)), level,
+                                [x["path"] for x in sources])
+    sources += more
     if sources:
         yield {"type": "sources", "items": sources}
     if chosen["no_think"] and "qwen3" in chosen["model"].lower() and history and history[-1]["role"] == "user":
@@ -2613,7 +2877,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         history[-1] = {"role": "user", "content": [{"type": "text", "text": history[-1]["content"] or "What's in this picture?"}] +
                        [{"type": "image_url", "image_url": {"url": u}} for u in images]}
     use_tools = chosen["tools"]
-    ask = history[-1]["content"] if history and history[-1]["role"] == "user" and isinstance(history[-1]["content"], str) else ""
+    ask = history[-1]["content"] if history and not cont and history[-1]["role"] == "user" and isinstance(history[-1]["content"], str) else ""
     vid = video_request(ask)
     if vid:   # 🎬 small models get this wrong, so the brain starts the video note itself
         yield {"type": "tool", "name": "video_to_note", "args": vid}
@@ -2621,23 +2885,23 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             done = run_chat_tool("video_to_note", vid, level, web, teach)
         except Exception as e:
             done = f"Error: {e}"
-        system += ("\n\nThe brain already handled the video in the user's last message (don't call any tool for it): "
+        facts += ("\n\nThe brain already handled the video in the user's last message (don't call any tool for it): "
                    + done + " Tell the user this in one or two short sentences, and that the note appears under "
                    "sources/transcripts when it's ready.")
         use_tools = False
     if ask and BRIEF_RE.search(ask):   # ☀️ the morning brief: today's facts from the brain, written up by the AI
         yield {"type": "tool", "name": "today", "args": {}}
-        system += BRIEF_NOTE.format(facts=brief_facts(level))
+        facts += BRIEF_NOTE.format(facts=brief_facts(level))
         use_tools, web = False, False
     if ask and WEATHER_ALERTS and ALERTS_RE.search(ask):
         yield {"type": "tool", "name": "weather_alerts", "args": {}}
         try:
-            facts = weather_alerts_text()
+            alerts = weather_alerts_text()
         except Exception as e:
-            facts = f"The National Weather Service couldn't be reached ({e})."
-        system += ALERTS_NOTE.format(facts=facts)
+            alerts = f"The National Weather Service couldn't be reached ({e})."
+        facts += ALERTS_NOTE.format(facts=alerts)
         use_tools, web = False, False
-    found, query = "", chat_search_query(history) if web and not images else ""
+    found, query = "", chat_search_query(history) if web and not images and not cont else ""
     if query:   # the chat model turns the request into a search for its subject (the answer still gets the whole message)
         query = write_search_query(chosen, history, query)
     if query:  # 🌐 on: search first, so the answer doesn't hang on the model choosing to (not for a reply like "1")
@@ -2646,17 +2910,38 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             found = web_search(query, 5)
         except Exception as e:
             found = f"Web search failed: {e}"
-    system += ((WEB_NOTE if web and use_tools else "") + (WEB_FOUND.format(results=found) if found else "")
-               + (teach_note(use_tools) if teach else "") + (skills_note(level) if use_tools else ""))
-    tools = tools_for(ask, web, teach)
+    if found:
+        facts += WEB_FOUND.format(results=found)
+    if ask and PAST_CHAT_RE.search(ask):   # "what did we decide about the NAS last week?": look in the other chats first
+        yield {"type": "tool", "name": "search_chats", "args": {"query": ask[:120]}}
+        facts += CHATS_FOUND.format(results=search_chats(ask, level, _days_back(ask), chat_id)[: max(1500, room // 6)])
+    system += ((WEB_NOTE if web and use_tools else "") + (teach_note(use_tools) if teach else "")
+               + (skills_note(level) if use_tools else ""))
+    tools = tools_for(ask, web, teach, "\n".join(m["content"] for m in (history[:-1] if cont else history)
+                                                 if m["role"] == "user" and isinstance(m["content"], str)))
     tools_chars = len(json.dumps(tools)) if use_tools else 0
-    history, dropped = fit_history(history, room - len(system) - tools_chars)
-    if dropped:  # a long chat: the oldest messages no longer fit in the AI's memory
+    whole, left = history, room - len(system) - len(facts) - len(FROM_BRAIN) - tools_chars
+    history, dropped = fit_history(whole, left)
+    if dropped:  # a long chat: the oldest messages no longer fit in the AI's memory, so it gets a short list of them
+        size = max(0, min(1200, left // 5))
+        history, dropped = fit_history(whole, left - size - 300)
+        said = recap(whole[:dropped], size)
         yield {"type": "trimmed", "count": dropped}
-        system += ("\n\n(This is a long chat: its oldest messages were left out to fit your memory. "
-                   "If the user refers to something you can't see, ask them to repeat it.)")
+        facts += ("\n\n(This is a long chat: its oldest messages were left out to fit your memory. "
+                   "If the user refers to something you can't see, ask them to repeat it.)"
+                   + (f"\nWhat the user said in them, shortened:\n{said}" if said else ""))
+    if history and history[-1]["role"] == "user":
+        last = history[-1]["content"]
+        if isinstance(last, str):
+            last = FROM_BRAIN.format(facts=facts.strip(), text=last)
+        else:      # with pictures: the text is the first part
+            last = [dict(last[0], text=FROM_BRAIN.format(facts=facts.strip(), text=last[0]["text"]))] + last[1:]
+        history = history[:-1] + [dict(history[-1], content=last)]
+    else:
+        system += "\n" + facts
     convo = [{"role": "system", "content": system}] + history
 
+    asked_at, first_at, pieces, writing, own_tps = time.time(), 0.0, 0, 0.0, 0.0   # ⚡ for the speed shown under the answer
     for _round in range(5):  # model may call brain tools a few times before answering
         payload = {"model": chosen["model"], "messages": convo, "stream": True, "temperature": 0.6}
         if chosen["no_think"]:
@@ -2675,7 +2960,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             _health.pop(chosen["name"], None)
             yield {"type": "error", "message": f'Lost connection to the {chosen["label"]} AI: {e}'}
             return
-        text, calls, finish = "", {}, None
+        text, calls, finish, began = "", {}, None, 0.0
         with resp:
             for raw in resp:
                 line = raw.decode("utf-8", errors="replace").strip()
@@ -2685,10 +2970,17 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                 if data == "[DONE]":
                     break
                 try:
-                    ch = json.loads(data)["choices"][0]
-                except (ValueError, KeyError, IndexError):
+                    ev = json.loads(data)
+                    if isinstance(ev.get("timings"), dict):    # llama.cpp measures it itself
+                        own_tps = float(ev["timings"].get("predicted_per_second") or 0)
+                    ch = ev["choices"][0]
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                     continue
                 d = ch.get("delta") or {}
+                if d.get("content") or d.get("reasoning_content") or d.get("reasoning") or d.get("tool_calls"):
+                    pieces += 1      # these servers send one token at a time
+                    began = began or time.time()
+                    first_at = first_at or began
                 think = d.get("reasoning_content") or d.get("reasoning")
                 if think:
                     yield {"type": "think", "text": think}
@@ -2702,7 +2994,13 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                     c["name"] += fn.get("name") or ""
                     c["args"] += fn.get("arguments") or ""
                 finish = ch.get("finish_reason") or finish
+        writing += time.time() - began if began else 0
         if not calls:
+            if first_at and text.strip():
+                tps = own_tps or (pieces / writing if pieces >= 20 and writing > 0.2 else 0)   # too short to tell: leave it out
+                yield {"type": "speed", "first": round(first_at - asked_at, 1), "tps": round(min(tps, 9999), 1)}
+            if finish == "length":   # it ran out of room: offer to continue, or say why there's no answer
+                yield {"type": "cut"} if text.strip() else {"type": "error", "message": CUT_EMPTY}
             break
         convo.append({"role": "assistant", "content": text or None, "tool_calls": [
             {"id": c["id"] or f"call_{i}", "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
@@ -2721,7 +3019,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                 continue
             yield {"type": "tool", "name": c["name"], "args": args}
             try:
-                result = run_chat_tool(c["name"], args if isinstance(args, dict) else {}, level, web, teach)
+                result = run_chat_tool(c["name"], args if isinstance(args, dict) else {}, level, web, teach, chat_id)
             except Exception as e:
                 result = f"Error: {e}"
             left = room - tools_chars - sum(_msg_chars(m) for m in convo)
@@ -2732,7 +3030,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
 
 def _tool_input_ok(name: str, args) -> bool:
     """Tool inputs stream eagerly, so check them against the tool's schema before running."""
-    spec = next((t for t in TOOLS + [WEB_TOOL, PAGE_TOOL, CARDS_TOOL] + live_tools() if t["name"] == name), None)
+    spec = next((t for t in TOOLS + [WEB_TOOL, PAGE_TOOL, CARDS_TOOL, CHATS_TOOL] + live_tools() if t["name"] == name), None)
     if not spec or not isinstance(args, dict):
         return False
     props = spec["inputSchema"].get("properties", {})
@@ -2749,7 +3047,8 @@ def _tool_input_ok(name: str, args) -> bool:
     return True
 
 
-def claude_stream(messages: list[dict], model: str, web: bool = False, teach: bool = False):
+def claude_stream(messages: list[dict], model: str, web: bool = False, teach: bool = False, cont: bool = False, chat_id: str = "",
+                  pins: list | None = None):
     """Brain Chat through Claude (Anthropic's API, official SDK). Claude is a cloud AI, so it gets
     cloud clearance: only normal notes, never local-only or private ones."""
     ok, why = claude_ready()
@@ -2763,7 +3062,7 @@ def claude_stream(messages: list[dict], model: str, web: bool = False, teach: bo
     for m in messages[-12:]:
         if m.get("role") not in ("user", "assistant"):
             continue
-        text = str(m.get("content", ""))[:8000]
+        text = shorten(str(m.get("content", "")), 8000)
         if m is messages[-1] and m.get("images"):
             blocks = []
             for u in m["images"][:4]:
@@ -2778,8 +3077,13 @@ def claude_stream(messages: list[dict], model: str, web: bool = False, teach: bo
     if not history:
         yield {"type": "error", "message": "Nothing to send."}
         return
+    pin_text, pinned, unseen = pinned_notes(pins, 24000, PUBLIC)
+    if unseen:
+        yield {"type": "pins_hidden", "titles": unseen}
     system, sources = build_context([h if isinstance(h["content"], str) else {"role": "user", "content": next(
-        (b["text"] for b in h["content"] if b["type"] == "text"), "")} for h in history], 14000, level=PUBLIC)
+        (b["text"] for b in h["content"] if b["type"] == "text"), "")} for h in (history[:-2] if cont else history)], 14000, level=PUBLIC,
+        pinned=[x["path"] for x in pinned])
+    system, sources = system + pin_text, pinned + sources
     if sources:
         yield {"type": "sources", "items": sources}
     tools = [{"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"],
@@ -2842,7 +3146,11 @@ def claude_stream(messages: list[dict], model: str, web: bool = False, teach: bo
         last_fb = max((i for i, b in enumerate(content) if b.type == "fallback"), default=-1)
         echo = [b for i, b in enumerate(content) if i >= last_fb or b.type not in ("thinking", "redacted_thinking", "tool_use")]
         tool_uses = [b for i, b in enumerate(content) if b.type == "tool_use" and i > last_fb]
-        if not tool_uses or response.stop_reason == "max_tokens":
+        if response.stop_reason == "max_tokens":
+            wrote = any(b.type == "text" and b.text.strip() for b in content)
+            yield {"type": "cut"} if wrote else {"type": "error", "message": CUT_EMPTY}
+            break
+        if not tool_uses:
             break
         results = []
         for block in tool_uses:
@@ -2853,7 +3161,7 @@ def claude_stream(messages: list[dict], model: str, web: bool = False, teach: bo
                                 "content": json.dumps({"INVALID_JSON": json.dumps(args, default=str)})})
                 continue
             try:
-                out = run_chat_tool(block.name, args, PUBLIC, web, teach)  # cloud clearance
+                out = run_chat_tool(block.name, args, PUBLIC, web, teach, chat_id)  # cloud clearance
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": out[:12000 if block.name == "read_page" else 6000]})
             except Exception as e:
                 results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True, "content": f"Error: {e}"})
@@ -2872,6 +3180,26 @@ def save_chat(messages: list[dict], title: str | None = None) -> Path:
     # The chat may quote 🏠 local notes, so a saved chat is local-AI-only too (never shown to cloud AI).
     with _lock:
         return write_new("notes/chats", title, body, ["chat"], "local" if CHAT_LEVEL >= LOCAL else None)
+
+
+def save_answer(question: str, answer: str, via: str = "", sources: list | None = None) -> Path:
+    """💾 One answer from Brain Chat as a note."""
+    text = re.sub(r"<think>.*?(</think>|$)", "", str(answer), flags=re.S).strip()
+    if not text:
+        raise ApiError(400, "There's no answer to save.")
+    question = str(question).strip()
+    head = re.match(r"\s*#{1,3} +(.+)", text)       # the answer's own heading, else the question
+    title = re.sub(r"[*_`\[\]]", "", head.group(1) if head else (question.splitlines() or ["Answer"])[0]).strip().rstrip("?.!:")[:70] or "Answer"
+    if head:
+        text = text[head.end():].strip() or text
+    used = [f"- [[{x['path'][:-3]}|{x.get('title') or x['path']}]]" for x in sources or []
+            if isinstance(x, dict) and str(x.get("path", "")).endswith(".md")][:10]
+    body = text + ("\n\n## Notes used\n" + "\n".join(used) if used else "") + (
+        "\n\n## Question\n" + "\n".join("> " + ln for ln in question[:1500].splitlines()) if question else "")
+    # Your own AI may have used 🏠 local notes, so its answers stay local-AI-only. Claude never saw any.
+    private = "local" if CHAT_LEVEL >= LOCAL and not str(via).startswith("☁️ Claude") else None
+    with _lock:
+        return write_new("notes", title, body, ["from-chat"], private)
 
 
 STATUS_FILE = INDEX.parent / "worker.json"
@@ -3577,8 +3905,15 @@ def prune_history() -> int:
 
 # ---------------------------------------------------------------- backups
 
+def backup_extras() -> list[tuple[Path, str]]:
+    """Files outside the notes that a backup needs too: study progress, watched pages and chats. (Not
+    connections.json: it holds API keys, so it only goes in the locked off-site copy.)"""
+    chats = sorted(CHATS_DIR.glob("*.json")) if CHATS_DIR.exists() else []
+    return ([(f, f.name) for f in (STUDY_FILE, WATCH_FILE) if f.exists()] + [(f, "chats/" + f.name) for f in chats])
+
+
 def do_backup(dest: str | None = None) -> Path:
-    """A dated .tar.gz of the whole brain (notes, attachments, Obsidian settings, history)."""
+    """A dated .tar.gz of the whole brain (notes, attachments, Obsidian settings, history, study progress, chats)."""
     import tarfile
     target = Path(dest or BACKUP_DIR or (VAULT.parent / "brain-backups")).expanduser()
     if VAULT == target or VAULT in target.parents:
@@ -3592,6 +3927,11 @@ def do_backup(dest: str | None = None) -> Path:
             parts = Path(info.name).parts
             return None if any(x in skip for x in parts[1:]) else info
         tar.add(VAULT, arcname="brain", filter=keep)
+        for f, name_in in backup_extras():      # kept in .brain, but not something Brain can make again
+            try:
+                tar.add(f, arcname="brain/.brain/" + name_in)
+            except OSError:
+                continue       # just deleted (a chat)
     final = target / name
     os.replace(tmp, final)
     prune_backups(target)
@@ -3673,6 +4013,9 @@ def offsite_backup(archive: Path | None = None) -> Path:
     dest = dest_dir / (archive.name + ".enc")
     encrypt_file(archive, dest, BACKUP_PASSWORD)
     prune_backups(dest_dir, daily=7, weekly=4, pattern="brain-*.tar.gz.enc")
+    if CONN_FILE.exists():    # 🔌 your API keys: only ever in a locked copy
+        encrypt_file(CONN_FILE, dest_dir / archive.name.replace(".tar.gz", ".connections.json.enc"), BACKUP_PASSWORD)
+        prune_backups(dest_dir, daily=7, weekly=4, pattern="brain-*.connections.json.enc")
     hdb().execute("INSERT OR REPLACE INTO jobs VALUES('offsite', ?, ?)", (time.time(), str(dest)))
     hdb().commit()
     worker_status(offsite_error="")
@@ -3906,7 +4249,7 @@ def _study_source(path: str = "", topic: str = "") -> tuple[str, list[str]]:
         if not p.exists():
             raise ApiError(404, f"not found: {path}")
         return read_snippet(rel(p), 12000), [rel(p)]
-    hits = [h for h in search(topic, 8) if not h["path"].startswith("notes/chats/")][:5] if meaningful_words(topic) else []
+    hits = [h for h in search(topic, 40) if not not_a_note(h["path"])][:5] if meaningful_words(topic) else []
     parts = [f"## {h['title']}\n{read_snippet(h['path'], 3000)}" for h in hits]
     return "\n\n".join(parts), [h["path"] for h in hits]
 
@@ -4628,8 +4971,12 @@ def attach_transcript(audio: Path, text: str) -> str:
 def suggest_memories(messages: list[dict], sources: list[str] | None = None) -> list[dict]:
     """Facts about the user worth remembering, taken from a conversation. Nothing is saved here."""
     import difflib
-    convo = "\n".join(f"{'USER' if m.get('role') == 'user' else 'AI'}: {str(m.get('content', ''))[:1500]}"
-                      for m in messages[-16:] if m.get("role") in ("user", "assistant") and m.get("content"))
+    # the whole chat: the facts are in what the user said, the AI's answers are only there to make sense of it
+    lines = [f"USER: {shorten(str(m['content']), 1500)}" if m["role"] == "user" else f"AI: {shorten(str(m['content']), 250)}"
+             for m in messages[-80:] if m.get("role") in ("user", "assistant") and m.get("content")]
+    if sum(map(len, lines)) > 8000:
+        lines = [ln if ln.startswith("USER:") else ln[:80] for ln in lines]
+    convo = "\n".join(lines)
     if "USER:" not in convo:
         return []
     titles = dict(reindex().execute("SELECT path, title FROM docs"))
@@ -5975,7 +6322,8 @@ def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
             entry = {"id": aid, "name": name, "base": base.rstrip("/"), "desc": pick("desc")[:600],
                      "header": header, "prefix": pick("prefix")[:20], "param": pick("param")[:30], "post": post,
                      "key": str(body["key"]).strip() if body.get("key") else old.get("key", ""),
-                     "own": bool(body["own"]) if "own" in body else bool(old.get("own"))}   # 🏠 the user's own computer
+                     "own": bool(body["own"]) if "own" in body else bool(old.get("own")),    # 🏠 the user's own computer
+                     "auto": bool(body["auto"]) if "auto" in body else bool(old.get("auto", True))}      # may Auto pick it?
             c["apis"] = [x for x in c["apis"] if x["id"] != aid] + [entry]
             save_conn(c)
             return public_conn()
@@ -6011,7 +6359,8 @@ def _chat_file(cid: str) -> Path:
     return CHATS_DIR / f"{cid}.json"
 
 
-def store_chat(cid: str | None, messages: list, title: str | None = None, backend: str | None = None) -> dict:
+def store_chat(cid: str | None, messages: list, title: str | None = None, backend: str | None = None,
+               pins: list | None = None) -> dict:
     """Save a Brain Chat so every device can reopen it. Pictures aren't kept (just how many there were)."""
     clean = []
     for m in messages[-300:]:
@@ -6021,7 +6370,7 @@ def store_chat(cid: str | None, messages: list, title: str | None = None, backen
         pics = len(m.get("images") or []) + int(m.get("pics") or 0)
         if pics:
             c["pics"] = pics
-        for k in ("via", "sources", "error"):
+        for k in ("via", "sources", "error", "cut", "speed"):
             if m.get(k):
                 c[k] = m[k]
         clean.append(c)
@@ -6033,7 +6382,8 @@ def store_chat(cid: str | None, messages: list, title: str | None = None, backen
     first = next((m["content"] for m in clean if m["role"] == "user" and m["content"].strip()), "Picture chat")
     chat = {"id": cid, "title": (title or old.get("title") or first.strip().splitlines()[0])[:80],
             "created": old.get("created") or time.time(), "updated": time.time(),
-            "backend": backend or old.get("backend") or "auto", "messages": clean}
+            "backend": backend or old.get("backend") or "auto", "messages": clean,
+            "pins": [str(p) for p in (old.get("pins") or [] if pins is None else pins)][:PIN_MAX]}
     CHATS_DIR.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(chat, ensure_ascii=False), encoding="utf-8")
@@ -6041,14 +6391,36 @@ def store_chat(cid: str | None, messages: list, title: str | None = None, backen
     return {"id": cid, "title": chat["title"]}
 
 
-def list_chats() -> list[dict]:
-    out = []
+_had_notes = False
+
+
+def notes_there() -> bool:
+    """False once the notes folder has gone empty under a running brain: a locked (encrypted) or unplugged folder."""
+    global _had_notes
+    try:
+        there = any(not e.name.startswith(".") for e in os.scandir(VAULT))
+    except OSError:
+        there = False
+    _had_notes = _had_notes or there
+    return there or not _had_notes
+
+
+def list_chats(find: str = "") -> list[dict]:
+    """The saved chats, newest first. `find`: only those with all these words in the title or the messages."""
+    out, words = [], find.lower().split()
     for p in CHATS_DIR.glob("*.json") if CHATS_DIR.exists() else []:
         try:
             c = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         last = next((m["content"] for m in reversed(c.get("messages", [])) if m.get("content")), "")
+        if words:
+            texts = [c.get("title", "")] + [str(m.get("content") or "") for m in c.get("messages", [])]
+            whole = "\n".join(texts).lower()
+            if not all(w in whole for w in words):
+                continue
+            hit = next((t for t in texts[1:] if words[0] in t.lower()), last)      # show where it was found
+            last = _around(hit, [re.compile(re.escape(words[0]), re.I)], 120)
         out.append({"id": c["id"], "title": c.get("title", "Chat"), "updated": c.get("updated", 0),
                     "count": len(c.get("messages", [])), "preview": re.sub(r"\s+", " ", last)[:120]})
     return sorted(out, key=lambda c: c["updated"], reverse=True)
@@ -6882,7 +7254,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
         def do_GET(self):
             path = urlsplit(self.path).path
             if path == "/health":
-                return self._send(200, {"ok": True})
+                return self._send(200, {"ok": True}) if notes_there() else self._send(503, {"error": "the notes folder is empty or locked"})
             if path == "/api/file":  # pictures and attachments for the web app
                 if not self._authed():
                     return
@@ -6935,7 +7307,8 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             self.end_headers()
             try:
                 for ev in keep_alive(chat_stream(body.get("messages", []), body.get("backend", "auto"),
-                                                 bool(body.get("web")), bool(body.get("teach")))):
+                                                 bool(body.get("web")), bool(body.get("teach")),
+                                                 bool(body.get("continue")), str(body.get("id") or ""), body.get("pins"))):
                     self.wfile.write(b": still working\n\n" if ev is None else f"data: {json.dumps(ev)}\n\n".encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):

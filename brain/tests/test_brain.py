@@ -33,6 +33,13 @@ CONCEPTS = [{"gpu", "graphics", "card", "4070", "nvidia"}, {"money", "budget", "
 CHAT_LOG: list[dict] = []
 
 
+def told(req: dict) -> str:
+    """Everything one request told the AI: the rules, the chat, and what the brain added to the newest message."""
+    return "\n".join(m["content"] if isinstance(m.get("content"), str) else json.dumps(m.get("content")) for m in req["messages"])
+
+
+
+
 def fake_vec(text):
     words = [w.strip(".,!?").lower() for w in text.replace("search_query: ", "").replace("search_document: ", "").split()]
     return [sum(w in c for w in words) + 0.01 for c in CONCEPTS] + [0.01, 0.01]
@@ -251,8 +258,12 @@ class FakeAI(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            for word in ["Hello", " from", " the", " fake", " AI."]:
+            asked = str(body["messages"][-1].get("content"))
+            words = [] if "think until it is full" in asked else ["Hello", " from", " the", " fake", " AI."]
+            for word in words:
                 self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"content": word}}]}) + "\n\n").encode())
+            if "until it is full" in asked:      # it ran out of room
+                self.wfile.write(b'data: {"choices": [{"delta": {}, "finish_reason": "length"}]}\n\n')
             self.wfile.write(b"data: [DONE]\n\n")
             return
         self._json(404, {})
@@ -632,6 +643,52 @@ class TestHistory(VaultTest):
         self.assertEqual(lines.count(".brain"), 1)
 
 
+class TestBrainWatch(unittest.TestCase):
+    """nas/web-host/brain-watch.py: the alert when Brain is down."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("brain_watch", Path(__file__).parent.parent / "nas" / "web-host" / "brain-watch.py")
+        self.w = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.w)
+
+    def test_when_it_tells(self):
+        sent, works = [], [True]
+        w = self.w.Watch(lambda title, *a: (sent.append(title) or True) if works[0] else False)
+        for i in range(2):
+            w.step("down", 120.0 * i)
+        w.step("", 240)                                                           # a short hiccup: quiet
+        self.assertEqual(sent, [])
+        works[0] = False                                                         # no internet: tries again until it's through
+        for i in range(5):
+            w.step("down", 1000 + 120.0 * i)
+        self.assertEqual(sent, []); works[0] = True
+        for i in range(5, 20):
+            w.step("down", 1000 + 120.0 * i)
+        self.assertEqual(sent, ["Brain is down"])
+        w.step("down", 1000 + 90000)
+        w.step("", 1000 + 90120); w.step("", 1000 + 90240)
+        self.assertEqual(sent, ["Brain is down", "Brain is still down", "Brain is back"])
+
+    def test_what_it_says(self):
+        import http.server
+        code = [200]
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(s):
+                s.send_response(code[0]); s.end_headers(); s.wfile.write(b"{}")
+
+            def log_message(s, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{srv.server_port}/"
+        self.assertEqual(self.w.check(url), "")
+        code[0] = 503; self.assertIn("locked", self.w.check(url))
+        srv.shutdown(); srv.server_close()
+        gone = self.w.check(url)
+        self.assertIn("Brain isn't running", gone); self.assertNotIn("127.0.0.1", gone)
+
+
 class TestBackups(VaultTest):
     def test_backup_contents_and_rotation(self):
         import tarfile
@@ -643,6 +700,11 @@ class TestBackups(VaultTest):
             names = tarfile.open(arc).getnames()
             self.assertIn("brain/notes/a.md", names)
             self.assertFalse(any("/.brain/" in n for n in names))       # the index is rebuilt, not backed up
+            b.STUDY_FILE.parent.mkdir(exist_ok=True); b.STUDY_FILE.write_text("{}")
+            b.CONN_FILE.write_text('{"apis": [{"key": "sk-zebra"}]}')
+            cid = b.store_chat(None, [{"role": "user", "content": "hi"}])["id"]
+            names = tarfile.open(b.do_backup(str(out))).getnames()
+            self.assertEqual({n for n in names if "/.brain/" in n}, {"brain/.brain/study.json", f"brain/.brain/chats/{cid}.json"})   # never the keys
             for i in range(30):                                          # rotation
                 (out / f"brain-{(b.now().date() - __import__('datetime').timedelta(days=i + 1)).isoformat()}-0330.tar.gz").write_bytes(b"x")
             b.prune_backups(out)
@@ -1578,7 +1640,8 @@ class TestServer(VaultTest):
         events = [json.loads(l[5:]) for l in out.splitlines() if l.startswith("data:")]
         self.assertEqual(events[0]["type"], "backend")
         self.assertEqual("".join(e["text"] for e in events if e["type"] == "text"), "Hello from the fake AI.")
-        system = CHAT_LOG[-1]["messages"][0]["content"]
+        system, typed = told(CHAT_LOG[-1]).split("[The user's message]")   # what the brain added, without the question itself
+        self.assertIn("zebra flamingo", typed)
         self.assertIn("zebra", system)          # local notes are fine for local AI
         self.assertNotIn("flamingo", system)    # private notes never go to any AI
         self.assertTrue(all(m["content"] for m in CHAT_LOG[-1]["messages"]))  # no empty messages sent
@@ -1592,14 +1655,14 @@ class TestServer(VaultTest):
         self.assertEqual(code, 200)
         events = [json.loads(l[5:]) for l in out.splitlines() if l.startswith("data:")]
         self.assertIn({"type": "tool", "name": "today", "args": {}}, events)
-        system = CHAT_LOG[-1]["messages"][0]["content"]
+        system = told(CHAT_LOG[-1])
         self.assertIn("Due today: Call the vet at 14:30", system)
         self.assertIn("a task in a private note", system)
         self.assertNotIn("flamingo", system)               # private notes never go to any AI
         self.assertNotIn("tools", CHAT_LOG[-1])            # a quick answer: no tool rounds
         CHAT_LOG.clear()
         self.call("/api/chat", "owner-token", {"messages": [{"role": "user", "content": "how do briefs work in law?"}]})
-        self.assertNotIn("Due today:", CHAT_LOG[-1]["messages"][0]["content"])   # only when asked for the brief
+        self.assertNotIn("Due today:", told(CHAT_LOG[-1]))   # only when asked for the brief
 
     def test_brief_on_the_today_page_is_written_once_a_day(self):
         today = self.brain.now().date().isoformat()
@@ -1663,12 +1726,12 @@ class TestServer(VaultTest):
         events = list(b.chat_stream(msg, "auto", web=True))
         self.assertIn({"type": "tool", "name": "web_search", "args": {"query": "who is natsu?"}}, events)  # searched up front
         self.assertEqual(SEARCH_LOG, ["who is natsu?"])                 # the model's own identical search isn't repeated
-        self.assertIn("https://example.org/natsu", CHAT_LOG[1]["messages"][0]["content"])  # results in the first prompt
+        self.assertIn("https://example.org/natsu", told(CHAT_LOG[1]))  # results in the first prompt
         tool_msg = next(m for m in CHAT_LOG[-1]["messages"] if m.get("role") == "tool")
         self.assertIn("https://example.org/natsu", tool_msg["content"])
-        self.assertIn("web_search", CHAT_LOG[-1]["messages"][0]["content"])  # the system prompt mentions it
-        self.assertIn("never guess", CHAT_LOG[-1]["messages"][0]["content"])  # answer rules: short, no guessing
-        self.assertIn("Keep answers short", CHAT_LOG[-1]["messages"][0]["content"])
+        self.assertIn("web_search", told(CHAT_LOG[-1]))  # the system prompt mentions it
+        self.assertIn("never guess", told(CHAT_LOG[-1]))  # answer rules: short, no guessing
+        self.assertIn("Keep answers short", told(CHAT_LOG[-1]))
         SEARCH_LOG.clear()
         list(b.chat_stream([{"role": "user", "content": "Can you look up who beerus is"}], "auto", web=True))
         self.assertEqual(SEARCH_LOG[0], "who beerus is")                # "look up" isn't searched for
@@ -1678,7 +1741,7 @@ class TestServer(VaultTest):
         CHAT_LOG.clear(); SEARCH_LOG.clear()
         list(nas.chat_stream(msg, "nas", web=True))                     # a model without tools still gets the results
         self.assertNotIn("tools", CHAT_LOG[-1])
-        self.assertIn("https://example.org/natsu", CHAT_LOG[-1]["messages"][0]["content"])
+        self.assertIn("https://example.org/natsu", told(CHAT_LOG[-1]))
         CHAT_LOG.clear(); SEARCH_LOG.clear()
         list(b.chat_stream(msg, "auto"))                                 # 🌐 off: nothing searched
         self.assertEqual(SEARCH_LOG, [])
@@ -1795,7 +1858,7 @@ class TestServer(VaultTest):
         self.assertEqual((q["temperature"], q["max_tokens"], q["stream"]), (0.2, 400, False))
         self.assertEqual(q["model"], CHAT_LOG[-1]["model"])                      # the same model as the chat
         last = [m for m in CHAT_LOG[-1]["messages"] if m["role"] == "user"][-1]
-        self.assertEqual(last["content"], ask)                                   # the answer still gets the whole request
+        self.assertTrue(last["content"].endswith("\n" + ask))                                   # the answer still gets the whole request
 
     def test_the_search_query_fills_in_it_from_the_chat(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
@@ -2301,7 +2364,7 @@ class TestWeatherAlerts(VaultTest):
             events = list(b.chat_stream([{"role": "user", "content": ask}], "auto", web=True))
             self.assertIn({"type": "tool", "name": "weather_alerts", "args": {}}, events, ask)
             self.assertEqual(len(ALERT_LOG), 1, ask)                 # the brain asked the NWS itself
-            system = CHAT_LOG[0]["messages"][0]["content"]
+            system = told(CHAT_LOG[0])
             self.assertIn("TAKE COVER NOW", system, ask)
             self.assertEqual(SEARCH_LOG, [], ask)                    # not a useless web search for the question
         CHAT_LOG.clear(); ALERT_LOG.clear()
@@ -2310,7 +2373,7 @@ class TestWeatherAlerts(VaultTest):
         c = b.load_conn(); c["location"] = None; b.save_conn(c)
         CHAT_LOG.clear()
         events = list(b.chat_stream([{"role": "user", "content": "Any weather alerts?"}], "auto"))
-        self.assertIn("No home location set", CHAT_LOG[0]["messages"][0]["content"])
+        self.assertIn("No home location set", told(CHAT_LOG[0]))
 
     def test_chat_tool_and_web_route(self):
         b = self.wx()
@@ -2502,11 +2565,11 @@ class TestTeachMode(VaultTest):
         msg = [{"role": "user", "content": "teach me compound interest"}]
         CHAT_LOG.clear()
         list(b.chat_stream(msg, "auto"))                                   # normal chat: no tutor, no card tool
-        self.assertNotIn("Teach mode", CHAT_LOG[-1]["messages"][0]["content"])
+        self.assertNotIn("Teach mode", told(CHAT_LOG[-1]))
         self.assertNotIn("save_flashcards", json.dumps(CHAT_LOG[-1]["tools"]))
         list(b.chat_stream(msg, "auto", teach=True))
-        self.assertIn("Teach mode", CHAT_LOG[-1]["messages"][0]["content"])
-        self.assertIn("save_flashcards", CHAT_LOG[-1]["messages"][0]["content"])
+        self.assertIn("Teach mode", told(CHAT_LOG[-1]))
+        self.assertIn("save_flashcards", told(CHAT_LOG[-1]))
         self.assertIn("save_flashcards", json.dumps(CHAT_LOG[-1]["tools"]))
         events = list(b.chat_stream([{"role": "user", "content": "ok, end the lesson"}], "auto", teach=True))
         self.assertTrue(any(e.get("type") == "tool" and e["name"] == "save_flashcards" for e in events))
@@ -2557,7 +2620,7 @@ class TestTeachModeMore(VaultTest):
         CHAT_LOG.clear()
         events = list(b.chat_stream([{"role": "user", "content": "teach me rust"}], "nas", teach=True))
         self.assertEqual(events[0]["name"], "nas")
-        sysmsg = CHAT_LOG[-1]["messages"][0]["content"]
+        sysmsg = told(CHAT_LOG[-1])
         self.assertIn("Teach mode", sysmsg)
         self.assertNotIn("save_flashcards", sysmsg)                        # it can't call tools, so it isn't told to
         self.assertNotIn("tools", CHAT_LOG[-1])
@@ -2579,7 +2642,7 @@ class TestTeachModeMore(VaultTest):
                 {"messages": [{"role": "user", "content": "teach me"}], "backend": "auto", "teach": teach}).encode(),
                 {"Content-Type": "application/json", "Authorization": "Bearer tok"})
             urllib.request.urlopen(req, timeout=10).read()
-            return CHAT_LOG[-1]["messages"][0]["content"]
+            return told(CHAT_LOG[-1])
         self.assertIn("Teach mode", chat(True))
         self.assertNotIn("Teach mode", chat(False))
         self.assertNotIn("Teach mode", chat("no"[:0]))                      # empty/falsey is off
@@ -3005,8 +3068,9 @@ class TestChatFitsAndMatches(VaultTest):
         b = self.brain
         h = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i} " + "x" * 1000} for i in range(10)]
         kept, dropped = b.fit_history(h, 3500)
-        self.assertEqual(dropped, 8); self.assertEqual(kept[0]["role"], "user")   # starts on the user's turn
+        self.assertTrue(0 < dropped < 8); self.assertEqual(kept[0]["role"], "user")   # starts on the user's turn
         self.assertEqual(kept[-1]["content"], h[-1]["content"])
+        self.assertLessEqual(sum(b._msg_chars(m) for m in kept), 3500)
         self.assertEqual(b.fit_history(h, 10**6), (h, 0))
         huge = [{"role": "user", "content": "START " + "y" * 50000 + " END"}]
         kept, dropped = b.fit_history(huge, 3000)
@@ -3025,11 +3089,231 @@ class TestChatFitsAndMatches(VaultTest):
         sent = CHAT_LOG[0]
         size = len(json.dumps(sent["messages"])) + len(json.dumps(sent.get("tools", [])))
         self.assertLess(size / 3, 4096 - 1024)                                     # fits, with room for the answer
-        self.assertEqual(sent["messages"][-1]["content"], "and the last question?")
-        self.assertIn("oldest messages were left out", sent["messages"][0]["content"])
+        self.assertTrue(sent["messages"][-1]["content"].endswith("\nand the last question?"))
+        self.assertIn("oldest messages were left out", told(sent))
         CHAT_LOG.clear()
         events = list(b.chat_stream([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}, msgs[-1]], "auto"))  # short: untouched
         self.assertFalse(any(e["type"] == "trimmed" for e in events))
+
+    def test_a_long_last_answer_is_shortened_not_forgotten(self):
+        b = self.brain
+        h = [{"role": "user", "content": "My NAS is called Codex."}, {"role": "assistant", "content": "Noted."},
+             {"role": "user", "content": "Write the full plan"}, {"role": "assistant", "content": "FIRST " + "step " * 1600 + "LAST"},
+             {"role": "user", "content": "make step 3 shorter"}]
+        kept, dropped = b.fit_history(h, 4700)
+        self.assertEqual(dropped, 0)
+        self.assertEqual([kept[i]["content"] for i in (0, 1, 2, 4)], [h[i]["content"] for i in (0, 1, 2, 4)])
+        self.assertTrue(kept[3]["content"].startswith("FIRST") and kept[3]["content"].endswith("LAST"))
+        self.assertGreater(len(kept[3]["content"]), 2500)
+        for room in range(200, 9000, 150):                                         # never over, always the newest
+            kept, _ = b.fit_history(h, room)
+            self.assertLessEqual(sum(b._msg_chars(m) for m in kept), room)
+            self.assertEqual(kept[-1], h[-1])
+
+    def test_left_out_messages_leave_a_short_list(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA=AI_URL, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_CHAT_PC_CTX="4096")
+        msgs = [{"role": "user", "content": "I'm planning a trip to Kyoto in April."}, {"role": "assistant", "content": "Nice! " * 100}]
+        for i in range(18):
+            msgs += [{"role": "user", "content": f"question {i} " + "word " * 100}, {"role": "assistant", "content": "answer " * 300}]
+        msgs.append({"role": "user", "content": "where am I going again?"})
+        CHAT_LOG.clear()
+        list(b.chat_stream(msgs, "auto"))
+        self.assertIn("trip to Kyoto in April", told(CHAT_LOG[0]))
+        self.assertLess(len(json.dumps(CHAT_LOG[0]["messages"])) + len(json.dumps(CHAT_LOG[0].get("tools", []))), 3 * (4096 - 1024))
+
+    def test_memories_come_from_the_whole_chat(self):
+        b, seen = self.brain, []
+        real, b.chat_complete = b.chat_complete, lambda msgs, **k: seen.append(msgs[-1]["content"]) or "[]"
+        try:
+            b.suggest_memories([{"role": "user", "content": "I have a Fujifilm camera"}] + [
+                {"role": r, "content": c} for _ in range(12) for r, c in (("assistant", "y " * 700), ("user", "ok, next"))])
+        finally:
+            b.chat_complete = real
+        self.assertIn("Fujifilm", seen[0])
+
+    def test_the_ai_can_reuse_what_it_already_read(self):
+        write(self.vault, "notes/anvil.md", "# Anvil\nMy anvil weighs 40 kg.")
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_CHAT_PC_CTX="32768")
+        chat, asks = [], ["how heavy is my anvil?", "what's the weather?", "tell me a joke", "and a longer one?"]
+        CHAT_LOG.clear()
+        for ask in asks:
+            chat.append({"role": "user", "content": ask})
+            list(b.chat_stream(chat, "auto"))
+            chat.append({"role": "assistant", "content": "Hello from the fake AI."})
+        self.assertIn("40 kg", CHAT_LOG[0]["messages"][-1]["content"])             # notes come with the message ...
+        self.assertNotIn("40 kg", CHAT_LOG[0]["messages"][0]["content"])           # ... not in the rules
+        for old, new in zip(CHAT_LOG, CHAT_LOG[1:]):
+            keep = len(old["messages"]) - 1
+            self.assertEqual(new["messages"][:keep], old["messages"][:keep])       # same start: nothing to read again
+        self.assertEqual(CHAT_LOG[1].get("tools"), CHAT_LOG[3].get("tools"))       # a tool that came along stays
+        long = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"} for i in range(61)]
+        firsts = set()
+        for n in range(41, 60, 2):                                                 # past 40 messages: moves in steps
+            CHAT_LOG.clear(); list(b.chat_stream(long[:n], "auto")); firsts.add(CHAT_LOG[0]["messages"][1]["content"])
+        self.assertEqual(firsts, {"m0"})
+
+    def test_tools_come_along_when_the_chat_is_about_them(self):
+        b = self.brain
+        c = b.load_conn(); c["live"] = True
+        names = lambda ask, chat="": {t["function"]["name"] for t in b.tools_for(ask, False, False, chat)}
+        real, b.load_conn = b.load_conn, lambda: c
+        try:
+            plain = names("tell me a joke")
+            self.assertFalse(plain & set(b.TOPIC_TOOLS))
+            self.assertLessEqual({"search_brain", "read_note", "remember", "add_task", "wikipedia"}, plain)
+            for ask, tool in [("do I need an umbrella?", "get_weather"), ("20 USD to EUR", "exchange_rate"), ("bitcoin price", "crypto_price"),
+                              ("who is Rem?", "anime_info"), ("when is golden hour?", "sun_times"), ("can I see Jupiter tonight?", "night_sky"),
+                              ("what does ephemeral mean?", "define_word"), ("any tornado warnings?", "weather_alerts"),
+                              ("what did we pick yesterday?", "search_chats")]:
+                self.assertIn(tool, names(ask), ask)
+            self.assertIn("get_weather", names("and tomorrow?", "what's the weather?"))
+            every, few = (len(json.dumps(x)) for x in (b.openai_tools(), b.tools_for("tell me a joke", False, False)))
+            self.assertLess(few, every * 0.65)
+        finally:
+            b.load_conn = real
+
+    def test_notes_are_looked_up_for_the_newest_message(self):
+        b = self.brain
+        q = lambda *users: b.notes_query([{"role": "user", "content": u} for u in users])
+        self.assertEqual(q("how do I water tomatoes?", "what graphics card do I have?"), "what graphics card do I have?")
+        self.assertEqual(q("which NAS do I have?", "how much RAM does it have?"), "which NAS do I have? how much RAM does it have?")
+        self.assertIn("tomatoes", q("how do I water tomatoes?", "yes"))
+        self.assertIn("tomatoes", q("how do I water tomatoes?", "make it shorter", "and for winter?"))
+        self.assertEqual(q("hi"), "hi"); self.assertEqual(b.notes_query([]), "")
+        long = q("START question " + "paste " * 500 + " END question")
+        self.assertTrue(long.startswith("START") and long.endswith("END question") and len(long) < 520)
+
+    def test_an_answer_that_was_cut_off_can_be_continued(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        ask = [{"role": "user", "content": "write until it is full"}]
+        self.assertIn({"type": "cut"}, list(b.chat_stream(ask, "auto")))
+        self.assertNotIn({"type": "cut"}, list(b.chat_stream([{"role": "user", "content": "hi"}], "auto")))
+        empty = list(b.chat_stream([{"role": "user", "content": "think until it is full"}], "auto"))
+        self.assertIn({"type": "error", "message": b.CUT_EMPTY}, empty); self.assertNotIn({"type": "cut"}, empty)
+        CHAT_LOG.clear()
+        list(b.chat_stream(ask + [{"role": "assistant", "content": "Once upon a"}], "auto", cont=True))
+        sent = CHAT_LOG[0]["messages"]
+        self.assertEqual(sent[-2], {"role": "assistant", "content": "Once upon a"})
+        self.assertIn(b.CONTINUE_ASK, sent[-1]["content"])
+
+    def test_past_chats_can_be_searched_and_stay_private(self):
+        write(self.vault, "notes/diary.md", "---\nprivate: local\n---\n# Diary\nhush")
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_CHATS_DIR=str(self.vault / ".brain/chats"))
+        turn = lambda q, a, via="PC · qwen", **k: [{"role": "user", "content": q}, {"role": "assistant", "content": a, "via": via, **k}]
+        nas = b.store_chat(None, turn("Which NAS should I get?", "We settled on the UGREEN one."))["id"]
+        b.store_chat(None, turn("NAS diary?", "zebra", sources=[{"path": "notes/diary.md", "title": "Diary"}]))
+        b.store_chat(None, turn("NAS fans?", "Noctua ones are quiet.", via="☁️ Claude · Opus"))
+        b.store_chat(None, turn("NAS noise?", "Rubber feet.", via="☁️ Claude · Opus") + turn("and?", "giraffe"))
+        old = b.store_chat(None, turn("NAS disks?", "Two mirrored disks."))["id"]
+        f = b._chat_file(old); c = json.loads(f.read_text()); c["updated"] -= 40 * 86400; f.write_text(json.dumps(c))
+        mine = b.search_chats("what did we decide about the NAS?", b.LOCAL, limit=9)
+        for x in ("UGREEN", "zebra", "Noctua", "Rubber", "mirrored"):
+            self.assertIn(x, mine)
+        self.assertNotIn("mirrored", b.search_chats("NAS", b.LOCAL, 14, limit=9))
+        self.assertNotIn("UGREEN", b.search_chats("NAS", b.LOCAL, 0, nas, limit=9))
+        cloud = b.search_chats("NAS", b.PUBLIC, limit=9)                           # Claude: only chats that were all with Claude
+        self.assertIn("Noctua", cloud)
+        for x in ("UGREEN", "zebra", "Rubber", "mirrored"):
+            self.assertNotIn(x, cloud)
+        write(self.vault, "notes/diary.md", "---\nprivate: true\n---\n# Diary\nhush")   # made private later: gone for every AI
+        self.assertNotIn("zebra", b.search_chats("NAS", b.LOCAL, limit=9))
+        self.assertIn("No other chat", b.search_chats("submarines", b.LOCAL))
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "what did we decide about the NAS last week?"}], "auto"))
+        self.assertIn("search_chats", [e.get("name") for e in events if e["type"] == "tool"])
+        self.assertIn("UGREEN", told(CHAT_LOG[0])); self.assertNotIn("mirrored", told(CHAT_LOG[0]))
+        for ask, days in [("yesterday", 2), ("last week", 14), ("3 weeks ago", 28), ("ever", 0)]:
+            self.assertEqual(b._days_back(ask), days)
+        for ask in ["did you already suggest a fan?", "what did we say about disks", "look in my old chats", "you said yesterday to buy one"]:
+            self.assertTrue(b.PAST_CHAT_RE.search(ask), ask)
+        for ask in ["what's the weather?", "make step 3 shorter", "write an email to my boss", "how do I chat with friends"]:
+            self.assertFalse(b.PAST_CHAT_RE.search(ask), ask)
+
+    def test_skills_are_not_used_as_notes(self):
+        write(self.vault, "skills/writer/SKILL.md", "---\nname: writer\ndescription: Write a short email or answer\n---\n# Writer\nwrite short email answer")
+        write(self.vault, "notes/mail.md", "# Email\nMy email signature is short.")
+        b = self.brain; b.reindex()
+        _, sources = b.build_context([{"role": "user", "content": "write a short email"}], 10000)
+        self.assertEqual([x["path"] for x in sources], ["notes/mail.md"])
+
+    def test_pinned_notes_stay_in_view_and_stay_private(self):
+        write(self.vault, "notes/plan.md", "# Plan\nThe walrus trip. " + "x " * 9000 + "END")
+        write(self.vault, "notes/bank.md", "---\nprivate: local\n---\n# Bank\nzebra")
+        write(self.vault, "notes/diary.md", "---\nprivate: true\n---\n# Diary\nflamingo")
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        pins = ["notes/plan.md", "notes/bank.md", "notes/diary.md", "notes/gone.md"]
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "tell me a joke"}], "auto", pins=pins))
+        rules = CHAT_LOG[0]["messages"][0]["content"]                             # in the rules, so it's only read once
+        self.assertIn("walrus", rules); self.assertIn("END", rules); self.assertIn("zebra", rules)
+        self.assertNotIn("flamingo", told(CHAT_LOG[0]))
+        self.assertIn({"type": "pins_hidden", "titles": ["Diary"]}, events)
+        text, sources, unseen = b.pinned_notes(pins, 5000, b.PUBLIC)
+        self.assertNotIn("zebra", text); self.assertEqual(unseen, ["Bank", "Diary"])
+        self.assertEqual([x["path"] for x in sources], ["notes/plan.md"]); self.assertLess(len(text), 5400)
+        self.assertEqual(b.pinned_notes(None, 5000, 0), ("", [], [])); self.assertEqual(b.pinned_notes("x", 5000, 0)[0], "")
+        r = b.store_chat(None, [{"role": "user", "content": "hi"}], pins=pins[:1])
+        b.store_chat(r["id"], [{"role": "user", "content": "hi"}])                 # an older app that doesn't send pins
+        self.assertEqual(b.load_chat(r["id"])["pins"], pins[:1])
+
+    def test_auto_uses_my_own_ai_from_connections_first(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        add = lambda **k: b.web_api("POST", "connections/api", {}, {"name": "Qwen", "base": AI_URL + "/v1", **k})
+        add(own=False)
+        self.assertEqual(b.pick_backend("auto")[0]["name"], "pc")                 # someone else's server: never by itself
+        add(own=True)
+        self.assertEqual(b.pick_backend("auto")[0]["name"], "conn-qwen")
+        self.assertEqual(b.pick_backend("pc")[0]["name"], "pc")
+        events = list(b.chat_stream([{"role": "user", "content": "hi"}], "auto"))
+        self.assertEqual(events[0]["label"], "Qwen"); self.assertNotIn("cloud", events[0])
+        add(auto=False)
+        self.assertEqual(b.pick_backend("auto")[0]["name"], "pc")
+        add(auto=True, base="http://127.0.0.1:9/v1")                               # switched off: the next one
+        self.assertEqual(b.pick_backend("auto")[0]["name"], "pc")
+
+    def test_speed_and_saving_one_answer(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
+        speed = [e for e in b.chat_stream([{"role": "user", "content": "hi"}], "auto") if e["type"] == "speed"]
+        self.assertEqual(len(speed), 1); self.assertEqual(speed[0]["tps"], 0)      # five words: too short to tell
+        used = [{"path": "notes/gpu.md", "title": "GPU"}]
+        r = b.web_api("POST", "chat/save-answer", {}, {"question": "What GPU do I have?", "answer": "<think>hm</think>A 4070.", "sources": used, "via": "PC · qwen"})
+        text = (self.vault / r["path"]).read_text()
+        self.assertTrue(r["local"]); self.assertIn("# What GPU do I have", text); self.assertIn("A 4070.", text)
+        self.assertIn("[[notes/gpu|GPU]]", text); self.assertIn("> What GPU do I have?", text); self.assertNotIn("hm", text.split("# What")[1])
+        r = b.web_api("POST", "chat/save-answer", {}, {"question": "q", "answer": "## Fan **guide**\nUse Noctua.", "via": "☁️ Claude · Opus"})
+        self.assertFalse(r["local"]); self.assertIn("# Fan guide\n\nUse Noctua.", (self.vault / r["path"]).read_text())
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "chat/save-answer", {}, {"question": "q", "answer": " "})
+
+    def test_chat_list_search_and_locked_folder(self):
+        b = self.brain
+        b.store_chat(None, [{"role": "user", "content": "NAS?"}, {"role": "assistant", "content": "Get the UGREEN with two disks"}])
+        b.store_chat(None, [{"role": "user", "content": "Tomatoes?"}])
+        self.assertEqual([c["title"] for c in b.list_chats("ugreen disks")], ["NAS?"])
+        self.assertIn("UGREEN", b.list_chats("ugreen")[0]["preview"])
+        self.assertEqual(len(b.list_chats()), 2); self.assertEqual(b.list_chats("ugreen tomatoes"), [])
+        write(self.vault, "notes/a.md", "# A")
+        self.assertTrue(b.notes_there())
+        real, empty = b.VAULT, Path(tempfile.mkdtemp())
+        try:
+            b.VAULT = empty; self.assertFalse(b.notes_there())                    # locked while running
+            b.VAULT = real; self.assertTrue(b.notes_there())
+        finally:
+            b.VAULT = real; empty.rmdir()
+
+    def test_context_size_comes_from_llama_server(self):
+        b = self.brain
+        real = b.http_json
+
+        def fake(url, *a, **k):
+            if url.endswith("/api/ps"):
+                raise OSError("404")
+            return {"default_generation_settings": {"n_ctx": 32768}} if url.endswith("/props") else real(url, *a, **k)
+        b.http_json = fake
+        try:
+            self.assertEqual(b.backend_ctx({"name": "api_qwen", "url": "http://llama.example/v1", "model": "qwen4", "key": ""}), 32768)
+        finally:
+            b.http_json = real
 
     def test_context_size_comes_from_ollama(self):
         b = self.brain
@@ -3214,6 +3498,14 @@ class TestSaveWatchVideoBackup(VaultTest):
             self.assertNotIn("message", r)
             enc = next(off.glob("brain-*.tar.gz.enc"))
             self.assertNotIn(b"zebra", enc.read_bytes())
+            self.assertFalse(list(off.glob("*.connections.json.enc")))      # nothing saved in Connections yet
+            b.CONN_FILE.write_text('{"apis": [{"key": "sk-giraffe"}]}')
+            b.offsite_backup(Path(r["path"]))
+            keys = next(off.glob("brain-*.connections.json.enc"))
+            self.assertNotIn(b"giraffe", keys.read_bytes())
+            b.decrypt_file(keys, off / "k.json", "pw-123")
+            self.assertIn("sk-giraffe", (off / "k.json").read_text())
+            self.assertTrue(enc.exists())
             out = Path(tempfile.mkdtemp()) / "x.tar.gz"
             b.decrypt_file(enc, out, "pw-123")
             self.assertEqual(out.read_bytes(), Path(r["path"]).read_bytes())

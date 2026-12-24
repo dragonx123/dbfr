@@ -475,6 +475,17 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
 .think div { white-space: pre-wrap; border-left: 2px solid var(--border); padding-left: 10px; margin-top: 4px; max-height: 240px; overflow-y: auto; }
 .toolline { font-size: 13px; color: var(--muted); margin: 3px 0; }
 .srcs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.msg-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.msg.user:has(.msg-acts) { flex-direction: column; align-items: flex-end; }
+.msg-acts button { border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 99px; padding: 2px 10px; font-size: 13px; cursor: pointer; opacity: .75; }
+.msg-acts button:hover { opacity: 1; }
+.speed { font-size: 12px; color: var(--muted); margin-top: 6px; opacity: .8; }
+.pin-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; background: var(--accent-soft, var(--panel)); border: 1px solid var(--border); border-radius: 99px; padding: 2px 4px 2px 10px; max-width: 100%; }
+.pin-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
+.thumbs .pin-chip button { position: static; width: 24px; height: 24px; background: none; color: var(--muted); font-size: 15px; }
+.cut { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.edit-note { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.thumbs .edit-note button { position: static; width: auto; height: auto; border-radius: 6px; border: none; background: none; color: var(--accent); cursor: pointer; font-size: 13px; padding: 4px; }
 .msg.ai button.speak { margin-top: 6px; border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 99px; padding: 2px 10px; font-size: 13px; cursor: pointer; opacity: .75; }
 .msg.ai button.speak:hover, .msg.ai button.speak.on { opacity: 1; }
 .srcs a { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); text-decoration: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3393,6 +3404,8 @@ async function showConnections() {
         <input class="field" id="apiKey" type="password" autocomplete="off" placeholder="${a?.has_key ? "Key saved. Type a new one to replace it" : "API key or token (optional)"}">
         <label class="hint" id="apiOwnRow" style="display:flex;gap:8px;align-items:flex-start;margin:0 0 10px"><input type="checkbox" id="apiOwn" ${p.own ? "checked" : ""}>
           <span>🏠 <b>This AI runs on my own computer.</b> It may then also see 🏠 local notes, like your PC does (🔒 private notes never). Leave it off for anyone else's server.</span></label>
+        <label class="hint" id="apiAutoRow" style="display:flex;gap:8px;align-items:flex-start;margin:0 0 10px"><input type="checkbox" id="apiAuto" ${p.auto === false ? "" : "checked"}>
+          <span><b>Let Auto use it.</b> When it's on, Brain Chat's Auto (and jobs like summaries) uses it before the others.</span></label>
         <details style="margin-bottom:10px"><summary class="hint">How the key is sent</summary>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
           <label class="hint">Header <input class="field" id="apiHeader" style="margin:4px 0;width:170px" value="${esc(p.header || "Authorization")}"></label>
@@ -3403,14 +3416,14 @@ async function showConnections() {
             <input class="field" id="apiPost" style="margin:4px 0" placeholder="e.g. /v1/search /v1/jobs" value="${esc(p.post || "")}"></label></details>
         <div class="row"><button class="btn" id="apiCancel">Cancel</button><button class="btn primary" id="apiSave">Save</button></div>`, m => {
         m.querySelectorAll("[data-p]").forEach(b => b.onclick = () => form(b.dataset.p));
-        const isAI = () => /\/v1\/?$/.test($("#apiBase").value.trim()), ownRow = () => { $("#apiOwnRow").style.display = isAI() ? "flex" : "none"; };   // only for AI servers
-        $("#apiBase").oninput = ownRow; ownRow();
+        const isAI = () => /\/v1\/?$/.test($("#apiBase").value.trim()), ownRow = () => { $("#apiOwnRow").style.display = isAI() ? "flex" : "none"; $("#apiAutoRow").style.display = isAI() && $("#apiOwn").checked ? "flex" : "none"; };   // only for AI servers
+        $("#apiBase").oninput = ownRow; $("#apiOwn").onchange = ownRow; ownRow();
         $("#apiCancel").onclick = closeModal;
         $("#apiSave").onclick = async () => {
           const param = $("#apiParam").value.trim();
           const body = { id: a?.id, name: $("#apiName").value.trim(), base: $("#apiBase").value.trim(), desc: $("#apiDesc").value.trim(),
             header: param ? "?" : $("#apiHeader").value.trim(), prefix: $("#apiPrefix").value.trim(), param, post: $("#apiPost").value.trim(),
-            own: isAI() && $("#apiOwn").checked };
+            own: isAI() && $("#apiOwn").checked, auto: $("#apiAuto").checked };
           const key = $("#apiKey").value.trim(); if (key) body.key = key;
           try { C = await api("POST", "connections/api", body); closeModal(); paint(); toast("Saved. Press Test to check it works"); }
           catch (e) { if (e.message !== "auth") toast(e.message); }
@@ -3513,35 +3526,47 @@ function showImport() {
 }
 
 /* ------------------------------------------------------------------ chat */
-const CHAT = { pics: [], messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
+const CHAT = { pics: [], pins: JSON.parse(store.get("brain.chatPins") || "[]"), messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
   id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1" };
 const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
 // Every chat is kept on the NAS (🕘 Chats), so you can reopen it on any device or delete it for good.
 async function storeChat() {
   const msgs = CHAT.messages.filter(m => (m.content || "").trim() || m.images?.length || m.picCount)
     .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
-                 pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error }));
+                 pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut, speed: m.speed }));
   if (!msgs.some(m => m.role === "user")) return;
-  try { const r = await api("PUT", "chats", { id: CHAT.id, messages: msgs, backend: CHAT.backend }); setChatId(r.id); } catch { }
+  try { const r = await api("PUT", "chats", { id: CHAT.id, messages: msgs, backend: CHAT.backend, pins: CHAT.pins.map(p => p.path) }); setChatId(r.id); } catch { }
 }
 async function showChats() {
   let chats = [];
   try { ({ chats } = await api("GET", "chats")); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  let find = "", seq = 0;
+  const look = async v => {
+    find = v; const n = ++seq;
+    await new Promise(r => setTimeout(r, 250)); if (n !== seq) return;
+    try { const r = await api("GET", "chats?" + q({ find })); if (n === seq && $("#chatFind")) { chats = r.chats; paint(); } }
+    catch (e) { if (e.message !== "auth") toast(e.message); }
+  };
   const paint = () => {
+    const at = document.activeElement?.id === "chatFind" ? $("#chatFind").selectionStart : -1, typed = $("#chatFind")?.value ?? "";
     $("#modal .box").innerHTML = `<h3>🕘 Your chats</h3>
+      <input class="field" id="chatFind" type="search" placeholder="Search your chats…" aria-label="Search your chats">
       ${chats.length ? `<div class="chat-list">${chats.map(c => `<div class="chat-item ${c.id === CHAT.id ? "cur" : ""}">
         <button class="open" data-id="${esc(c.id)}"><div class="t">${esc(c.title)}</div><div class="p">${esc(ago(c.updated))} · ${esc(c.preview)}</div></button>
         <button class="btn ghost" data-del="${esc(c.id)}" title="Delete for good" aria-label="Delete">🗑</button></div>`).join("")}</div>`
-        : `<p class="empty">No saved chats yet. Chats are kept here automatically after each answer.</p>`}
-      <p class="hint">Chats are kept on your NAS (not synced as notes). 🗑 deletes a chat for good.</p>
+        : find.trim() ? `<p class="empty">No chat has all of those words.</p>` : `<p class="empty">No saved chats yet. Chats are kept here automatically after each answer.</p>`}
+      <p class="hint">Chats are kept on your NAS (not synced as notes). 🗑 deletes a chat for good; older backups on your NAS can still hold it for about 10 weeks.</p>
       <div class="row"><button class="btn" id="chatsClose">Close</button><button class="btn primary" id="chatsNew">${ICON.plus} New chat</button></div>`;
+    const box = $("#chatFind"); box.value = typed; box.oninput = () => look(box.value);
+    if (at >= 0) { box.focus(); box.setSelectionRange(at, at); }
     $("#chatsClose").onclick = closeModal;
     $("#chatsNew").onclick = () => { closeModal(); newChat(); };
     $("#modal").querySelectorAll("[data-id]").forEach(b => b.onclick = async () => {
       try {
         const c = await api("GET", "chats/one?" + q({ id: b.dataset.id }));
         if (CHAT.busy) CHAT.abort?.abort();
-        CHAT.messages = c.messages.map(({ pics, ...m }) => pics ? { ...m, picCount: pics } : m);
+        stopEditing(); CHAT.messages = c.messages.map(({ pics, ...m }) => pics ? { ...m, picCount: pics } : m);
+        setPins((c.pins || []).map(path => ({ path, title: titleOf(path) })));
         setChatId(c.id); saveChatLocal(); closeModal();
         if (S.view !== "chat") go("#chat"); else { renderMsgs(); renderChatTop(); }
       } catch (e) { if (e.message !== "auth") toast(e.message); }
@@ -3559,7 +3584,7 @@ async function showChats() {
   };
   modal(`<div class="box"></div>`, paint);
 }
-function newChat() { if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; setChatId(null); saveChatLocal(); renderMsgs(); renderChatTop(); }
+function newChat() { stopEditing(); if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; setPins([]); setChatId(null); saveChatLocal(); renderMsgs(); renderChatTop(); }
 // pictures aren't kept in the browser's storage (too big); the conversation text is
 const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60).map(({ images, ...m }) => images ? { ...m, picCount: images.length } : m)));
 
@@ -3737,7 +3762,7 @@ async function liveLoop() {
 }
 
 function renderMsg(m, live, i) {
-  if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div></div>`;
+  if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div>${!CHAT.busy && i === CHAT.messages.length - 2 ? `<div class="msg-acts"><button data-act="edit" title="Edit this message and ask again">✏️ Edit</button></div>` : ""}</div>`;
   const { think, answer } = splitThink(m.content || "");
   const th = (m.think || "") + think;
   return `<div class="msg ai"><div class="bubble">
@@ -3748,6 +3773,9 @@ function renderMsg(m, live, i) {
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ""}
     ${m.sources?.length ? `<div class="srcs">${m.sources.map(s => `<a href="${noteHref(s.path)}" title="${esc(s.path)}">📄 ${esc(s.title)}</a>`).join("")}</div>` : ""}
     ${S.info?.speak && !live && answer ? `<button class="speak${SPEAK.i === i ? " on" : ""}" data-i="${i}" title="${SPEAK.i === i ? "Stop reading" : "Read aloud"}">${SPEAK.i === i ? "⏹ Stop" : "🔊"}</button>` : ""}
+    ${m.speed && !live ? `<div class="speed">⚡ ${m.speed.tps ? `${Math.round(m.speed.tps)} tokens/s · ` : ""}started in ${m.speed.first} s</div>` : ""}
+    ${m.cut && !live ? `<div class="cut">✂️ The answer was cut off: the AI ran out of room.</div>` : ""}
+    ${!live && !CHAT.busy ? `<div class="msg-acts">${m.cut && i === CHAT.messages.length - 1 ? `<button data-act="continue">▶ Continue</button>` : ""}${answer ? `<button data-act="copy" data-i="${i}" title="Copy the answer">📋 Copy</button><button data-act="note" data-i="${i}" title="Save this answer as a note">💾 Save</button>` : ""}${i === CHAT.messages.length - 1 && i > 0 ? `<button data-act="retry" title="Ask again, with the AI picked at the top">🔄 Try again</button>` : ""}</div>` : ""}
   </div></div>`;
 }
 
@@ -3762,6 +3790,7 @@ function renderMsgs(scroll = true) {
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
+  $("#msgsInner").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ({ edit: editLast, retry: retryLast, continue: continueLast, copy: () => copyMsg(+b.dataset.i), note: () => saveAnswer(+b.dataset.i, b) })[b.dataset.act]());
   $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
   $("#msgsInner").querySelectorAll(".suggest button").forEach(b => b.onclick = () => { $("#chatInput").value = b.textContent; sendChat(); });
   if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
@@ -3770,7 +3799,7 @@ function renderMsgs(scroll = true) {
 // Everything Brain Chat can use: Auto, each chat model on the PC, the NAS model, and Claude (cloud).
 function modelOptions(st) {
   const has = n => st.backends.some(b => b.name === n);
-  const out = [["auto", ["Auto", [["pc", "PC"], ["laptop", "mini PC"], ["nas", "NAS"]].filter(([n]) => has(n)).map(([, l]) => l).join(", else ")].filter(Boolean).join(" (") + (st.backends.length ? ")" : "")]];
+  const out = [["auto", ["Auto", [...(st.conns || []).filter(c => c.auto).map(c => c.label), ...[["pc", "PC"], ["laptop", "mini PC"], ["nas", "NAS"]].filter(([n]) => has(n)).map(([, l]) => l)].join(", else ")].filter(Boolean).join(" (") + (st.backends.length || (st.conns || []).some(c => c.auto) ? ")" : "")]];
   const nas = st.backends.find(b => b.name === "nas");
   for (const [name, icon, label] of [["pc", "🖥", "PC"], ["laptop", "💻", "Mini PC"]]) {
     const c = st.backends.find(b => b.name === name); if (!c) continue;
@@ -3805,6 +3834,7 @@ function renderChatTop() {
     <div class="chat-actions">${st?.wake && pcDown ? `<button class="btn" id="wakeBtn" title="Wake PC">⏻<span class="hide-mobile"> Wake PC</span></button>` : ""}
     ${switches.map(b => { const t = !b.switch ? "Turn on" : b.up ? "Turn off" : "Starting"; return `<button class="btn web-btn ai-switch ${b.switch ? "on" : ""}" data-name="${esc(b.name)}" data-on="${b.switch ? "" : "1"}" aria-pressed="${b.switch}" aria-label="${t}: AI on ${esc(b.label)}" title="${t}: AI on ${esc(b.label)}${b.switch && !b.up ? " (tap to turn it off)" : ""}">⏻ ${!b.switch ? "Off" : b.up ? "On" : "Starting…"}<span class="hide-mobile"> · ${esc(b.label)} AI</span></button>`; }).join("")}
     ${st && typeof st.reranker?.switch === "boolean" ? `<button class="btn web-btn rr-switch ${st.reranker.switch ? "on" : ""}" id="rerankBtn" aria-pressed="${st.reranker.switch}" title="${st.reranker.switch ? "Turn off the reranker (it double-checks which notes Brain Chat reads; it also turns itself off when unused)" : "Turn on the reranker (it double-checks which notes Brain Chat reads)"}">⏻ ${st.reranker.switch ? "On" : "Off"}<span class="hide-mobile"> · Reranker</span></button>` : ""}
+    <button class="btn" id="pinBtn" title="Pin a note: the AI keeps it in view for this whole chat">📌</button>
     <button class="btn" id="chatsBtn" title="Your past chats">🕘<span class="hide-mobile"> Chats</span></button>
     <button class="btn" id="saveChatBtn" title="Save this chat as a note" ${CHAT.messages.length ? "" : "disabled"}>💾<span class="hide-mobile"> Save to brain</span></button>
     <button class="btn" id="newChatBtn" title="New chat">${ICON.plus}<span class="hide-mobile">New chat</span></button></div>`;
@@ -3812,6 +3842,7 @@ function renderChatTop() {
   renderCloudNote();
   $("#newChatBtn").onclick = newChat;
   $("#chatsBtn").onclick = showChats;
+  $("#pinBtn").onclick = pinNote;
   $("#saveChatBtn").onclick = async () => { try { const r = await api("POST", "chat/save", { messages: CHAT.messages }); toast("Saved to " + r.path); loadNotes(); } catch (e) { if (e.message !== "auth") toast(e.message); } };
   top.querySelectorAll(".ai-switch").forEach(btn => btn.onclick = async () => {
     const name = btn.dataset.name, on = !!btn.dataset.on; btn.disabled = true;
@@ -3883,18 +3914,90 @@ function showChat() {
 }
 function renderThumbs() {
   const box = $("#thumbs"); if (!box) return;
-  box.innerHTML = CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
-  box.querySelectorAll("button").forEach(b => b.onclick = () => { CHAT.pics.splice(+b.dataset.i, 1); renderThumbs(); });
+  box.innerHTML = (CHAT.editing ? `<div class="edit-note">✏️ Editing your last message <button type="button" id="editCancel">Cancel</button></div>` : "") + CHAT.pins.map((p, i) => `<div class="pin-chip" title="${esc(p.path)}">📌 <span>${esc(p.title)}</span><button type="button" data-pin="${i}" aria-label="Unpin ${esc(p.title)}">×</button></div>`).join("") + CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+  box.querySelectorAll(".th button").forEach(b => b.onclick = () => { CHAT.pics.splice(+b.dataset.i, 1); renderThumbs(); });
+  box.querySelectorAll("[data-pin]").forEach(b => b.onclick = () => { setPins(CHAT.pins.filter((_, i) => i !== +b.dataset.pin)); storeChat(); });
+  $("#editCancel") && ($("#editCancel").onclick = () => { stopEditing(); $("#chatInput").value = ""; });
+}
+function stopEditing() { if (CHAT.editing) { CHAT.editing = false; CHAT.pics = []; renderThumbs(); } }
+
+/* 📌 notes the AI keeps in view for the whole chat */
+function setPins(pins) { CHAT.pins = pins; store.set("brain.chatPins", JSON.stringify(pins)); renderThumbs(); }
+function pinNote() {
+  if (CHAT.pins.length >= 3) { toast("Up to 3 notes can be pinned. Unpin one first."); return; }
+  modal(`<h3>📌 Pin a note to this chat</h3><p class="hint">The AI keeps it in view for every answer in this chat. Long notes are shortened.</p>
+    ${notePicker("pinPick")}<div class="row" style="margin-top:12px"><button class="btn" id="pinNo">Cancel</button><button class="btn primary" id="pinYes">Pin</button></div>`, () => {
+    const add = () => {
+      const path = pickedPath("pinPick");
+      if (!path) { toast("Pick a note from the list"); return; }
+      closeModal(); if (!CHAT.pins.some(p => p.path === path)) setPins([...CHAT.pins, { path, title: titleOf(path) }]);
+      if (CHAT.messages.length) storeChat();
+    };
+    $("#pinNo").onclick = closeModal; $("#pinYes").onclick = add;
+    $("#pinPick").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } }; $("#pinPick").focus();
+  });
+}
+async function saveAnswer(i, btn) {
+  const m = CHAT.messages[i], u = CHAT.messages[i - 1]; btn.disabled = true;
+  try {
+    const r = await api("POST", "chat/save-answer", { question: u?.role === "user" ? u.content : "", answer: splitThink(m.content).answer, via: m.via, sources: m.sources });
+    btn.textContent = "✓ Saved"; toast(`Saved to ${r.path}${r.local ? " (🏠 local: only your own AIs see it)" : ""}`); loadNotes();
+  } catch (e) { btn.disabled = false; if (e.message !== "auth") toast(e.message); }
+}
+
+/* try again, edit, continue, copy */
+const CHAT_WRITES = ["remember", "journal", "add_task", "build_wiki", "save_page", "watch_page", "video_to_note", "save_flashcards", "call_api"];
+// Asking again runs the tools again, so say so when the last answer saved something.
+const mayRepeat = ai => !(ai?.did || []).some(n => CHAT_WRITES.includes(n)) || confirm("That answer also saved or changed something (see the lines above it). Asking again may do it twice. Go on?");
+function lastPair() {
+  const n = CHAT.messages.length, user = CHAT.messages[n - 2], ai = CHAT.messages[n - 1];
+  return !CHAT.busy && user?.role === "user" && ai?.role === "assistant" ? { user, ai } : null;
+}
+function retryLast() {
+  const p = lastPair(); if (!p) return;
+  if (p.user.picCount && !p.user.images) { toast("The picture isn't kept, so add it again and ask"); return; }
+  if (!mayRepeat(p.ai)) return;
+  stopEditing(); CHAT.messages.pop(); CHAT.memAsked = 0; askAI();
+}
+function editLast() {
+  const p = lastPair(), inp = $("#chatInput"); if (!p) return;
+  CHAT.editing = true; CHAT.pics = [...(p.user.images || [])]; renderThumbs();
+  inp.value = p.user.content; inp.dispatchEvent(new Event("input")); inp.focus();
+  if (p.user.picCount && !p.user.images) toast("The picture isn't kept, so add it again if you need it");
+}
+function continueLast() { const p = lastPair(); if (p?.ai.cut) askAI(p.ai); }
+async function copyMsg(i) {
+  const text = splitThink(CHAT.messages[i]?.content || "").answer.trim();
+  try { await navigator.clipboard.writeText(text); }
+  catch {  // http:// pages have no clipboard: the old way
+    const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select();
+    const ok = document.execCommand("copy"); t.remove(); if (!ok) { toast("Couldn't copy. Select the text instead."); return; }
+  }
+  toast("Copied");
 }
 function updateSendBtn() { const b = $("#sendBtn"); if (b) { b.innerHTML = CHAT.busy ? "■" : ICON.send; b.title = CHAT.busy ? "Stop" : "Send"; } }
 
 async function sendChat() {
-  const inp = $("#chatInput"), text = inp.value.trim(), pics = CHAT.pics.splice(0);
-  if ((!text && !pics.length) || CHAT.busy) return;
+  const inp = $("#chatInput"), text = inp.value.trim();
+  if ((!text && !CHAT.pics.length) || CHAT.busy) return;
+  if (CHAT.editing) {
+    const p = lastPair();
+    if (p && !mayRepeat(p.ai)) return;
+    if (p) { CHAT.messages.splice(-2); CHAT.memAsked = 0; }
+    CHAT.editing = false;
+  }
+  const pics = CHAT.pics.splice(0);
   inp.value = ""; inp.style.height = "auto"; renderThumbs();
   CHAT.messages.push(pics.length ? { role: "user", content: text, images: pics } : { role: "user", content: text });
-  const ai = { role: "assistant", content: "", think: "", tools: [], sources: [] };
-  CHAT.messages.push(ai); CHAT.busy = true; updateSendBtn(); renderMsgs();
+  await askAI();
+}
+// Answer the last message. `more`: an answer that was cut off, to carry on with.
+async function askAI(more) {
+  let ai = more, lead = false;
+  if (more) {   // the last word may be half a word: drop it, the AI writes it again
+    more.content = more.content.replace(/(\s)\S{1,40}$/, "$1"); more.cut = false; more.error = ""; lead = true;
+  } else { ai = { role: "assistant", content: "", think: "", tools: [], did: [], sources: [] }; CHAT.messages.push(ai); }
+  CHAT.busy = true; updateSendBtn(); renderMsgs();
   CHAT.abort = new AbortController();
   let pending = false;
   const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; renderMsgs(); }); } };
@@ -3902,9 +4005,9 @@ async function sendChat() {
     const headers = { "Content-Type": "application/json" };
     if (S.token) headers.Authorization = "Bearer " + S.token;
     // only the newest message carries its pictures; older turns are text
-    const sent = CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
+    const sent = more ? CHAT.messages.slice() : CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach }), signal: CHAT.abort.signal });
+    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path) }), signal: CHAT.abort.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
     if (!r.ok || !r.body) throw new Error("Server error " + r.status);
     const reader = r.body.getReader(), dec = new TextDecoder();
@@ -3919,12 +4022,16 @@ async function sendChat() {
         if (!line.startsWith("data:")) continue;
         let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
         if (ev.type === "backend") ai.via = `${ev.label} · ${ev.model.split("/").pop()}`;
-        else if (ev.type === "sources") ai.sources = ev.items;
-        else if (ev.type === "text") ai.content += ev.text;
-        else if (ev.type === "think") ai.think += ev.text;
+        else if (ev.type === "sources") ai.sources = more ? [...ai.sources || [], ...ev.items.filter(x => !(ai.sources || []).some(y => y.path === x.path))] : ev.items;
+        else if (ev.type === "text") { const t = lead ? ev.text.replace(/^ +/, "") : ev.text; if (t) lead = false; ai.content += t; }
+        else if (ev.type === "cut") ai.cut = true;
+        else if (ev.type === "speed") ai.speed = { first: ev.first, tps: ev.tps };
+        else if (ev.type === "pins_hidden") (ai.tools ||= []).push(`🔒 This AI may not see your pinned ${ev.titles.map(t => `“${esc(t)}”`).join(", ")}`);
+        else if (ev.type === "think") ai.think = (ai.think || "") + ev.text;
         else if (ev.type === "tool") {
           const a = ev.args || {};
-          ai.tools.push({ search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
+          (ai.did ||= []).push(ev.name); ai.tools ||= [];
+          ai.tools.push({ search_chats: `💬 Looked through your other chats`, search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
             remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`, linked: `🔗 Looked at what ${esc(a.path || "a note")} is linked to`, briefing: `📋 Gathered a briefing on ${esc(a.topic || "")}`, today: `☀️ Gathered today: tasks, weather and new notes`, use_skill: `🧰 Used the ${esc(a.name || "")} skill`,
             web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
@@ -3935,7 +4042,7 @@ async function sendChat() {
             video_to_note: `🎬 Making notes from ${esc(a.url || "a video")}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
-        else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
+        else if (ev.type === "trimmed") (ai.tools ||= []).push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
         else if (ev.type === "error") ai.error = ev.message;
         paint();
       }
