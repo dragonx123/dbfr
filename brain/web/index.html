@@ -63,21 +63,14 @@ header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; backgr
 .btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .btn.danger { color: var(--danger); }
 .icon-btn { padding: 7px; }
-.main { display: grid; grid-template-columns: 270px 1fr 280px; min-height: 0; }
-.main.no-right { grid-template-columns: 270px 1fr; }
+.main { display: grid; grid-template-columns: 304px 1fr 280px; min-height: 0; }
+.main.no-right { grid-template-columns: 304px 1fr; }
 aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; min-height: 0; }
 aside.right { border-right: 0; border-left: 1px solid var(--border); padding: 14px; }
 section.content { overflow-y: auto; min-height: 0; position: relative; }
 
 /* sidebar: a few shortcuts, a "More" dropdown, then folders that fold away */
-.side-nav { padding: 10px 8px 4px; }
-.side-nav a, .side-more > summary { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 14px; cursor: pointer; }
-.side-nav a:hover, .side-more > summary:hover, .folder > summary:hover, .folder .subdir > summary:hover, .note-link:hover { background: var(--panel-2); }
-.side-nav a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.side-more > summary { list-style: none; color: var(--muted); }
-.side-more > summary::-webkit-details-marker { display: none; }
-.side-more[open] > summary { color: var(--text); }
-.side-more .side-nav { padding: 0 0 4px 12px; }
+.folder > summary:hover, .folder .subdir > summary:hover, .note-link:hover { background: var(--panel-2); }
 svg.ic { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 svg.chev { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); transition: transform .15s; }
 details[open] > summary > svg.chev { transform: rotate(90deg); }
@@ -85,9 +78,8 @@ details[open] > summary > svg.chev { transform: rotate(90deg); }
 .side-folders { padding: 0 8px 16px; }
 .folder > summary { list-style: none; cursor: pointer; padding: 7px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 8px; color: var(--text); }
 .folder > summary::-webkit-details-marker { display: none; }
-.folder > summary .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .folder > summary .nm { text-transform: capitalize; }
-.folder > summary .count, .folder .subdir > summary .count { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--muted); }
+.folder .subdir > summary .count { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--muted); }
 .folder .kids { margin: 1px 0 4px 16px; padding-left: 6px; border-left: 1px solid var(--border); }
 .folder .subdir > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; font-size: 13.5px; color: var(--text); }
 .folder .subdir > summary::-webkit-details-marker { display: none; }
@@ -525,7 +517,7 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
   .chat-top .pill .m { display: none; }
   .chat-top .btn { padding: 6px 9px; }
   .main, .main.no-right { grid-template-columns: 1fr; }
-  aside.left { position: fixed; top: 0; bottom: 0; left: 0; width: min(85vw, 320px); z-index: 40; transform: translateX(-100%); transition: transform .2s; box-shadow: var(--shadow); }
+  aside.left { position: fixed; top: 0; bottom: 0; left: 0; width: min(88vw, 340px); z-index: 40; transform: translateX(-100%); transition: transform .2s; box-shadow: var(--shadow); }
   aside.left.open { transform: none; }
   aside.right { display: none; }
   .only-mobile { display: block; }
@@ -587,12 +579,37 @@ input:focus-visible, textarea:focus-visible { outline: 0; }
 header { background: var(--bg); border-bottom-color: transparent; padding: 10px 14px; }
 aside.left { background: var(--bg); border-right-color: transparent; }
 .search input { border-radius: 14px; border-color: transparent; padding-top: 10px; padding-bottom: 10px; transition: border-color .2s, background-color .2s; }
-.side-nav a, .side-more > summary { position: relative; padding: 10px 12px; border-radius: 12px; font-size: 15px; gap: 12px; }
-.side-nav a.on { background: none; }
 .nav-pill { position: absolute; inset: 0; border-radius: 12px; background: var(--accent-soft); z-index: -1; }
-.side-nav { position: relative; z-index: 0; }
 svg.ic { width: 19px; height: 19px; }
 .side-new { display: none; margin: 14px 14px 4px; width: calc(100% - 28px); justify-content: center; min-height: 46px; }
+
+/* the menu: liquid light. A violet drop sits behind the page you're on and flows to the next one; the blur + threshold filter makes drops melt together */
+:root { --p1: #6d3be0; --p2: #b266f2; --p-on: #fff; --p-cell: #e2d8f8; --p-text: #6d3be0; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { --p1: #8250f7; --p2: #d38cff; --p-on: #14052e; --p-cell: #2f2352; --p-text: #c49aff; } }
+:root:is([data-theme="black"], [data-theme="dark"]) { --p1: #8250f7; --p2: #d38cff; --p-on: #14052e; --p-cell: #2f2352; --p-text: #c49aff; }
+aside.left { display: flex; flex-direction: column; }
+.flow { --row: 62px; position: relative; flex: none; padding: 16px 14px 8px 0; }
+.flow .goo { position: absolute; left: 0; top: 0; width: 92px; height: 100%; filter: url(#goo); pointer-events: none; }
+.flow .goo i { position: absolute; left: 46px; top: 47px; border-radius: 50%; }
+.flow .cell { width: 44px; height: 44px; margin: -22px; background: var(--p-cell); transform: translateY(calc(var(--i) * var(--row))) scale(var(--s, 1)); transition: transform .45s var(--spring); } .flow .cell.near { --s: 1.2; }
+.flow .drop { width: 62px; height: 62px; margin: -31px; background: linear-gradient(135deg, var(--p1), var(--p2)); transform: translateY(calc(var(--at) * var(--row))) scale(var(--s, 1)); transition: transform .55s cubic-bezier(.5,0,.15,1); }
+.flow .drop.b { width: 42px; height: 42px; margin: -21px; transition-duration: .8s; } .flow .drop.c { width: 26px; height: 26px; margin: -13px; transition-duration: 1.05s; }
+.flow.none .drop { --s: 0; }
+.flow .halo { position: absolute; left: 46px; top: 47px; width: 100px; height: 100px; margin: -50px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--p1) 60%, transparent), transparent); transform: translateY(calc(var(--at) * var(--row))); transition: transform .55s cubic-bezier(.5,0,.15,1), opacity .4s; opacity: .75; pointer-events: none; } .flow.none .halo { opacity: 0; }
+.flow a { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; height: var(--row); color: var(--text); text-decoration: none; border-radius: 18px; }
+.flow a svg.ic { justify-self: center; width: 21px; height: 21px; transition: transform .45s var(--spring), color .35s; } .flow a.on svg.ic { color: var(--p-on); transform: scale(1.28); }
+.flow a > span { display: grid; transform-origin: 0 50%; transition: transform .4s var(--out); } .flow a.on > span { transform: translateX(6px) scale(1.08); }
+.flow b { font-family: var(--head); font-weight: 650; font-size: 18px; line-height: 1.2; letter-spacing: -.01em; transition: color .35s; } .flow a.on b { color: var(--p-text); }
+.flow small { font-size: 13.5px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) { .flow a:not(.on):hover > span { transform: translateX(6px); } .flow a:not(.on):hover svg.ic { transform: scale(1.12); } } .flow a:active svg.ic { transform: scale(.9); }
+.side-label { padding: 12px 20px 6px; font-size: 14px; }
+.side-folders { padding: 0 10px 10px; }
+.folder > summary { padding: 6px 10px 6px 8px; border-radius: 14px; font-size: 15px; gap: 11px; } .folder > summary .chev { margin-left: auto; }
+.folder > summary .count { min-width: 30px; height: 30px; padding: 0 6px; border-radius: 10px; display: grid; place-items: center; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text); background: color-mix(in srgb, var(--p1) 24%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--p1) 42%, transparent); transition: background-color .2s; }
+.folder[open] > summary .count { background: color-mix(in srgb, var(--p1) 50%, var(--panel)); } .folder .kids { margin-left: 22px; border-left-color: color-mix(in srgb, var(--p1) 45%, transparent); }
+.tools { position: sticky; bottom: 0; z-index: 2; margin-top: auto; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--border); }
+.tools a { display: grid; justify-items: center; gap: 4px; padding: 8px 0 6px; border-radius: 14px; font-size: 12px; color: var(--muted); text-decoration: none; transition: background-color .2s, color .2s, transform .2s var(--out); } .tools a:hover { background: var(--panel-2); color: var(--text); } .tools a:active { transform: scale(.94); }
+.tools a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; } .tools .ic { transition: transform .4s var(--spring); } .tools a:hover .ic { transform: translateY(-2px); }
 
 /* the dock: the four places you go most, and + in the middle, under your thumb */
 .dock { display: none; }
@@ -603,15 +620,16 @@ svg.ic { width: 19px; height: 19px; }
   .dock { position: fixed; z-index: 30; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); width: min(400px, calc(100% - 24px)); display: grid; grid-template-columns: 1fr 1fr 64px 1fr 1fr; align-items: center;
     padding: 6px; border-radius: 26px; background: color-mix(in srgb, var(--panel-2) 96%, transparent);
     border: 1px solid var(--border); box-shadow: 0 10px 34px rgba(0,0,0,.28); transform: translateX(-50%); transition: transform .28s var(--out), opacity .2s; will-change: transform; }
-  .dock a { position: relative; display: grid; justify-items: center; gap: 2px; padding: 7px 0 6px; border-radius: 20px; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none; transition: color .2s, transform .25s var(--out); }
+  .dock a { position: relative; display: grid; justify-items: center; gap: 5px; padding: 6px 0 4px; border-radius: 20px; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none; transition: color .2s, transform .25s var(--out); }
   .dock a .ic { transition: transform .45s var(--spring); }
-  .dock a.on { color: var(--accent); } .dock a.on .ic { transform: translateY(-1px) scale(1.12); }
-  .dock .nav-pill { border-radius: 20px; }
-  .dock button { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; transition: transform .35s var(--spring); }
+  .dock a.on { color: var(--p-text); font-weight: 600; } .dock a.on .ic { color: var(--p-on); transform: translateY(-1px) scale(1.12); }
+  .dock .nav-pill { inset: 1px auto auto 50%; width: 50px; height: 28px; margin-left: -25px; border-radius: 14px; background: linear-gradient(135deg, var(--p1), var(--p2)); }
+  .dock button { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: 50%; background: linear-gradient(135deg, var(--p1), var(--p2)); color: var(--p-on); display: grid; place-items: center; transition: transform .35s var(--spring); }
   .dock button svg { width: 22px; height: 22px; }
   body:is([data-view="chat"], [data-view="graph"], .focus) .dock, body:has(#modal.open) .dock, body:has(aside.left.open) .dock,
   body:has(.content textarea:focus) .dock, body:has(.content input[type=text]:focus) .dock { transform: translate(-50%, 140%); opacity: 0; pointer-events: none; }
   .note, .list, div.today { padding-bottom: 130px !important; }
+  .tools { background: var(--panel); } .side-new { flex: none; }
   aside.left { background: var(--panel); transition: transform .28s var(--out); will-change: transform; border-radius: 0 24px 24px 0; }
   .scrim { display: block; opacity: 0; pointer-events: none; transition: opacity .3s; } .scrim.open { opacity: 1; pointer-events: auto; }
   .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
@@ -715,6 +733,21 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 .chat-empty .brain3d { height: min(48vh, 400px); }
 .chat-empty h2 { font-size: 32px; margin: 0 0 6px; } .chat-empty p { margin: 0 auto; max-width: 44ch; }
 .suggest button { border-color: transparent; background: var(--panel-2); border-radius: 14px; padding: 11px 16px; font-size: 15px; transition: background-color .2s, transform .25s var(--out); } .suggest button:hover { background: var(--accent-soft); }
+.team { position: relative; display: grid; gap: 4px; margin: 6px 0 16px; }
+.agent { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 12px; padding: 6px 0; animation: rise .3s var(--out) both; transition: opacity .3s; }
+.agent:not(:last-child)::after { content: ""; position: absolute; left: 18.500px; top: 48px; bottom: -6px; width: 1.500px; background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / 100% 0 var(--border); transition: background-size .5s var(--out); }
+.agent.done:not(:last-child)::after { background-size: 100% 100%; }
+.agent .orb { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); color: var(--muted); transition: background .3s, color .3s; } .agent .orb svg { width: 19px; height: 19px; }
+.agent.waiting { opacity: .5; } .agent.done .orb { background: var(--accent-soft); color: var(--accent); } .agent.failed .orb { color: var(--danger); }
+.agent.working .orb { background: var(--accent-soft); color: var(--accent); }
+.agent.working .orb::before { content: ""; position: absolute; inset: -3px; border-radius: 50%; background: conic-gradient(transparent 25%, var(--accent)); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2.500px), #000 calc(100% - 2px)); mask: radial-gradient(closest-side, transparent calc(100% - 2.500px), #000 calc(100% - 2px)); animation: orbit 1.1s linear infinite; }
+@keyframes orbit { to { transform: rotate(1turn); } }
+.agent summary { cursor: pointer; list-style: none; display: grid; gap: 1px; min-height: 38px; align-content: center; padding-right: 22px; position: relative; } .agent summary::-webkit-details-marker { display: none; }
+.agent summary::after { content: ""; position: absolute; right: 5px; top: 14px; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 1.500px 1.500px 0; transform: rotate(45deg); transition: transform .2s var(--out); } .agent details[open] summary::after { transform: rotate(225deg); top: 18px; }
+.agent .bare summary { pointer-events: none; } .agent .bare summary::after, .agent .bare .said { display: none; }
+.agent b { font-weight: 600; } .agent .sub { color: var(--muted); font-size: 14px; line-height: 1.400; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.agent .said { font-size: 15px; padding: 8px 0 6px; color: var(--muted); max-height: 320px; overflow-y: auto; }
+.modes { display: grid; gap: 8px; } .mode.btn { display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: center; text-align: left; padding: 14px; white-space: normal; height: auto; } .mode .mi { font-size: 22px; text-align: center; } .mode small { display: block; margin-top: 3px; color: var(--muted); font-size: 14px; line-height: 1.400; font-weight: 400; }
 .neurons { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 15px; } .neurons svg { width: 74px; height: 40px; overflow: visible; }
 .neurons path { fill: none; stroke: var(--border); stroke-width: 1.5; } .neurons .run { stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 7 100; animation: run 1.5s linear infinite; }
 .neurons circle { fill: var(--accent); transform-box: fill-box; transform-origin: center; animation: fire 1.5s ease-in-out infinite; }
@@ -831,6 +864,12 @@ const ICON = {
   work: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12" rx="2"/><path d="M9 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5.5v2M3 12.5h18"/></svg>',
   study: '<svg class="ic" viewBox="0 0 24 24"><path d="M2.5 9 12 4.5 21.5 9 12 13.5z"/><path d="M6.5 11v5c3 2.4 8 2.4 11 0v-5M21.5 9v5"/></svg>',
   more: '<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
+  review: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.500 5.800M4 20v-4.500h4.500M12 8v4.500l3 1.800"/></svg>',
+  status: '<svg class="ic" viewBox="0 0 24 24"><path d="M2.500 12.500H7l2.500-7 4.500 13 2.500-6h5"/></svg>',
+  plug: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>',
+  importing: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 3v11M7.500 10l4.500 4.500L16.500 10M4 16v2.500A2.500 2.500 0 0 0 6.500 21h11a2.500 2.500 0 0 0 2.500-2.500V16"/></svg>',
+  bin: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 6.500h16M9 6.500V4h6v2.500M6.500 6.500 7.500 20h9l1-13.500M10.500 10.500v5.500M13.500 10.500v5.500"/></svg>',
+  look: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17a8.500 8.500 0 0 0 0-17z" fill="currentColor"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
   home: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 11 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
 };
@@ -839,10 +878,11 @@ const ICON = {
 /* Pages open from memory straight away; the brain is asked at the same time and the page only changes if something did. */
 const PAGES = {}, PULLS = {}, SAVING = new Set(), QUICK = /^(note|new|tasks\/|study\/(grade|undo)|work\/(grade|use|add)|capture|journal|move|undelete)/;
 let pagesAge = 0;
+const LIVE_COUNTS = ["today", "study", "work"];     // the menu shows numbers from these
 function pull(route) {
   if (PULLS[route]) return PULLS[route];
   const age = pagesAge, saved = Promise.race([Promise.allSettled([...SAVING]), new Promise(ok => setTimeout(ok, 3000))]),     // a tick still on its way counts too
-    mine = PULLS[route] = (SAVING.size ? saved.then(() => api("GET", route)) : api("GET", route)).then(data => { if (age === pagesAge) PAGES[route] = { data, j: JSON.stringify(data) }; return data; })
+    mine = PULLS[route] = (SAVING.size ? saved.then(() => api("GET", route)) : api("GET", route)).then(data => { if (age === pagesAge) { PAGES[route] = { data, j: JSON.stringify(data) }; if (LIVE_COUNTS.includes(route)) paintCounts(); } return data; })
     .finally(() => { if (PULLS[route] === mine) delete PULLS[route]; });
   return mine;
 }
@@ -1080,14 +1120,15 @@ function sideTree(notes, top, open) {  // a folder's notes, with its subfolders 
   };
   return draw(tree, top, 0, top);
 }
-const SIDE = { notes: null, groups: {} };
+const SIDE = { notes: null, groups: {}, at: 0 };
 function renderSidebar() {
   document.body.dataset.view = S.view;
   if (SIDE.notes !== S.notes || !$("#sideNav")) buildSidebar();
   const v = S.view === "studying" ? "study" : S.view, page = { home: "#" }[v] || "#" + v;
-  document.querySelectorAll(".side-nav a, #dock a").forEach(a => { const on = a.getAttribute("href") === page; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
-  const more = $(".side-more"); if (!more.open && more.querySelector(".on")) more.open = true;
-  slidePill("#sideNav", v); slidePill("#dock", v);
+  document.querySelectorAll("#sideNav a, .tools a, #dock a").forEach(a => { const on = a.getAttribute("href") === page; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+  const flow = $("#sideNav"), i = [...flow.querySelectorAll("a")].findIndex(a => a.classList.contains("on"));
+  flow.classList.toggle("none", i < 0); if (i >= 0) flow.style.setProperty("--at", SIDE.at = i);
+  paintCounts(); slidePill("#dock", v);
   $("#left .note-link.current")?.classList.remove("current");
   if (S.current) {
     const parts = S.current.path.split("/").slice(0, -1);
@@ -1099,30 +1140,51 @@ function fillFolder(d) {        // a folder's notes are only drawn once you open
   const f = d.dataset.f, kids = d.querySelector(".kids");
   if (d.classList.contains("folder") && !kids.childElementCount && SIDE.groups[f]) kids.innerHTML = sideTree(SIDE.groups[f], f, JSON.parse(store.get("brain.open") || "{}"));
 }
+function sideFlow(groups) {
+  const total = Object.entries(groups).reduce((n, [f, x]) => n + (AI_ONLY.includes(f) ? 0 : x.length), 0);
+  const pages = [["#", ICON.today, "Today", "today"], ["#chat", ICON.chat, "Chat", "chat", "Ask your notes"], ["#tasks", ICON.tasks, "Tasks", "tasks"], ["#study", ICON.study, "Study", "study"], ["#work", ICON.work, "Work", "work"], ["#graph", ICON.graph, "Map", "map", `${total} note${total === 1 ? "" : "s"}`]];
+  return `<nav class="flow" id="sideNav" aria-label="Pages" style="--at:${SIDE.at}"><div class="halo"></div>
+    <div class="goo" aria-hidden="true">${pages.map((_, i) => `<i class="cell" style="--i:${i}"></i>`).join("")}<i class="drop c"></i><i class="drop b"></i><i class="drop"></i></div>
+    ${pages.map(([h, ic, name, id, sub]) => `<a href="${h}">${ic}<span><b>${name}</b><small id="sub-${id}">${sub || "\u00a0"}</small></span></a>`).join("")}
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="goo" color-interpolation-filters="sRGB" x="-20%" y="-5%" width="140%" height="110%"><feGaussianBlur stdDeviation="7"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -9"/></filter></svg></nav>`;
+}
+function paintCounts() {        // the live line under each page's name
+  if (!$("#sideNav")) return;
+  const put = (id, v) => { const el = $("#sub-" + id); if (el.textContent !== v) el.textContent = v; };
+  const T = PAGES.today?.data?.tasks, st = PAGES.study?.data, w = PAGES.work?.data;
+  if (T) {
+    const late = T.overdue.length, n = late + T.today.length;
+    put("today", `${new Date().toLocaleDateString(undefined, { weekday: "long" })} · ${n ? n + " to do" : "nothing due"}`);
+    put("tasks", T.open ? `${T.open} open${late ? `, ${late} late` : ""}` : "All done");
+  }
+  if (st) { const n = st.due + Math.min(st.new, 20); put("study", n ? `${n} card${n === 1 ? "" : "s"} ready` : st.decks.length ? "All caught up" : "No cards yet"); }
+  if (w) { const n = w.due + w.new; put("work", n ? `${n} spec${n === 1 ? "" : "s"} to learn` : w.specs.length ? "All learned" : "No specs yet"); }
+}
+setInterval(() => { if (!document.hidden) paintCounts(); }, 60000);
+document.addEventListener("pointerover", e => {       // the drop behind a button swells when you point at it
+  if (e.pointerType !== "mouse" || !$("#sideNav")) return;
+  const a = e.target.closest?.("#sideNav a"), i = a ? [...a.parentNode.querySelectorAll("a")].indexOf(a) : -1;
+  document.querySelectorAll("#sideNav .cell").forEach((c, k) => c.classList.toggle("near", k === i));
+}, { passive: true });
 function buildSidebar() {
   const groups = SIDE.groups = {}; SIDE.notes = S.notes;
   S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f) && !LAYERS.includes(f)).sort()].filter(f => !AI_ONLY.includes(f));
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true}');
   const v = S.view;
-  const link = (h, ic, label, on, title) => `<a href="${h}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}>${ic}${label}</a>`;
   const folder = f => `
       <details class="folder" data-f="${esc(f)}" ${open[f] ? "open" : ""}>
-        <summary>${ICON.chev}<span class="dot" style="background:${folderColor(f)}"></span><span class="nm">${esc(f === "(root)" ? "Other" : f)}</span><span class="count">${groups[f].length}</span></summary>
+        <summary><span class="count">${groups[f].length}</span><span class="nm">${esc(f === "(root)" ? "Other" : f)}</span>${ICON.chev}</summary>
         <div class="kids">${open[f] ? sideTree(groups[f], f, open) : ""}</div>
       </details>`;
   const layers = LAYERS.filter(f => groups[f] && !AI_ONLY.includes(f));
-  $("#left").innerHTML = `<button class="btn primary side-new" id="sideNew">${ICON.plus} New note</button><nav class="side-nav" id="sideNav">
-      ${link("#", ICON.today, "Today", v === "home")}${link("#chat", ICON.chat, "Chat", v === "chat")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}${link("#work", ICON.work, "Work", v === "work")}${link("#graph", ICON.graph, "Map of your notes", v === "graph")}
-    </nav>
-    <details class="side-more" data-f="more" ${open.more ? "open" : ""}>
-      <summary>${ICON.more}More</summary>
-      <nav class="side-nav">${[["#review", "Week review", "review"], ["#status", "Status", "status"], ["#connections", "Connections & APIs", "connections"],
-        ["#import", "Import", "import"], ["#deleted", "Recently deleted", "deleted"], ["#look", "Appearance", ""]].map(([h, l, name]) => link(h, "", l, name && v === name)).join("")}</nav>
-    </details>
+  $("#left").innerHTML = `<button class="btn primary side-new" id="sideNew">${ICON.plus} New note</button>${sideFlow(groups)}
     ${layers.length ? `<div class="side-label">Library</div><div class="side-folders">${layers.map(folder).join("")}</div>` : ""}
     <div class="side-label">Folders</div>
-    <div class="side-folders">${order.filter(f => groups[f]).map(folder).join("")}</div>`;
+    <div class="side-folders">${order.filter(f => groups[f]).map(folder).join("")}</div>
+    <nav class="tools" aria-label="Tools and settings">${[["#review", ICON.review, "Review", "Week review"], ["#status", ICON.status, "Status", "Status and updates"], ["#connections", ICON.plug, "Connect", "Connections & APIs"],
+      ["#import", ICON.importing, "Import", "Import files"], ["#deleted", ICON.bin, "Deleted", "Recently deleted"], ["#look", ICON.look, "Look", "Appearance"]].map(([h, ic, l, t]) => `<a href="${h}" title="${t}" aria-label="${t}">${ic}${l}</a>`).join("")}</nav>`;
+  LIVE_COUNTS.forEach(r => { if (!PAGES[r]) pull(r).catch(() => {}); });
   $("#dock").innerHTML = [["#", ICON.today, "Today", v === "home"], ["#tasks", ICON.tasks, "Tasks", v === "tasks"], null, ["#study", ICON.study, "Study", v === "study"], ["#chat", ICON.chat, "Chat", v === "chat"]]
     .map(x => x ? `<a href="${x[0]}" class="${x[3] ? "on" : ""}" ${x[3] ? 'aria-current="page"' : ""}>${x[1]}${x[2]}</a>` : `<button type="button" id="dockAdd" aria-label="Add a note, task or link">${ICON.plus}</button>`).join("");
   $("#dockAdd").onclick = () => capture(S.view === "tasks" ? "task" : "note");
@@ -1143,7 +1205,7 @@ function slidePill(nav, view) {
   const at = PILL[nav] = { x: on.offsetLeft, y: on.offsetTop, view };
   const pill = document.createElement("i"); pill.className = "nav-pill"; on.prepend(pill);
   if (was && was.view !== view && (at.x !== was.x || at.y !== was.y) && !matchMedia("(prefers-reduced-motion: reduce)").matches)
-    pill.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: "none" }], { duration: 300, easing: "cubic-bezier(.2,.8,.2,1)" });
+    pill.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: `translate(${(was.x - at.x) * .4}px, ${(was.y - at.y) * .4}px) scale(1.7, .75)`, offset: .45 }, { transform: "none" }], { duration: 380, easing: "cubic-bezier(.3,.6,.2,1)" });     // it stretches on the way, like a drop
 }
 
 async function loadNotes() {
@@ -4340,13 +4402,13 @@ function showImport() {
 
 /* ------------------------------------------------------------------ chat */
 const CHAT = { work: store.get("brain.chatWork") === "1", pics: [], pins: JSON.parse(store.get("brain.chatPins") || "[]"), messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
-  id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1" };
+  id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1", team: store.get("brain.team") === "1" };
 const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
 // Every chat is kept on the NAS (🕘 Chats), so you can reopen it on any device or delete it for good.
 async function storeChat() {
   const msgs = CHAT.messages.filter(m => (m.content || "").trim() || m.images?.length || m.picCount)
     .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
-                 pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut, speed: m.speed }));
+                 pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut, speed: m.speed, team: m.team?.map(({ open, ...a }) => a) }));
   if (!msgs.some(m => m.role === "user")) return;
   try { const r = await api("PUT", "chats", { id: CHAT.id, messages: msgs, backend: CHAT.backend, pins: CHAT.pins.map(p => p.path), work: CHAT.work }); setChatId(r.id); } catch { }
 }
@@ -4582,9 +4644,9 @@ function renderMsg(m, live, i) {
   const th = (m.think || "") + think;
   return `<div class="msg ai"><div class="bubble">
     ${m.via ? `<div class="via">${esc(m.via)}</div>` : ""}
-    ${(m.tools || []).map(t => `<div class="toolline">${t}</div>`).join("")}
+    ${teamBox(m)}${(m.tools || []).map(t => `<div class="toolline">${t}</div>`).join("")}
     ${th ? `<details class="think"><summary>Thinking…</summary><div>${esc(th)}</div></details>` : ""}
-    ${live && !answer ? NEURONS : `<div class="md ${live ? "cursor" : ""}">${md(answer)}</div>`}
+    ${live && !answer ? (m.team?.length ? "" : NEURONS) : `<div class="md ${live ? "cursor" : ""}">${md(answer)}</div>`}
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ""}
     ${m.sources?.length ? `<div class="srcs">${m.sources.map(s => `<a href="${noteHref(s.path)}" title="${esc(s.path)}">📄 ${esc(s.title)}</a>`).join("")}</div>` : ""}
     ${S.info?.speak && !live && answer ? `<button class="speak${SPEAK.i === i ? " on" : ""}" data-i="${i}" title="${SPEAK.i === i ? "Stop reading" : "Read aloud"}">${SPEAK.i === i ? "⏹ Stop" : "🔊"}</button>` : ""}
@@ -4598,7 +4660,9 @@ function renderMsgs(scroll = true) {
   const box = $("#msgs"); if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1, i)).join("") :
-    (CHAT.teach ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
+    (CHAT.team ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Give the team a job</h2><p>Agents split it up, look things up, write one answer and check it.</p>
+     <div class="suggest">${["Compare the options in my notes", "Plan my next project from my notes", "What's unfinished, and what comes first?"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
+    : CHAT.teach ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
      <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
     : `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>What's on your mind?</h2><p>It reads your notes and memories before it answers.</p>
      <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
@@ -4682,6 +4746,51 @@ function renderChatTop() {
     catch (e) { if (e.message !== "auth") toast(e.message); }
   });
 }
+const CHAT_MODES = {
+  normal: { icon: "💬", name: "Normal", ask: "Ask your brain…", says: "One AI answers straight away. It can also save, remember and add tasks." },
+  teach: { icon: "🎓", name: "Teach me", ask: "What to learn?", says: "A tutor: one step at a time, with questions, and flashcards at the end." },
+  team: { icon: "👥", name: "Team of agents", ask: "Give the team a job…", says: "For bigger questions. Agents split it up, look things up, write one answer and check it. Slower." },
+};
+const chatMode = () => CHAT_MODES[CHAT.team ? "team" : CHAT.teach ? "teach" : "normal"];
+function paintMode() {
+  const b = $("#modeBtn"), m = chatMode(), on = m !== CHAT_MODES.normal; if (!b) return;
+  b.textContent = m.icon; b.classList.toggle("on", on); b.title = `Mode: ${m.name}. Tap to change`; b.setAttribute("aria-label", b.title); $("#chatInput").placeholder = m.ask;
+}
+function pickMode() {
+  modal(`<div class="box"><h3>How should it answer?</h3><div class="modes">${Object.entries(CHAT_MODES).map(([k, m]) => `<button class="btn mode ${m === chatMode() ? "active" : ""}" data-mode="${k}"><span class="mi">${m.icon}</span><span><b>${m.name}</b><small>${m.says}</small></span></button>`).join("")}</div></div>`, () => {
+    $("#modal").querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+      CHAT.teach = b.dataset.mode === "teach"; CHAT.team = b.dataset.mode === "team"; store.set("brain.teach", CHAT.teach ? "1" : "0"); store.set("brain.team", CHAT.team ? "1" : "0");
+      paintMode(); closeModal(); if (!CHAT.messages.length) renderMsgs();
+      if (matchMedia("(hover: hover)").matches) $("#chatInput")?.focus();
+    });
+  });
+}
+/* 👥 The team, one row each. While they work only the rows that changed are touched, so nothing flickers and what you opened stays open. */
+const TEAM_ICON = { lead: '<path d="M12 4v5M12 9 6 15M12 9l6 6"/><circle cx="12" cy="4" r="2"/><circle cx="5.500" cy="17" r="2.500"/><circle cx="18.500" cy="17" r="2.500"/>', writer: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', checker: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 11.500l2.200 2.200L15.500 9.500"/>',
+  agent: '<circle cx="10.500" cy="10.500" r="6"/><path d="M15 15l5.500 5.500"/>' };
+const decode = html => { const t = document.createElement("textarea"); t.innerHTML = html; return t.value; };
+const agentText = a => splitThink(a.text || "").answer;
+const agentSub = a => esc(a.state === "failed" ? a.note || "Didn't find anything" : a.state === "working" && a.doing ? a.doing : a.job || "");
+function agentRow(a) {
+  const text = agentText(a);
+  return `<div class="agent ${esc(a.state)}" data-agent="${esc(a.id)}"><span class="orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TEAM_ICON[a.id] || TEAM_ICON.agent}</svg></span>
+    <details ${a.open ? "open" : ""} class="${text ? "" : "bare"}"><summary><b>${esc(a.name)}</b><span class="sub">${agentSub(a)}</span></summary><div class="md said">${text ? md(text) : ""}</div></details></div>`;
+}
+const teamBox = m => m.team?.length ? `<div class="team" role="group" aria-label="The team">${m.team.map(agentRow).join("")}</div>` : "";
+function paintTeam(m) {      // true if it could be done without drawing the whole message again
+  const box = document.querySelector("#msgsInner .msg:last-of-type .team"); if (!box) return false;
+  for (const a of m.team) {
+    let row = box.querySelector(`[data-agent="${CSS.escape(a.id)}"]`);
+    if (!row) { box.insertAdjacentHTML("beforeend", agentRow(a)); continue; }
+    const cls = "agent " + a.state; if (row.className !== cls) row.className = cls;
+    const sub = row.querySelector(".sub"), html = agentSub(a); if (sub.innerHTML !== html) sub.innerHTML = html;
+    if (row.said !== a.text) { row.said = a.text; const text = agentText(a); row.querySelector("details").classList.toggle("bare", !text); row.querySelector(".said").innerHTML = text ? md(text) : ""; }
+  }
+  const list = $("#msgs"); if (list.scrollHeight - list.scrollTop - list.clientHeight < 160) list.scrollTop = list.scrollHeight;
+  return true;
+}
+document.addEventListener("toggle", e => { const id = e.target.closest?.("[data-agent]")?.dataset.agent; if (!id) return;
+  const i = [...document.querySelectorAll("#msgsInner > .msg")].indexOf(e.target.closest(".msg")), a = CHAT.messages[i]?.team?.find(a => a.id === id); if (a) a.open = e.target.open; }, true);
 async function refreshChatStatus() { try { CHAT.status = await api("GET", "chat/status"); } catch { } renderChatTop(); }
 
 function showChat() {
@@ -4692,9 +4801,9 @@ function showChat() {
     <form class="composer" id="composer"><div class="thumbs" id="thumbs"></div><div class="composer-inner">
       <label class="btn" title="Attach a picture" style="height:44px;display:grid;place-items:center">📎<input type="file" id="chatPic" accept="image/*" multiple hidden></label>
       ${S.info.web_search ? `<button type="button" class="btn web-btn ${CHAT.web ? "on" : ""}" id="webBtn" style="height:44px" title="Let the AI search the web" aria-pressed="${CHAT.web}">🌐</button>` : ""}
-      <button type="button" class="btn web-btn ${CHAT.teach ? "on" : ""}" id="teachBtn" style="height:44px" title="Teach mode: learn something step by step" aria-pressed="${CHAT.teach}">🎓</button>
+      <button type="button" class="btn web-btn" id="modeBtn" style="height:44px"></button>
       ${S.info.voice ? `<button type="button" class="btn web-btn" id="liveBtn" style="height:44px" title="Live mode: talk to your brain, and it talks back">🎙</button>` : ""}
-      <textarea id="chatInput" rows="1" placeholder="${CHAT.teach ? "What to learn?" : "Ask your brain…"}" enterkeyhint="send"></textarea>
+      <textarea id="chatInput" rows="1" placeholder="${chatMode().ask}" enterkeyhint="send"></textarea>
       <button class="btn primary" id="sendBtn" type="submit" aria-label="Send">${ICON.send}</button>
     </div></form></div>`;
   const inp = $("#chatInput");
@@ -4718,13 +4827,7 @@ function showChat() {
     $("#webBtn").classList.toggle("on", CHAT.web); $("#webBtn").setAttribute("aria-pressed", CHAT.web);
     toast(CHAT.web ? "🌐 Web search on: the AI can look things up" : "Web search off: answers come from your notes only");
   });
-  $("#teachBtn").onclick = () => {
-    CHAT.teach = !CHAT.teach; store.set("brain.teach", CHAT.teach ? "1" : "0");
-    $("#teachBtn").classList.toggle("on", CHAT.teach); $("#teachBtn").setAttribute("aria-pressed", CHAT.teach);
-    inp.placeholder = CHAT.teach ? "What to learn?" : "Ask your brain…";
-    toast(CHAT.teach ? "🎓 Teach mode on: it teaches step by step and checks you understand" : "Teach mode off");
-    if (!CHAT.messages.length) renderMsgs();
-  };
+  paintMode(); $("#modeBtn").onclick = pickMode;
   inp.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addPics(fs); } });
   renderThumbs();
   if (matchMedia("(hover: hover)").matches) inp.focus();
@@ -4818,14 +4921,16 @@ async function askAI(more) {
   CHAT.busy = true; updateSendBtn(); renderMsgs();
   CHAT.abort = new AbortController();
   let pending = false;
-  const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; renderMsgs(); }); } };
+  let whole = false;        // does the message itself change, or only what the team is doing?
+  const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; if (whole || !ai.team || !paintTeam(ai)) renderMsgs(); whole = false; }); } };
+  const member = ev => { ai.team ||= []; let a = ai.team.find(a => a.id === (ev.agent || ev.id)); if (!a) ai.team.push(a = { id: ev.id, name: ev.name, job: ev.job, state: "waiting", text: "" }); return a; };
   try {
     const headers = { "Content-Type": "application/json" };
     if (S.token) headers.Authorization = "Bearer " + S.token;
     // only the newest message carries its pictures; older turns are text
     const sent = more ? CHAT.messages.slice() : CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work }), signal: CHAT.abort.signal });
+    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, team: CHAT.team && !more, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work }), signal: CHAT.abort.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
     if (!r.ok || !r.body) throw new Error("Server error " + r.status);
     const reader = r.body.getReader(), dec = new TextDecoder();
@@ -4839,7 +4944,11 @@ async function askAI(more) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
         if (!line.startsWith("data:")) continue;
         let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
-        if (ev.type === "backend") ai.via = `${ev.label} · ${ev.model.split("/").pop()}`;
+        if (!["agent", "agent_text", "plan"].includes(ev.type) && !ev.agent) whole = true;
+        if (ev.type === "agent") Object.assign(member(ev), { state: ev.state, note: ev.note || "", doing: "" });
+        else if (ev.type === "agent_text") member(ev).text += ev.text;
+        else if (ev.type === "plan") ev.agents.forEach(member);
+        else if (ev.type === "backend") ai.via = `${ev.label} · ${ev.model.split("/").pop()}`;
         else if (ev.type === "sources") ai.sources = more ? [...ai.sources || [], ...ev.items.filter(x => !(ai.sources || []).some(y => y.path === x.path))] : ev.items;
         else if (ev.type === "text") { const t = lead ? ev.text.replace(/^ +/, "") : ev.text; if (t) lead = false; ai.content += t; }
         else if (ev.type === "cut") ai.cut = true;
@@ -4849,7 +4958,7 @@ async function askAI(more) {
         else if (ev.type === "tool") {
           const a = ev.args || {};
           (ai.did ||= []).push(ev.name); ai.tools ||= [];
-          ai.tools.push({ search_chats: `💬 Looked through your other chats`, search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
+          const line = { search_chats: `💬 Looked through your other chats`, search_brain: `🔎 Searched your brain for “${esc(a.query || "")}”`, read_note: `📄 Read ${esc(a.path || "a note")}`,
             remember: `💾 Remembered: ${esc(a.fact || "")}`, journal: `📓 Added to journal`, connections: `🕸️ Looked at connections of ${esc(a.path || "")}`, linked: `🔗 Looked at what ${esc(a.path || "a note")} is linked to`, briefing: `📋 Gathered a briefing on ${esc(a.topic || "")}`, today: `☀️ Gathered today: tasks, weather and new notes`, use_skill: `🧰 Used the ${esc(a.name || "")} skill`,
             web_search: `🌐 Searched the web for “${esc(a.query || "")}”`, save_flashcards: `🃏 Saved ${(a.cards || []).length || ""} flashcards to 🎓 Study`, read_page: `📄 Read ${esc((String(a.url || "").match(/^\w+:\/\/([^/?#]+)/) || [, a.url || "a page"])[1])}`, add_task: `☑ Added a task: ${esc(a.text || "")}${a.time ? ` (⏰ ${esc(a.time)})` : ""}`,
             list_tasks: `☑ Looked at your tasks`, get_weather: `🌦 Checked the weather${a.place ? " in " + esc(a.place) : ""}`,
@@ -4857,7 +4966,8 @@ async function askAI(more) {
             wikipedia: `📚 Looked up “${esc(a.query || "")}” on Wikipedia`, anime_info: `🎌 Looked up ${a.kind === "season" ? "this season's anime" : "“" + esc(a.query || "") + "” on MyAnimeList"}`, sun_times: `🌅 Checked sun times${a.place ? " for " + esc(a.place) : ""}${a.date ? " on " + esc(a.date) : ""}`, night_sky: `🌌 Checked tonight's sky${a.place ? " for " + esc(a.place) : ""}${a.date ? " on " + esc(a.date) : ""}`, define_word: `📖 Looked up “${esc(a.word || "")}”`,
             call_api: `🔌 Asked ${esc(a.name || "an API")}${a.path ? " " + esc(a.path) : ""}`,
             save_page: `💾 Saved ${esc(a.url || "a page")}`, build_wiki: `📚 Built wiki pages from ${esc(a.path || "a source")}`, watch_page: `👁 Watching ${esc(a.url || "a page")}`,
-            video_to_note: `🎬 Making notes from ${esc(a.url || "a video")}` }[ev.name] || `🛠️ ${esc(ev.name)}`);
+            video_to_note: `🎬 Making notes from ${esc(a.url || "a video")}` }[ev.name] || `🛠️ ${esc(ev.name)}`;
+          if (ev.agent) member(ev).doing = decode(line); else ai.tools.push(line);
           if (ev.name === "remember" || ev.name === "journal") setTimeout(loadNotes, 500);
         }
         else if (ev.type === "trimmed") (ai.tools ||= []).push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
@@ -4870,6 +4980,7 @@ async function askAI(more) {
     else ai.error = "Connection problem: " + e.message;
   } finally {
     CHAT.busy = false; CHAT.abort = null;
+    for (const a of ai.team || []) if (a.state === "working" || a.state === "waiting") Object.assign(a, { state: "failed", note: "Stopped" });
     if (!ai.content && !ai.error) ai.error = "No answer came back.";
     saveChatLocal(); updateSendBtn(); renderMsgs(); refreshChatStatus();  // shows Wake PC if it fell back
     storeChat();
