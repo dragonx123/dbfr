@@ -2484,6 +2484,22 @@ class TestAlertEvents(VaultTest):
 
 
 class TestScanPage(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_every_form_has_the_same_kind_of_points(self):
+        page = (HERE / "web/index.html").read_text()
+        code = page[page.index("const smooth ="):page.index("const formIcon =")]
+        code += """
+          const folderOf = p => p.split("/")[0], N = 3000, out = {};
+          for (const [id, f] of Object.entries(FORMS)) {
+            const all = [...f.make(N)].slice(0, N), at = f.place("notes", randomFrom(5), .5);
+            out[id] = { enough: all.length >= N * .95, fine: all.every(p => p.length === 9 && p.every(Number.isFinite) && Math.hypot(p[0], p[1], p[2]) < 1.8),
+              note: [...at.p, ...at.n].length === 6 && [...at.p, ...at.n].every(Number.isFinite), look: !!(f.name && f.svg) && Number.isFinite(f.turn(3) + f.tilt + f.roll) };
+          }
+          console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True, timeout=60).stdout)
+        self.assertEqual(len(out), 6)
+        for name, checks in out.items(): self.assertEqual(set(checks.values()), {True}, (name, checks))
+
     def test_heading_font_is_served_from_the_brain(self):
         page, server = (HERE / "web/index.html").read_text(), (HERE / "brain.py").read_text()
         self.assertIn('url("heading.woff2")', page)

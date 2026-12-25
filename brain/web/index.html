@@ -636,7 +636,11 @@ div.today .hero h1 { font-size: clamp(38px, 5vw, 60px); line-height: 1; letter-s
 .ask input { flex: 1; min-width: 0; border: 0; background: none; outline: 0; font-size: 17px; padding: 9px 0; }
 .ask button { width: 42px; height: 42px; flex: none; border: 0; border-radius: 16px; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; transition: transform .3s var(--spring); }
 .ask button:hover { transform: translateX(2px); }
-.hero-map { position: absolute; right: 0; bottom: 6px; color: var(--muted); font-size: 14px; text-decoration: none; padding: 8px 4px; }
+.hero-foot { position: absolute; right: 0; bottom: 6px; display: flex; align-items: center; gap: 10px; }
+.hero-form { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 11px; min-height: 40px; border: 1px solid var(--border); border-radius: 20px; background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; transition: border-color .2s, transform .16s var(--out); }
+.hero-form:hover { border-color: var(--accent); } .hero-form:active { transform: scale(.95); } .hero-form svg, .forms svg { width: 19px; height: 19px; flex: none; color: var(--accent); }
+.forms { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px; margin-bottom: 8px; } .forms .btn { display: flex; align-items: center; gap: 9px; justify-content: flex-start; min-height: 44px; } .forms .active svg { color: inherit; }
+.hero-map { color: var(--muted); font-size: 14px; text-decoration: none; padding: 8px 4px; }
 .hero-map:hover { color: var(--accent); }
 .brain-tip { position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, calc(-100% - 14px)); max-width: 230px; padding: 6px 12px; border-radius: 12px; background: var(--text); color: var(--bg); font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .15s; }
 .brain-tip.show { opacity: 1; } .brain-tip.below { transform: translate(-50%, 18px); }
@@ -661,7 +665,7 @@ div.today .card h2 a { margin-left: auto; font: 500 14px/1.4 system-ui, sans-ser
   .hero { min-height: 0; padding-top: min(74vw, 40dvh); margin-bottom: 28px; text-align: center; justify-items: center; }
   .hero .brain3d { left: -18px; width: calc(100% + 36px); height: min(84vw, 45dvh); }
   .hero-date { font-size: 14px; margin-bottom: 4px; } div.today .hero h1 { font-size: 40px; margin-bottom: 10px; } .hero-sum { margin: 0 auto 18px; font-size: 17px; }
-  .ask { text-align: left; } .hero-map { position: static; margin-top: 6px; }
+  .ask { text-align: left; } .hero-foot { position: static; margin-top: 10px; justify-content: center; }
   .day { grid-template-columns: minmax(0, 1fr); gap: 30px; }
 }
 
@@ -1199,7 +1203,7 @@ async function home() {
     $("#content").innerHTML = `<div class="today"><section class="hero"><div class="brain3d" id="brain3d" aria-hidden="true"></div><div class="brain-tip" id="brainTip"></div>
       <div class="hero-copy"><p class="hero-date">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p><h1>${greet}</h1><p class="hero-sum" id="heroSum">&nbsp;</p>
         <form class="ask" id="askForm"><input id="askBox" type="text" placeholder="${S.info.chat ? "Ask your brain…" : "Search your notes…"}" aria-label="${S.info.chat ? "Ask your brain" : "Search your notes"}" autocomplete="off" enterkeyhint="go"><button aria-label="${S.info.chat ? "Ask" : "Search"}">${ICON.send}</button></form></div>
-      <a class="hero-map" href="#graph">${mine} note${mine === 1 ? "" : "s"} · open the map</a></section><div id="todayBody"></div></div>`;
+      <div class="hero-foot"><button type="button" class="hero-form" id="heroForm"></button><a class="hero-map" href="#graph">${mine} note${mine === 1 ? "" : "s"} · open the map</a></div></section><div id="todayBody"></div></div>`;
     $("#askForm").onsubmit = e => {
       e.preventDefault(); const v = $("#askBox").value.trim();
       if (!S.info.chat) return v ? go("#search=" + encodeURIComponent(v)) : $("#askBox").focus();
@@ -1207,6 +1211,7 @@ async function home() {
       if (v) { newChat(); CHAT.pending = v; CHAT.sendNow = true; }
       go("#chat");
     };
+    $("#heroForm").onclick = () => changeForm(nextForm(S.brain?.form));
     showBrain($("#brain3d"), { tip: $("#brainTip"), onMap: () => go("#graph") });
     $("#content").scrollTop = 0;
   }
@@ -1631,7 +1636,8 @@ function newNote(title = "") {
 }
 
 /* ------------------------------------------------------------------ 🧠 the living brain
-   A brain drawn from points of light (WebGL). The bright ones are your own notes, each folder has its own area,
+   A form drawn from points of light (WebGL): a reactor core, black hole, helix, city, hypercube or brain, and each can turn into
+   any other. The bright points are your own notes, each folder has its own area,
    and the lights running between them follow your real links. Drag to turn it, tap a light to open that note. */
 const smooth = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 function randomFrom(n) { return () => { n = (n + 0x6d2b79f5) | 0; let t = Math.imul(n ^ (n >>> 15), 1 | n); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -1645,7 +1651,7 @@ function noise3(x, y, z) {
 // A direction → the brain's surface there: [x, y, z, how far it is from a fold]. x: front, y: up, z: side.
 function cortex(dx, dy, dz) {
   const wx = noise3(dx * 2.6 + 9, dy * 2.6, dz * 2.6), wy = noise3(dx * 2.6, dy * 2.6 + 5, dz * 2.6), wz = noise3(dx * 2.6, dy * 2.6, dz * 2.6 + 7);
-  let ridge = smooth(.035, .19, Math.abs(noise3(dx * 5.2 + wx * 2.1 + 3, dy * 5.2 + wy * 2.1, dz * 5.2 + wz * 2.1)));
+  let ridge = smooth(.05, .27, Math.abs(noise3(dx * 5.2 + wx * 2.1 + 3, dy * 5.2 + wy * 2.1, dz * 5.2 + wz * 2.1)));
   const side = smooth(.25, .5, Math.abs(dz)), line = dy + .2 - dx * .38;                          // the long fold above the temple
   if (dx > -.5 && dx < .8) ridge *= 1 - side * (1 - smooth(.02, .085, Math.abs(line)));
   const split = Math.exp(-((dz / .06) ** 2)) * smooth(-.25, .15, dy), r = 1 - .06 * (1 - ridge) - .17 * split;
@@ -1655,133 +1661,288 @@ function cortex(dx, dy, dz) {
   return [x, y, z, ridge * (1 - split)];
 }
 const BRAIN_AREA = { inbox: [.95, .1], work: [.7, .55], notes: [.2, .9], wiki: [-.35, .85], journal: [-.8, .45], sources: [-.95, 0], memory: [.1, -.25] };
-// The points of the brain itself, made a few at a time so nothing waits for them. In mixed order: any first part of the list is a whole, thinner brain.
-function* brainPoints(count) {
-  const rnd = randomFrom(7);
+/* Every form is made of the same number of points, so any form can turn into any other. A point is
+   [x, y, z,  a, b, c,  strength, motion, tint]. Motion 0: it sits still and (a, b, c) is the way it faces (0, 0, 0: any way);
+   up to 10: it circles the axis (a, b, c) at that speed; 20: it always faces you; 30: a is its place in the 4th dimension; 40: it rises to height b.
+   Tint: 0 to 1 goes from the accent colour to the second colour, up to 2 on to white. In mixed order, so any first part of the list is a whole, thinner form. */
+const TAU = Math.PI * 2, unit = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
+const ball = (rnd, r = 1) => { const y = rnd() * 2 - 1, b = rnd() * TAU, s = Math.sqrt(1 - y * y); return [s * Math.cos(b) * r, y * r, s * Math.sin(b) * r]; };
+const across = (u, axis = [0, 1, 0]) => { const a = unit([u[1] * axis[2] - u[2] * axis[1] || 1e-6, u[2] * axis[0] - u[0] * axis[2], u[0] * axis[1] - u[1] * axis[0]]); return [a, [u[1] * a[2] - u[2] * a[1], u[2] * a[0] - u[0] * a[2], u[0] * a[1] - u[1] * a[0]]]; };
+const noteDir = (f, rnd) => { const at = BRAIN_AREA[f] || [.45, .3]; return unit([at[0] + (rnd() - .5) * .95, at[1] + (rnd() - .5) * .8, (rnd() < .5 ? -1 : 1) * (.3 + rnd() * .75)]); };
+function* brainPoints(total) {
+  const rnd = randomFrom(7), count = Math.floor(total * 1.25), tint = (x, y) => Math.min(1, Math.max(0, .5 - x * .55 + y * .25));
   for (let k = 0; k < count; k++) {
     const i = k * 7919 % count, z = 1 - 2 * (i + .5) / count, a = i * 2.399963 + rnd() * .012, s = Math.sqrt(1 - z * z), d = [s * Math.cos(a), s * Math.sin(a), z], c = cortex(...d);
-    if (c[3] >= .3 || rnd() < .12) { const n = [d[0], d[1] * 1.2, d[2] * 1.3], l = Math.hypot(...n); yield [c[0], c[1], c[2], n[0] / l, n[1] / l, n[2] / l, 0, 0, 0, 0, .08 + .92 * c[3] * c[3], rnd(), 0]; }
+    if (c[3] >= .45 || rnd() < .06) yield [c[0], c[1], c[2], ...unit([d[0], d[1] * 1.2, d[2] * 1.3]), .08 + .92 * c[3] * c[3], 0, tint(c[0], c[1])];
     if (k % 7 === 0) {        // cerebellum: fine layers
-      const y = rnd() * 2 - 1, b = rnd() * 6.2832, r = Math.sqrt(1 - y * y), e = [r * Math.cos(b), y, r * Math.sin(b)], line = Math.abs(Math.sin(y * 15 + e[0] * 3));
-      if (rnd() < .1 + line) yield [-.62 + e[0] * .3, -.42 + e[1] * .2, e[2] * .42, ...e, 0, 0, 0, 0, .25 + .6 * line, rnd(), 0];
+      const e = ball(rnd), line = Math.abs(Math.sin(e[1] * 15 + e[0] * 3));
+      if (rnd() < .1 + line) yield [-.62 + e[0] * .3, -.42 + e[1] * .2, e[2] * .42, ...e, .25 + .6 * line, 0, tint(-.62 + e[0] * .3, -.42)];
     }
-    if (k % 29 === 0) { const t = rnd(), b = rnd() * 6.2832, r = .125 - .045 * t; yield [-.2 - .16 * t + Math.cos(b) * r, -.4 - .55 * t, Math.sin(b) * r, Math.cos(b), 0, Math.sin(b), 0, 0, 0, 0, .55 * (1 - t), rnd(), 0]; }   // stem
+    if (k % 29 === 0) { const t = rnd(), b = rnd() * TAU, r = .125 - .045 * t; yield [-.2 - .16 * t + Math.cos(b) * r, -.4 - .55 * t, Math.sin(b) * r, Math.cos(b), 0, Math.sin(b), .55 * (1 - t), 0, .6]; }   // stem
   }
 }
+const RINGS = [[1.06, [.25, 1, .1], .22, 1.5], [.92, [1, .45, .2], -.34, .4], [.79, [-.5, .7, .75], .5, 1]].map(([r, ax, v, tint]) => ({ r, ax: unit(ax), v, tint, on: across(unit(ax), [.3, .2, 1]) }));
+function* corePoints(total) {
+  const rnd = randomFrom(11);
+  for (let k = 0; k < total; k++) {
+    const what = rnd();
+    if (what < .52) {         // the core: plates with glowing seams
+      const i = Math.floor(rnd() * 11000), y = 1 - 2 * (i + .5) / 11000, a = i * 2.399963, s = Math.sqrt(1 - y * y), d = [s * Math.cos(a), y, s * Math.sin(a)];
+      const seam = 1 - smooth(.03, .12, Math.abs(noise3(d[0] * 3.1 + 4, d[1] * 3.1, d[2] * 3.1))), r = .46 + .015 * seam;
+      yield [...d.map(x => x * r), ...d, .55 + 1.5 * seam, 0, seam > .35 ? 1.1 + seam * .5 : .35 + y * .35];
+    } else if (what < .58) { const y = (Math.floor(rnd() * 11) - 5) / 5.6, b = rnd() * TAU, s = Math.sqrt(1 - y * y), r = .63; yield [s * Math.cos(b) * r, y * r, s * Math.sin(b) * r, 0, 1, 0, .3, y > 0 ? .12 : -.12, .85]; }   // a thin cage around it
+    else if (what < .93) {    // turning rings, with gaps and marks
+      const R = RINGS[Math.floor(rnd() * 3)]; let a = rnd() * TAU, part = Math.floor(a / TAU * 72); const mark = rnd() < .45, gap = part % 24 > 18;
+      if (mark) a = (part + rnd() * .16) / 72 * TAU;
+      const r = R.r + (mark ? (rnd() - .5) * (part % 6 ? .035 : .1) : (gap ? 0 : (rnd() < .5 ? -.025 : .025))), up = (rnd() - .5) * .012, [u, v] = R.on;
+      yield [0, 1, 2].map(j => (u[j] * Math.cos(a) + v[j] * Math.sin(a)) * r + R.ax[j] * up).concat(R.ax, gap && !mark ? .25 : .8, R.v, R.tint);
+    } else { const d = ball(rnd), r = .5 + rnd() * .75; yield [...d.map(x => x * r), 0, 1, 0, .35, .1 + rnd() * .25, rnd()]; }
+  }
+}
+function* holePoints(total) {
+  const rnd = randomFrom(5);
+  for (let k = 0; k < total; k++) {
+    const what = rnd();
+    if (what < .7) {          // the disc: lanes of light, faster and hotter towards the middle
+      const r = .5 + Math.pow(rnd(), 1.5) * .74, lane = .5 + .5 * Math.sin(r * 46 + Math.sin(r * 17) * 2.2), a = rnd() * TAU, in_ = 1 - (r - .5) / .74;
+      yield [Math.cos(a) * r, (rnd() - .5) * .03 * r, Math.sin(a) * r, 0, 1, 0, (.3 + 1.1 * lane) * (.5 + 1.1 * in_), .26 / Math.pow(r, 1.5), in_ > .72 ? 1 + (in_ - .72) * 3 : in_ * 1.3];
+    } else if (what < .8) { const a = rnd() * TAU, r = .372 + Math.pow(rnd(), 3) * .02; yield [Math.cos(a) * r, Math.sin(a) * r, 0, 0, 0, 0, 1, 20, 1.8]; }                       // the ring of light around it
+    else if (what < .94) { const a = Math.PI * (.02 + rnd() * .96), up = rnd() < .8, r = .4 + Math.pow(rnd(), 1.8) * .13; yield [Math.cos(a) * r * 1.03, Math.sin(a) * r * (up ? 1 : -.95), 0, 0, 0, 0, (up ? 1.5 : .5) * Math.pow(Math.sin(a), .5), 20, 1.6 - (r - .4) * 9]; }   // the far side of the disc, bent over the top
+    else { const d = ball(rnd), r = 1.05 + rnd() * .4; yield [d[0] * r, d[1] * r * .8, d[2] * r, 0, 1, 0, .3, .02, rnd() * 1.6]; }
+  }
+}
+const COIL = { axis: unit([1, .5, 0]), len: 2.35, r: .35, turns: 2.2 };
+COIL.on = across(COIL.axis, [0, 0, 1]);
+COIL.at = (u, a, r = COIL.r) => { const s = (u - .5) * COIL.len, b = u * COIL.turns * TAU + a, [e, f] = COIL.on; return [0, 1, 2].map(j => COIL.axis[j] * s + (e[j] * Math.cos(b) + f[j] * Math.sin(b)) * r); };
+function* helixPoints(total) {
+  const rnd = randomFrom(3), rungs = 46, spin = .32;
+  for (let k = 0; k < total; k++) {
+    const what = rnd(), fade = u => Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, u))), .45);
+    if (what < .56) { const u = rnd(), two = rnd() < .5, p = COIL.at(u, two ? 2.5 : 0), e = ball(rnd, .042); yield [...p.map((x, j) => x + e[j]), ...COIL.axis, 1.15 * fade(u), spin, two ? .95 : .05]; }
+    else if (what < .86) {
+      const u = (Math.floor(rnd() * rungs) + .5) / rungs, x = rnd(), a = COIL.at(u, 0), b = COIL.at(u, 2.5), e = ball(rnd, .008), far = Math.abs(x - .5) < .04;
+      yield [...a.map((v, j) => v + (b[j] - v) * x + e[j]), ...COIL.axis, far ? 0 : .95 * fade(u), spin, x < .5 ? .15 : .85];
+    } else if (what < .93) { const u = rnd(); yield [...COIL.at(u, rnd() * TAU, .52 + rnd() * .02), ...COIL.axis, .3 * fade(u), -.2, 1.3]; }
+    else { const u = rnd(); yield [...COIL.at(u, rnd() * TAU, .5 + rnd() * .5), ...COIL.axis, .35, .08 + rnd() * .12, rnd() * 1.5]; }
+  }
+}
+const CITY = (() => {
+  const rnd = randomFrom(21), all = [], g = .235;
+  for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
+    const x = i * g, z = j * g, r = Math.hypot(x, z); if (r > 1 || rnd() < .12) continue;
+    all.push({ x, z, w: .05 + rnd() * .035, d: .05 + rnd() * .035, h: .08 + rnd() * rnd() * .42 + Math.exp(-r * r * 6) * (.3 + rnd() * .75), tint: Math.min(1, Math.max(0, .5 + x * .5 - z * .3)) });
+  }
+  let sum = 0; for (const b of all) b.to = sum += b.h + .12; return { all, sum, floor: -.4 };
+})();
+function* cityPoints(total) {
+  const rnd = randomFrom(31), { all, sum, floor } = CITY;
+  for (let k = 0; k < total; k++) {
+    const what = rnd();
+    if (what < .86) {
+      const at = rnd() * sum, b = all.find(b => b.to >= at), sx = rnd() < .5 ? -1 : 1, sz = rnd() < .5 ? -1 : 1, part = rnd();
+      if (part < .36) { yield [b.x + b.w * sx, floor + rnd() * b.h, b.z + b.d * sz, ...unit([sx, .5, sz]), 1.1, 0, b.tint]; }                         // corners
+      else if (part < .6) { const e = rnd() < .5, s = rnd() * 2 - 1; yield [b.x + b.w * (e ? s : sx), floor + b.h, b.z + b.d * (e ? sz : s), 0, 1, 0, 1.4, 0, b.tint * .5 + .75]; }    // roof line
+      else { const e = rnd() < .5, s = (Math.floor(rnd() * 4) - 1.5) / 2, y = Math.floor(rnd() * b.h / .03) * .03 + .015, lit = noise3(b.x * 90 + s * 9, y * 70, b.z * 90 + (e ? sz : sx) * 5) > .15; yield [b.x + (e ? b.w * s : b.w * sx), floor + y, b.z + (e ? b.d * sz : b.d * s), e ? 0 : sx, 0, e ? sz : 0, lit ? 1.1 : .1, 0, lit ? 1.3 : b.tint]; }   // windows
+    } else if (what < .95) { const ring = rnd() < .45, a = rnd() * TAU, r = ring ? 1.08 + (rnd() < .5 ? 0 : .04) : Math.sqrt(rnd()) * 1.1, street = (Math.round(Math.cos(a) * r / .235 - .5) + .5) * .235; yield ring ? [Math.cos(a) * r, floor, Math.sin(a) * r, 0, 1, 0, .7, .1, .9] : [street, floor, Math.sin(a) * r, 0, 0, 0, .28, 0, .4]; }
+    else { const a = rnd() * TAU, r = Math.sqrt(rnd()) * 1.05; yield [Math.cos(a) * r, floor, Math.sin(a) * r, rnd(), floor + .6 + rnd() * .9, 0, .9, 40, 1.5]; }                  // lights going up
+  }
+}
+function* cubePoints(total) {
+  const rnd = randomFrom(17), s = .49, bit = (n, i) => n >> i & 1 ? s : -s;
+  for (let k = 0; k < total; k++) {
+    const what = rnd(), n = Math.floor(rnd() * 16), axis = Math.floor(rnd() * 4), p = [0, 1, 2, 3].map(i => bit(n, i)), thin = .014, tint = p[3] > 0 ? .95 : .05;
+    if (what < .7) { const u = rnd() * 2 - 1; p[axis] = u * s; const e = ball(rnd, thin); yield [p[0] + e[0], p[1] + e[1], p[2] + e[2], p[3], 0, 0, 1, 30, axis === 3 ? .5 + u * .45 : tint]; }
+    else if (what < .8) { const e = ball(rnd, .045 * Math.cbrt(rnd())); yield [p[0] + e[0], p[1] + e[1], p[2] + e[2], p[3], 0, 0, 1, 30, 1.7]; }                                // corners
+    else if (what < .92) { const other = (axis + 1 + Math.floor(rnd() * 3)) % 4; p[axis] = (Math.floor(rnd() * 9) - 4) / 4 * s; p[other] = (rnd() * 2 - 1) * s; yield [p[0], p[1], p[2], p[3], 0, 0, .13, 30, .6]; }   // faint faces
+    else { const d = ball(rnd), r = 1 + rnd() * .3; yield [d[0] * r, d[1] * r * .85, d[2] * r, 0, 1, 0, .4, .05 + rnd() * .1, rnd() * 1.6]; }
+  }
+}
+/* turn: how it turns by itself, tilt and roll: how you look at it, spin: how your notes move along [axis, speed], hole: what's behind this radius is hidden */
+const round = r => (f, rnd) => ({ p: noteDir(f, rnd).map(x => x * r), n: [0, 0, 0] });
+const FORMS = {
+  core: { name: "Reactor core", make: corePoints, turn: t => t * .1, tilt: .3, roll: .12, hole: .45, place: round(.8), svg: '<circle cx="12" cy="12" r="3.5"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-25 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(50 12 12)"/>' },
+  hole: { name: "Black hole", make: holePoints, turn: t => Math.sin(t * .11) * .3, tilt: .2, roll: -.3, hole: .365, spin: [[0, 1, 0], .13], svg: '<circle cx="12" cy="12" r="4.5"/><path d="M8 10.5C4 11.500 1.500 13 2 14c.7 1.600 6 1.200 11-.3s9-3.700 8.500-5c-.3-.8-2.300-.9-5-.5"/>',
+    place: (f, rnd, age) => { const a = (hashOf(f) % 628) / 100 + (rnd() - .5) * 2.2, r = .56 + Math.sqrt(age) * .62 + rnd() * .04; return { p: [Math.cos(a) * r, .03 + rnd() * .03, Math.sin(a) * r], n: [0, 0, 0] }; } },
+  helix: { name: "Helix", make: helixPoints, turn: t => Math.sin(t * .13) * .4, tilt: .1, roll: 0, spin: [COIL.axis, .32], arc: "line", svg: '<path d="M7 2c0 7 10 7 10 13 0 3-2 5-3 7M17 2c0 7-10 7-10 13 0 3 2 5 3 7M8.500 5h7M8.500 12h7M7.500 17h9"/>',
+    place: (f, rnd, age) => ({ p: COIL.at(.93 - age * .86, rnd() < .5 ? 0 : 2.5, .43), n: [0, 0, 0] }) },
+  city: { name: "Neon city", make: cityPoints, turn: t => t * .07 + .4, tilt: .3, roll: 0, arc: "up", svg: '<path d="M3 21V11h5v10M8 21V4h7v17M15 21V9h6v12M2 21h20M11 8h1M11 12h1M11 16h1M18 13h.5M18 17h.5"/>',
+    place: (f, rnd) => { const a = (hashOf(f) % 628) / 100 + (rnd() - .5) * 2, r = Math.sqrt(rnd()), x = Math.cos(a) * r, z = Math.sin(a) * r, b = CITY.all.reduce((m, b) => Math.hypot(b.x - x, b.z - z) < Math.hypot(m.x - x, m.z - z) ? b : m); return { p: [b.x + (rnd() - .5) * b.w, CITY.floor + b.h + .03 + rnd() * .03, b.z + (rnd() - .5) * b.d], n: [0, 0, 0] }; } },
+  cube: { name: "Hypercube", make: cubePoints, turn: t => t * .09 + .5, tilt: .32, roll: 0, spin: [[0, 1, 0], .05], place: round(.92), svg: '<path d="M3 7l13-3 5 4v11l-13 2-5-4zM3 7l5 4 13-3M8 11v10M9.500 9l5-1 2.500 2v4.500l-5 1-2.500-2z"/>' },
+  brain: { name: "Brain", make: brainPoints, turn: t => .3 + Math.sin(t * .16) * .55, tilt: .16, roll: 0, place: (f, rnd) => { const u = noteDir(f, rnd); return { p: cortex(...u).slice(0, 3).map(x => x * 1.025), n: u }; }, svg: '<path d="M12 4a3 3 0 0 0-5 1 3.500 3.500 0 0 0-3 5 3.500 3.500 0 0 0 1 6 3.500 3.500 0 0 0 7 1zM12 4a3 3 0 0 1 5 1 3.500 3.500 0 0 1 3 5 3.500 3.500 0 0 1-1 6 3.500 3.500 0 0 1-7 1z"/>' },
+};
+const formIcon = f => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FORMS[f].svg}</svg>`;
+const formPick = () => { const f = store.get("brain.form"); return FORMS[f] ? f : null; };      // null: a different one every time
+const nextForm = f => { const all = Object.keys(FORMS); return all[(all.indexOf(f) + 1) % all.length]; };
 const cssRGB = (name, el) => { const m = getComputedStyle(el).getPropertyValue(name).trim().match(/^#([0-9a-f]{6})$/i), n = m ? parseInt(m[1], 16) : 0x9d8df5; return [n >> 16, n >> 8 & 255, n & 255].map(v => v / 255); };
 
-function mountBrain(canvas) {
+function mountBrain(canvas, first) {
   let tip = null, onNote = null, onMap = null, slot = null;
   const gl = canvas.getContext("webgl", { alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: "low-power" });
   if (!gl) return null;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, small = innerWidth < 900;
-  const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
-  const prog = gl.createProgram();
-  gl.attachShader(prog, shader(gl.VERTEX_SHADER, `
-    attribute vec3 p, n, c; attribute vec4 k;   // k: kind (0 brain, 1 note, 2 link), strength, seed, place along the link
-    uniform vec3 r0, r1, r2, ca, cb; uniform vec2 fit; uniform float t, px, born, hot; varying vec4 v; varying float hard;
-    void main() {
-      float s = clamp(born * 1.7 - k.z * .7, 0., 1.); s = 1. - pow(1. - s, 3.);
-      vec3 q = p * (1. + .013 * sin(t * .9));
-      vec3 far = p * (1.5 + k.z) + vec3(sin(k.z * 40.), cos(k.z * 57.), sin(k.z * 91.)) * .7;
-      q = mix(far, q, s);
-      vec3 w = r0 * q.x + r1 * q.y + r2 * q.z, m = r0 * n.x + r1 * n.y + r2 * n.z;
-      float persp = 3.6 / (3.6 - w.z), front = smoothstep(-.3, .4, m.z), rim = pow(1. - abs(m.z), 2.5);
-      gl_Position = vec4((w.x) * fit.x * persp, (w.y + .07) * fit.y * persp, 0., 1.);
-      float a, size; vec3 col = c; hard = 0.;
-      if (k.x < .5) {
-        float wave = pow(max(0., sin(dot(p, vec3(2.1, 1.3, .6)) + sin(p.y * 3. + t * .23) * 1.2 - t * .8)), 14.);
-        col = mix(ca, cb, clamp(.5 + p.x * -.55 + p.y * .25, 0., 1.));
-        float lit = .52 + .72 * max(0., dot(m, vec3(-.36, .62, .7)));
-        a = k.y * (.035 + front * (.78 * lit + .16 * rim)) * (.85 + wave * 1.4); size = (1.35 + .9 * k.y + wave * .9) * persp;
-      } else if (k.x < 1.5) {
-        float beat = .5 + .5 * sin(t * 1.6 + k.z * 40.), on = step(abs(k.w - hot), .5);
-        a = mix(.13, 1., front); size = (9. + 5. * k.y + beat * 2. + on * 9.) * persp; hard = 1.; col = mix(col, vec3(1.), on * .25);
-      } else {
-        float run = fract(t * .16 + k.z), near = exp(-pow((run - k.w) * 13., 2.));
-        a = (.1 + near * .95) * mix(.12, 1., front); size = (1.5 + near * 3.6) * persp;
-      }
-      v = vec4(col, a * s); gl_PointSize = size * px;
-    }`));
-  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `
+  const program = (vertex, names) => {
+    const prog = gl.createProgram(), shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s); };
+    shader(gl.VERTEX_SHADER, `
+    uniform mat3 M0, M1; uniform vec3 ca, cb, ink; uniform vec2 fit, hole; uniform float t, px, born, m; varying vec4 v; varying float hard;
+    // from one form to the next: every point leaves at its own moment and swirls a little on the way
+    float going(float seed) { float s = clamp(m * 1.6 - seed * .6, 0., 1.); return s * s * (3. - 2. * s); }
+    vec3 onway(vec3 a, vec3 b, float s, float seed) {
+      vec3 w = mix(a, b, s); float mid = sin(s * 3.14159), r = mid * (1.1 + seed); w.xy = mat2(cos(r), sin(r), -sin(r), cos(r)) * w.xy;
+      w += mid * .28 * vec3(sin(seed * 71. + w.y * 3.), cos(seed * 47. + w.x * 3.), sin(seed * 91.));
+      float in_ = clamp(born * 1.7 - seed * .7, 0., 1.); in_ = 1. - pow(1. - in_, 3.);
+      return mix(w * (1.5 + seed) + vec3(sin(seed * 40.), cos(seed * 57.), sin(seed * 91.)) * .7, w, in_);
+    }
+    float arrived(float seed) { float s = clamp(born * 1.7 - seed * .7, 0., 1.); return 1. - pow(1. - s, 3.); }
+    float behind(vec3 w, float r) { return r > 0. && w.z < 0. ? smoothstep(r * .97, r * 1.03, length(w.xy)) : 1.; }
+    float persp(vec3 w) { return 3.6 / (3.6 - w.z); }
+    void put(vec3 w) { gl_Position = vec4(w.x * fit.x * persp(w), (w.y + .07) * fit.y * persp(w), 0., 1.); }
+    ${vertex}`);
+    shader(gl.FRAGMENT_SHADER, `
     precision mediump float; varying vec4 v; varying float hard; uniform float glow;
     void main() {
       float d = length(gl_PointCoord - .5) * 2.; if (d > 1.) discard;
       float a = hard > .5 ? smoothstep(.42, .3, d) + (1. - d) * (1. - d) * .5 : 1. - d * d;
       a = min(a, 1.) * v.a; gl_FragColor = vec4(v.rgb * a, a * glow);
-    }`));
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
-  gl.useProgram(prog); gl.enable(gl.BLEND);
-  const U = Object.fromEntries(["r0", "r1", "r2", "ca", "cb", "fit", "t", "px", "born", "hot", "glow"].map(n => [n, gl.getUniformLocation(prog, n)]));
-  const cloud = gl.createBuffer(), lights = gl.createBuffer(), count = small ? 15000 : 24000, room = Math.ceil(count * 1.2);
-  const use = buf => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); [["p", 3, 0], ["n", 3, 3], ["c", 3, 6], ["k", 4, 9]].forEach(([n, size, at]) => { const l = gl.getAttribLocation(prog, n); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 52, at * 4); }); };
-  use(cloud); gl.bufferData(gl.ARRAY_BUFFER, room * 52, gl.STATIC_DRAW);
-  let made = 0, whole = false; const points = brainPoints(count);
-  const grow = () => {
-    if (dead) return; const end = performance.now() + 4, out = []; let got = made;
-    while (!whole && performance.now() < end) for (let i = 0; i < 40; i++) { const p = points.next(); if (p.done || got >= room) { whole = true; break; } for (let j = 0; j < 13; j++) out.push(p.value[j]); got++; }
-    gl.bindBuffer(gl.ARRAY_BUFFER, cloud); gl.bufferSubData(gl.ARRAY_BUFFER, made * 52, new Float32Array(out)); made = got;
-    if (!whole) setTimeout(grow, 6); else if (calm) draw(performance.now());
+    }`);
+    names.forEach((n, i) => gl.bindAttribLocation(prog, i, n)); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.warn(gl.getShaderInfoLog(gl.getAttachedShaders(prog)[0]) || gl.getProgramInfoLog(prog)); return null; }
+    const at = {}; for (const n of ["M0", "M1", "ca", "cb", "ink", "fit", "hole", "t", "px", "born", "m", "hot", "glow"]) at[n] = gl.getUniformLocation(prog, n);
+    return { prog, at };
+  };
+  const dust = program(`
+    attribute vec3 p0, n0, e0, p1, n1, e1; attribute float seed;
+    vec3 around(vec3 p, vec3 k, float a) { return p * cos(a) + cross(k, p) * sin(a) + k * dot(k, p) * (1. - cos(a)); }
+    // where a point of a form is right now, and how bright
+    vec4 live(vec3 p, vec3 n, vec3 e, mat3 M, float hid) {
+      float g = e.y, a = e.x; vec3 w;
+      if (abs(g) < .001) {
+        w = M * p; vec3 d = M * n; float solid = step(.1, dot(n, n));
+        float lit = .52 + .72 * max(0., dot(d, vec3(-.36, .62, .7))), front = smoothstep(-.3, .4, d.z);
+        a *= mix(.5, .035 + front * (.78 * lit + .16 * pow(1. - min(1., abs(d.z)), 2.5)), solid);
+      } else {
+        if (g < 10.) w = M * around(p, n, t * g);
+        else if (g < 25.) { float r = t * .05; w = p; a *= .9 + .1 * sin(t * 1.3 + p.x * 9.); }
+        else if (g < 35.) {
+          vec4 q = vec4(p, n.x); float r = t * .32, s = t * .21;
+          q.xw = mat2(cos(r), sin(r), -sin(r), cos(r)) * q.xw; q.yz = mat2(cos(s), sin(s), -sin(s), cos(s)) * q.yz;
+          w = M * (q.xyz * 1.75 / (2.15 - q.w)); a *= .55 + .45 * smoothstep(-.7, .7, q.w);
+        } else { float u = fract(t * .11 + n.x); w = M * vec3(p.x, mix(p.y, n.y, u), p.z); a *= sin(u * 3.14159); }
+        a *= mix(.32, 1., smoothstep(-1., .7, w.z)) * .8;
+      }
+      return vec4(w, a * behind(w, hid));
+    }
+    void main() {
+      float s = going(seed), mid = sin(s * 3.14159);
+      vec4 a = live(p0, n0, e0, M0, hole.x), b = live(p1, n1, e1, M1, hole.y);
+      vec3 w = onway(a.xyz, b.xyz, s, seed) * (1. + .01 * sin(t * .9));
+      float light = mix(a.w, b.w, s) * (1. - mid * .62) + mid * .05, tint = mix(e0.z, e1.z, s), force = mix(e0.x, e1.x, s);
+      float wave = pow(max(0., sin(dot(w, vec3(2.1, 1.3, .6)) + sin(w.y * 3. + t * .23) * 1.2 - t * .8)), 14.);
+      put(w); hard = 0.;
+      v = vec4(mix(mix(ca, cb, clamp(tint, 0., 1.)), ink, clamp(tint - 1., 0., 1.) * (1. - mid * .7)), light * (.85 + wave * 1.2) * arrived(seed));
+      gl_PointSize = (1.35 + .9 * force + wave * .8 + mid * .5) * persp(w) * px;
+    }`, ["p0", "n0", "e0", "p1", "n1", "e1", "seed"]);
+  const stars = dust && program(`
+    attribute vec3 p0, n0, p1, n1, c; attribute vec4 k; uniform float hot;      // k: kind (1 note, 2 link), strength, seed, place along the link
+    float facing(vec3 w, vec3 n, mat3 M) { return dot(n, n) > .1 ? smoothstep(-.3, .4, (M * n).z) : smoothstep(-1.1, .4, w.z); }
+    void main() {
+      vec3 a = M0 * p0, b = M1 * p1; float s = going(k.z), front = mix(facing(a, n0, M0) * behind(a, hole.x), facing(b, n1, M1) * behind(b, hole.y), s);
+      vec3 w = onway(a, b, s, k.z), col = c; float light, size; hard = 0.;
+      if (k.x < 1.5) {
+        float beat = .5 + .5 * sin(t * 1.6 + k.z * 40.), on = step(abs(k.w - hot), .5);
+        light = mix(.13, 1., front); size = 9. + 5. * k.y + beat * 2. + on * 9.; hard = 1.; col = mix(col, vec3(1.), on * .25);
+      } else {
+        float run = fract(t * .16 + k.z), near = exp(-pow((run - k.w) * 13., 2.));
+        light = (.1 + near * .95) * mix(.12, 1., front); size = 1.5 + near * 3.6;
+      }
+      put(w); v = vec4(col, light * arrived(k.z)); gl_PointSize = size * persp(w) * px;
+    }`, ["p0", "n0", "p1", "n1", "c", "k"]);
+  if (!dust || !stars) return null;
+  gl.enable(gl.BLEND); for (let i = 0; i < 6; i++) gl.enableVertexAttribArray(i);
+  const N = small ? 15000 : 24000, lights = gl.createBuffer(), seeds = gl.createBuffer(), rnd0 = randomFrom(99);
+  gl.bindBuffer(gl.ARRAY_BUFFER, seeds); gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from({ length: N }, rnd0), gl.STATIC_DRAW);
+  // a form's points are made a few at a time, so nothing waits for them, and kept
+  const ready = {};
+  const prepare = (id, done) => {
+    const f = ready[id] ||= { buf: null, made: 0, whole: false, then: [] }; if (f.whole) return done?.(); if (done) f.then.push(done); if (f.buf) return;
+    f.buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, f.buf); gl.bufferData(gl.ARRAY_BUFFER, N * 36, gl.STATIC_DRAW);
+    const points = FORMS[id].make(N), more = () => {
+      if (dead) return; const end = performance.now() + 4, out = []; let got = f.made;
+      while (got < N && performance.now() < end) for (let i = 0; i < 40 && got < N; i++, got++) { const p = points.next().value || [0, 0, 0, 0, 0, 0, 0, 0, 0]; for (let j = 0; j < 9; j++) out.push(p[j]); }
+      gl.bindBuffer(gl.ARRAY_BUFFER, f.buf); gl.bufferSubData(gl.ARRAY_BUFFER, f.made * 36, new Float32Array(out)); f.made = got;
+      if (got < N) return setTimeout(more, 6);
+      f.whole = true; f.then.splice(0).forEach(go => go()); if (calm) draw(performance.now());
+    }; more();
   };
 
-  // your notes, each at its own fixed place (the newest 170, so it stays readable)
-  const place3d = notes => { const newest = notes.filter(n => !AI_ONLY.includes(folderOf(n.path))).sort((a, b) => b.mtime - a.mtime).slice(0, 170), now = Date.now() / 1000;
-  return newest.map((n, i) => {
-    const rnd = randomFrom(hashOf(n.path)), at = BRAIN_AREA[folderOf(n.path)] || [.45, .3], side = rnd() < .5 ? -1 : 1;
-    const d = [at[0] + (rnd() - .5) * .95, at[1] + (rnd() - .5) * .8, side * (.3 + rnd() * .75)], l = Math.hypot(...d), u = d.map(x => x / l), q = cortex(...u);
-    return { path: n.path, title: n.title, f: folderOf(n.path), p: q.slice(0, 3).map(x => x * 1.025), n: u, seed: rnd(), hot: i + 1, fresh: Math.max(0, 1 - (now - n.mtime) / 864e3) };
-  }); };
-  let dots = [], edges = [], total = 0, dark = true;
+  // your notes, each at its own fixed place in every form (the newest 170, so it stays readable)
+  let from = first, to = first, morph = 1, morphAt = 0, list = [], dots = [], edges = [], total = 0, dark = true;
+  const place3d = id => { const by = {}; list.forEach((n, i) => { const at = FORMS[id].place(folderOf(n.path), randomFrom(hashOf(n.path)), i / Math.max(1, list.length - 1)); by[n.path] = at; }); return by; };
+  const linkPath = (id, a, b, u) => {       // along the surface, over the roofs, or straight across
+    const m = a.p.map((x, j) => x + (b.p[j] - x) * u), up = Math.sin(u * Math.PI), kind = FORMS[id].arc;
+    if (kind === "up") { m[1] += up * (.12 + .3 * Math.hypot(a.p[0] - b.p[0], a.p[2] - b.p[2])); return [m, [0, 0, 0]]; }
+    if (kind === "line") return [m, [0, 0, 0]];
+    const n = unit(m), want = Math.hypot(...a.p) * (1 - u) + Math.hypot(...b.p) * u + up * .13; return [n.map(x => x * want), a.n[0] || a.n[1] || a.n[2] ? n : [0, 0, 0]];
+  };
   const build = () => {
-    const el = document.documentElement, bg = cssRGB("--bg", el), out = []; dark = bg[0] + bg[1] + bg[2] < 1.2;
-    const color = {}, colorOf = f => color[f] ||= cssRGB(`--f-${["inbox", "notes", "memory", "journal", "sources", "wiki", "schema"].includes(f) ? f : "other"}`, el), by = {};
-    dots.forEach(d => by[d.path] = d);
-    for (const e of edges.filter(e => by[e.s] && by[e.t] && e.s !== e.t).slice(0, 150)) {
-      const a = by[e.s], b = by[e.t], seed = randomFrom(hashOf(e.s + e.t))(), ca = colorOf(a.f), cb = colorOf(b.f), steps = 34;
-      for (let i = 0; i <= steps; i++) {
-        const u = i / steps, m = a.p.map((x, j) => x + (b.p[j] - x) * u), l = Math.hypot(...m) || 1, want = Math.hypot(...a.p) * (1 - u) + Math.hypot(...b.p) * u + Math.sin(u * Math.PI) * .13, n = m.map(x => x / l);
-        out.push(...n.map(x => x * want), ...n, ...ca.map((x, j) => x + (cb[j] - x) * u), 2, 1, seed, u);
-      }
+    const el = document.documentElement, bg = cssRGB("--bg", el), out = [], now = Date.now() / 1000; dark = bg[0] + bg[1] + bg[2] < 1.2;
+    const color = {}, colorOf = f => color[f] ||= cssRGB(`--f-${["inbox", "notes", "memory", "journal", "sources", "wiki", "schema"].includes(f) ? f : "other"}`, el);
+    const A = place3d(from), B = from === to ? A : place3d(to);
+    for (const e of edges.filter(e => B[e.s] && B[e.t] && e.s !== e.t).slice(0, 150)) {
+      const seed = randomFrom(hashOf(e.s + e.t))(), ca = colorOf(folderOf(e.s)), cb = colorOf(folderOf(e.t)), steps = 34;
+      for (let i = 0; i <= steps; i++) { const u = i / steps, b = linkPath(to, B[e.s], B[e.t], u), a = from === to ? b : linkPath(from, A[e.s], A[e.t], u); out.push(...a[0], ...a[1], ...b[0], ...b[1], ...ca.map((x, j) => x + (cb[j] - x) * u), 2, 1, seed, u); }
     }
-    dots.forEach(d => out.push(...d.p, ...d.n, ...colorOf(d.f), 1, d.fresh, d.seed, d.hot));
-    total = out.length / 13; gl.bindBuffer(gl.ARRAY_BUFFER, lights); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
-    gl.uniform3fv(U.ca, cssRGB("--accent", el)); gl.uniform3fv(U.cb, cssRGB("--f-memory", el)); gl.uniform1f(U.glow, dark ? .55 : 1);
+    dots = list.map((n, i) => ({ path: n.path, title: n.title, ...B[n.path], hot: i + 1 }));
+    dots.forEach((d, i) => { const a = A[d.path]; out.push(...a.p, ...a.n, ...d.p, ...d.n, ...colorOf(folderOf(d.path)), 1, Math.max(0, 1 - (now - list[i].mtime) / 864e3), randomFrom(hashOf(d.path) + 1)(), d.hot); });
+    total = out.length / 19; gl.bindBuffer(gl.ARRAY_BUFFER, lights); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+    for (const { prog, at } of [dust, stars]) { gl.useProgram(prog); gl.uniform3fv(at.ca, cssRGB("--accent", el)); gl.uniform3fv(at.cb, cssRGB("--f-memory", el)); gl.uniform3fv(at.ink, dark ? [1, 1, 1] : [.13, .1, .25]); gl.uniform1f(at.glow, dark ? .55 : 1); }
     gl.blendFunc(gl.ONE, dark ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
   };
-  let w = 0, h = 0, fit = [1, 1], raf = 0, seen = true, dead = false, t0 = performance.now(), last = 0, used = t0, turn = 0, push = 0, tilt = 0, want = 0, hot = null, drag = null, R = null, level = 0, slow = 0, beats = 0, prev = 0;
+  let w = 0, h = 0, fit = [1, 1], px = 1, raf = 0, seen = true, dead = false, t0 = performance.now(), last = 0, used = t0, turn = 0, push = 0, tilt = 0, want = 0, hot = null, drag = null, L = null, level = 0, slow = 0, beats = 0, prev = 0;
   const size = () => {
     const dpr = Math.min(devicePixelRatio || 1, [2, 1.5, 1.15][level]); w = canvas.clientWidth; h = canvas.clientHeight; if (!w || !h) return;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); } gl.viewport(0, 0, canvas.width, canvas.height);
-    const s = Math.min(w / 2.5, h / 1.98); fit = [2 * s / w, 2 * s / h]; gl.uniform2fv(U.fit, fit); gl.uniform1f(U.px, dpr * Math.max(.72, Math.min(1.25, s / 190))); draw(performance.now());      // in the same frame, so it never blinks
+    const s = Math.min(w / 2.5, h / 1.98); fit = [2 * s / w, 2 * s / h]; px = dpr * Math.max(.72, Math.min(1.25, s / 190)); draw(performance.now());      // in the same frame, so it never blinks
   };
-  const rotated = (a, b, [x, y, z]) => { const X = x * Math.cos(a) + z * Math.sin(a), Z = -x * Math.sin(a) + z * Math.cos(a); return [X, y * Math.cos(b) - Z * Math.sin(b), y * Math.sin(b) + Z * Math.cos(b)]; };
+  const spun = ([x, y, z], k, a) => { const c = Math.cos(a), s = Math.sin(a), d = (k[0] * x + k[1] * y + k[2] * z) * (1 - c); return [x * c + (k[1] * z - k[2] * y) * s + k[0] * d, y * c + (k[2] * x - k[0] * z) * s + k[1] * d, z * c + (k[0] * y - k[1] * x) * s + k[2] * d]; };
+  const view = (id, t, notes) => {        // three columns: where x, y and z end up on screen
+    const f = FORMS[id]; return [[1, 0, 0], [0, 1, 0], [0, 0, 1]].flatMap(v => { if (notes && f.spin) v = spun(v, f.spin[0], t * f.spin[1]); return spun(spun(spun(v, [0, 1, 0], f.turn(t) + turn), [1, 0, 0], f.tilt + tilt), [0, 0, 1], f.roll); });
+  };
   const draw = now => {
     const t = calm ? 3 : (now - t0) / 1000; push *= .95; if (!drag) turn += push; tilt += (want - tilt) * .06;
-    const a = .3 + Math.sin(t * .16) * .55 + turn, b = .16 + tilt;
-    R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(v => rotated(a, b, v));
-    gl.uniform3fv(U.r0, R[0]); gl.uniform3fv(U.r1, R[1]); gl.uniform3fv(U.r2, R[2]);
-    gl.uniform1f(U.t, t); gl.uniform1f(U.born, calm ? 1 : Math.min(1, t / 1.9)); gl.uniform1f(U.hot, hot ? hot.hot : -9);
+    if (morph < 1) { morph = Math.min(1, (now - morphAt) / 1900); if (morph === 1) { from = to; build(); } }
+    const a = ready[from], b = ready[to]; L = view(to, t, true);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    use(cloud); gl.drawArrays(gl.POINTS, 0, Math.floor(made * (level === 2 ? .6 : 1))); if (total) { use(lights); gl.drawArrays(gl.POINTS, 0, total); }
+    const set = ({ prog, at }, notes) => {
+      gl.useProgram(prog); gl.uniformMatrix3fv(at.M0, false, view(from, t, notes)); gl.uniformMatrix3fv(at.M1, false, notes ? L : view(to, t)); gl.uniform2fv(at.fit, fit); gl.uniform2f(at.hole, FORMS[from].hole || 0, FORMS[to].hole || 0);
+      gl.uniform1f(at.t, t); gl.uniform1f(at.px, px); gl.uniform1f(at.born, calm ? 1 : Math.min(1, t / 1.9)); gl.uniform1f(at.m, morph);
+    };
+    set(dust); gl.enableVertexAttribArray(6);
+    [a, b].forEach((f, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, f.buf); for (let j = 0; j < 3; j++) gl.vertexAttribPointer(i * 3 + j, 3, gl.FLOAT, false, 36, j * 12); });
+    gl.bindBuffer(gl.ARRAY_BUFFER, seeds); gl.vertexAttribPointer(6, 1, gl.FLOAT, false, 4, 0);
+    gl.drawArrays(gl.POINTS, 0, Math.floor(Math.min(a.made, b.made) * (level === 2 ? .6 : 1))); gl.disableVertexAttribArray(6);
+    if (total) {
+      set(stars, true); gl.uniform1f(stars.at.hot, hot ? hot.hot : -9); gl.bindBuffer(gl.ARRAY_BUFFER, lights);
+      [3, 3, 3, 3, 3, 4].forEach((n, i) => gl.vertexAttribPointer(i, n, gl.FLOAT, false, 76, i * 12)); gl.drawArrays(gl.POINTS, 0, total);
+    }
     if (hot && tip) { const s = spot(hot); tip.style.left = slot.offsetLeft + s[0] + "px"; tip.style.top = slot.offsetTop + s[1] + "px"; tip.classList.toggle("below", s[1] < 60); }
   };
-  const spot = d => { const v = [0, 1, 2].map(i => R[0][i] * d.p[0] + R[1][i] * d.p[1] + R[2][i] * d.p[2]), nz = R[0][2] * d.n[0] + R[1][2] * d.n[1] + R[2][2] * d.n[2], k = 3.6 / (3.6 - v[2]);
-    return [(v[0] * fit[0] * k + 1) * w / 2, (1 - (v[1] + .07) * fit[1] * k) * h / 2, nz]; };
+  const spot = d => { const on = q => [0, 1, 2].map(i => L[i] * q[0] + L[3 + i] * q[1] + L[6 + i] * q[2]), v = on(d.p), k = 3.6 / (3.6 - v[2]), r = FORMS[to].hole;
+    const shown = r && v[2] < 0 && Math.hypot(v[0], v[1]) < r ? -1 : d.n[0] || d.n[1] || d.n[2] ? on(d.n)[2] : 1;
+    return [(v[0] * fit[0] * k + 1) * w / 2, (1 - (v[1] + .07) * fit[1] * k) * h / 2, shown]; };
   const frame = now => {
     raf = 0; if (dead || !seen || document.hidden) return;
     if (!canvas.isConnected) return;
     raf = requestAnimationFrame(frame);
     if ($("#modal")?.classList.contains("open")) { prev = 0; return; }        // it holds still behind a dialog
     // a phone that can't keep up gets a slightly simpler brain instead of a stuttering one
-    if (prev && whole && level < 2) { beats++; if (now - prev > 24) slow++; if (beats >= 60) { if (slow > 24) { level++; size(); } beats = slow = 0; } }
+    if (prev && ready[to].whole && level < 2) { beats++; if (now - prev > 24) slow++; if (beats >= 60) { if (slow > 24) { level++; size(); } beats = slow = 0; } }
     prev = now;
     if (now - last < (now - used > 12000 ? 32 : 14)) return;     // half the frames once nobody has touched it for a while: easier on the battery
     last = now; draw(now);
   };
   const go = () => { prev = 0; if (!dead && !raf && !calm) raf = requestAnimationFrame(frame); };
   const pick = (e, reach) => { const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = null, d0 = reach;
-    if (R) for (const d of dots) { const s = spot(d), r = Math.hypot(s[0] - x, s[1] - y); if (s[2] > .05 && r < d0) { d0 = r; best = d; } } return best; };
+    if (L && morph === 1) for (const d of dots) { const s = spot(d), r = Math.hypot(s[0] - x, s[1] - y); if (s[2] > .05 && r < d0) { d0 = r; best = d; } } return best; };
   const light = d => { hot = d; canvas.classList.toggle("on-note", !!d); if (tip) { if (d) tip.textContent = d.title; tip.classList.toggle("show", !!d); } if (calm) draw(performance.now()); };
   canvas.onpointerdown = e => { used = performance.now(); drag = { x: e.clientX, x0: e.clientX, y0: e.clientY, id: e.pointerId }; push = 0; };
   canvas.onpointermove = e => {
@@ -1802,19 +1963,29 @@ function mountBrain(canvas) {
   canvas.addEventListener("webglcontextlost", () => { if (!dead) { stop(); canvas.remove(); if (S.brain === self) S.brain = null; } });
   addEventListener("brain-look", look); document.addEventListener("visibilitychange", go);
   const self = {
+    get form() { return self.want; }, want: first,
+    show(id) {                          // turn into another form
+      if (self.want === id) return; self.want = id; light(null);
+      prepare(id, () => { if (self.want !== id || to === id && morph === 1) return; if (morph < .5) to = from; from = to; to = id; morph = calm ? 1 : 0; morphAt = performance.now(); if (calm) from = to; look(); used = morphAt; go(); });
+    }, prepare,
     into(el, o) { light(null); drag = null; slot = el; tip = o.tip || null; onNote = o.onNote; onMap = o.onMap; if (canvas.parentNode !== el) el.replaceChildren(canvas); seen = true; size(); go(); },
-    notes(list) { self.of = list; dots = place3d(list); look(); }, links(list) { edges = list; look(); },
+    notes(all) { self.of = all; list = all.filter(n => !AI_ONLY.includes(folderOf(n.path))).sort((a, b) => b.mtime - a.mtime).slice(0, 170); look(); }, links(all) { edges = all; look(); },
   };
-  build(); ro.observe(canvas); io.observe(canvas); grow();
+  build(); prepare(first); ro.observe(canvas); io.observe(canvas);
   return self;
 }
-// There is one brain, and it moves along to the page you open: nothing to load again, and it keeps turning where it was.
+// There is one of these, and it moves along to the page you open: nothing to load again. Unless you picked a form, it becomes a different one there.
 function showBrain(el, opts = {}) {
-  const b = S.brain ||= mountBrain(document.createElement("canvas")), notes = opts.notes || S.notes; if (!b) return el.remove();
+  const old = S.brain, start = formPick() || (old ? nextForm(old.form) : nextForm(store.get("brain.lastform"))), b = S.brain ||= mountBrain(document.createElement("canvas"), start), notes = opts.notes || S.notes; if (!b) return el.remove();
   b.into(el, { onNote: p => go(noteHref(p)), ...opts });
+  if (old) setTimeout(() => { if (el.isConnected) b.show(formPick() || start); }, 250);
+  setTimeout(() => b.prepare(nextForm(b.form)), 3000);        // the next one is ready when you want it
+  store.set("brain.lastform", start); formLabel(start);
   if (b.of === notes) return;
   b.notes(notes); if (notes.length) setTimeout(() => { if (b.of === notes) graphData().then(g => { if (b.of === notes) b.links(g.edges); }).catch(() => {}); }, 900);
 }
+function formLabel(id) { const b = $("#heroForm"); if (b) { b.innerHTML = formIcon(id) + `<span>${FORMS[id].name}</span>`; b.title = "Turn it into something else"; b.setAttribute("aria-label", `${FORMS[id].name}. Turn it into something else`); } }
+function changeForm(id) { store.set("brain.form", id); const f = FORMS[id] ? id : S.brain?.form; if (f) { S.brain?.show(f); formLabel(f); S.brain?.prepare(nextForm(f)); } }
 // A ring that draws itself: parts = [[amount, colour]]
 function gauge(parts, total, big, small, cls = "") {
   const r = 44, len = 2 * Math.PI * r; let at = 0;
@@ -3904,6 +4075,9 @@ function showLook() {
       <div class="swatches">${Object.entries(ACCENTS).map(([n, c]) => `<button class="swatch ${a === n ? "on" : ""}" data-a="${n}" title="${n}" style="background:${c[dark ? 1 : 0]}"></button>`).join("")}
         <label class="swatch ${ACCENTS[a] ? "" : "on"}" title="Pick any colour" style="background:${ACCENTS[a] ? "conic-gradient(red,yellow,lime,cyan,blue,magenta,red)" : a}"><input type="color" id="accentPick" value="${ACCENTS[a] ? "#6d5bd0" : a}"></label></div>
       <p class="hint">Saved on this device. Buttons, links and the graph follow it.</p>
+      <div class="look-label">What your notes look like on Today and Chat</div>
+      <div class="forms">${[["mix", "Surprise me"], ...Object.entries(FORMS).map(([id, f]) => [id, f.name])].map(([id, name]) => `<button class="btn ${(formPick() || "mix") === id ? "active" : ""}" data-form="${id}">${id === "mix" ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>' : formIcon(id)}<span>${name}</span></button>`).join("")}</div>
+      <p class="hint">“Surprise me” becomes a different one each time you open Today or a new chat.</p>
       <div class="row"><button class="btn primary" id="lookDone">Done</button></div>`;
     $("#modal").querySelectorAll("[data-t]").forEach(b => b.onclick = e => {
       const change = () => { store.set("brain.theme", b.dataset.t); applyLook(); paint(); }, x = e.clientX, y = e.clientY;
@@ -3912,6 +4086,7 @@ function showLook() {
         { duration: 420, easing: "cubic-bezier(.4,0,.2,1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
     });
     $("#modal").querySelectorAll("[data-a]").forEach(b => b.onclick = () => { store.set("brain.accent", b.dataset.a); applyLook(); paint(); });
+    $("#modal").querySelectorAll("[data-form]").forEach(b => b.onclick = () => { changeForm(b.dataset.form); paint(); });
     $("#accentPick").oninput = e => { store.set("brain.accent", e.target.value); applyLook(); };
     $("#accentPick").onchange = () => paint();
     $("#lookDone").onclick = closeModal;
