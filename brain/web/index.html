@@ -63,21 +63,14 @@ header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; backgr
 .btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .btn.danger { color: var(--danger); }
 .icon-btn { padding: 7px; }
-.main { display: grid; grid-template-columns: 270px 1fr 280px; min-height: 0; }
-.main.no-right { grid-template-columns: 270px 1fr; }
+.main { display: grid; grid-template-columns: 304px 1fr 280px; min-height: 0; }
+.main.no-right { grid-template-columns: 304px 1fr; }
 aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; min-height: 0; }
 aside.right { border-right: 0; border-left: 1px solid var(--border); padding: 14px; }
 section.content { overflow-y: auto; min-height: 0; position: relative; }
 
 /* sidebar: a few shortcuts, a "More" dropdown, then folders that fold away */
-.side-nav { padding: 10px 8px 4px; }
-.side-nav a, .side-more > summary { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 14px; cursor: pointer; }
-.side-nav a:hover, .side-more > summary:hover, .folder > summary:hover, .folder .subdir > summary:hover, .note-link:hover { background: var(--panel-2); }
-.side-nav a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.side-more > summary { list-style: none; color: var(--muted); }
-.side-more > summary::-webkit-details-marker { display: none; }
-.side-more[open] > summary { color: var(--text); }
-.side-more .side-nav { padding: 0 0 4px 12px; }
+.folder > summary:hover, .folder .subdir > summary:hover, .note-link:hover { background: var(--panel-2); }
 svg.ic { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 svg.chev { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); transition: transform .15s; }
 details[open] > summary > svg.chev { transform: rotate(90deg); }
@@ -85,9 +78,8 @@ details[open] > summary > svg.chev { transform: rotate(90deg); }
 .side-folders { padding: 0 8px 16px; }
 .folder > summary { list-style: none; cursor: pointer; padding: 7px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 8px; color: var(--text); }
 .folder > summary::-webkit-details-marker { display: none; }
-.folder > summary .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .folder > summary .nm { text-transform: capitalize; }
-.folder > summary .count, .folder .subdir > summary .count { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--muted); }
+.folder .subdir > summary .count { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--muted); }
 .folder .kids { margin: 1px 0 4px 16px; padding-left: 6px; border-left: 1px solid var(--border); }
 .folder .subdir > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; font-size: 13.5px; color: var(--text); }
 .folder .subdir > summary::-webkit-details-marker { display: none; }
@@ -525,7 +517,7 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
   .chat-top .pill .m { display: none; }
   .chat-top .btn { padding: 6px 9px; }
   .main, .main.no-right { grid-template-columns: 1fr; }
-  aside.left { position: fixed; top: 0; bottom: 0; left: 0; width: min(85vw, 320px); z-index: 40; transform: translateX(-100%); transition: transform .2s; box-shadow: var(--shadow); }
+  aside.left { position: fixed; top: 0; bottom: 0; left: 0; width: min(88vw, 340px); z-index: 40; transform: translateX(-100%); transition: transform .2s; box-shadow: var(--shadow); }
   aside.left.open { transform: none; }
   aside.right { display: none; }
   .only-mobile { display: block; }
@@ -587,12 +579,43 @@ input:focus-visible, textarea:focus-visible { outline: 0; }
 header { background: var(--bg); border-bottom-color: transparent; padding: 10px 14px; }
 aside.left { background: var(--bg); border-right-color: transparent; }
 .search input { border-radius: 14px; border-color: transparent; padding-top: 10px; padding-bottom: 10px; transition: border-color .2s, background-color .2s; }
-.side-nav a, .side-more > summary { position: relative; padding: 10px 12px; border-radius: 12px; font-size: 15px; gap: 12px; }
-.side-nav a.on { background: none; }
 .nav-pill { position: absolute; inset: 0; border-radius: 12px; background: var(--accent-soft); z-index: -1; }
-.side-nav { position: relative; z-index: 0; }
 svg.ic { width: 19px; height: 19px; }
 .side-new { display: none; margin: 14px 14px 4px; width: calc(100% - 28px); justify-content: center; min-height: 46px; }
+
+/* the menu: live tiles. Each place has its own colour (--c) and a small picture that moves when you point at it or are there */
+aside.left { display: flex; flex-direction: column; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 6px 14px 10px; }
+.tile { --c: var(--accent); position: relative; overflow: hidden; isolation: isolate; display: grid; align-content: end; min-height: 108px; padding: 13px 14px; border-radius: 22px; color: var(--text); text-decoration: none;
+  background: color-mix(in srgb, var(--c) 13%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 18%, transparent); transition: transform .3s var(--out), background-color .25s, box-shadow .25s; }
+.tile::before { content: ""; position: absolute; z-index: -1; left: var(--mx, 80%); top: var(--my, 0%); width: 220px; height: 220px; margin: -110px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 42%, transparent), transparent); opacity: .35; transition: opacity .3s; }
+.tile.wide { grid-column: 1 / -1; } .tile:active { transform: scale(.97); }
+@media (hover: hover) { .tile:hover { transform: translateY(-2px); } .tile:hover::before { opacity: .9; } }
+.tile.on { background: color-mix(in srgb, var(--c) 27%, var(--panel)); box-shadow: inset 0 0 0 2px var(--c); } .tile.on::before { opacity: .8; }
+.tile b { font-family: var(--head); font-weight: 650; font-size: 17px; line-height: 1.2; letter-spacing: -.01em; } .tile small { font-size: 13px; line-height: 1.35; color: color-mix(in srgb, var(--text) 74%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .art { position: absolute; left: 13px; top: 12px; width: 34px; height: 34px; fill: none; stroke: var(--c); stroke-width: 2.200; stroke-linecap: round; stroke-linejoin: round; overflow: visible; } .tile .art * { transform-box: fill-box; transform-origin: center; }
+.tile .art .fill { fill: color-mix(in srgb, var(--c) 26%, var(--panel)); }
+.tile .num { position: absolute; right: 14px; top: 9px; font-family: var(--head); font-weight: 650; font-size: 30px; line-height: 1.2; letter-spacing: -.03em; } .tile .num.bump { animation: bump .45s var(--spring); }
+@keyframes bump { 0% { transform: scale(.6); opacity: 0; } }
+.t-today { --c: var(--f-inbox); min-height: 126px; } .t-chat { --c: var(--f-notes); } .t-tasks { --c: var(--f-memory); } .t-study { --c: var(--f-journal); } .t-work { --c: #4b86d9; } .t-map { --c: var(--f-wiki); min-height: 92px; }
+.t-today .sky { position: absolute; right: 12px; top: 14px; width: 132px; height: 74px; fill: none; stroke-width: 2.500; stroke-linecap: round; overflow: visible; } .t-today .sky .way { stroke: color-mix(in srgb, var(--c) 26%, transparent); } .t-today .sky .gone { stroke: var(--c); }
+.t-today .sky circle { fill: var(--c); } .t-today .sky .halo { opacity: .22; transform-box: fill-box; transform-origin: center; animation: halo 3.200s ease-in-out infinite; } @keyframes halo { 50% { transform: scale(1.350); opacity: .1; } }
+.t-today .day { font-family: var(--head); font-weight: 650; font-size: 46px; line-height: 1; letter-spacing: -.04em; margin-bottom: 6px; }
+.t-map .stars { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; } .t-map .stars path { fill: none; stroke: color-mix(in srgb, var(--c) 45%, transparent); stroke-width: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .tile:is(:hover, .on) .wave { animation: wave 1s ease-in-out infinite alternate; } .tile .wave:nth-of-type(2) { animation-delay: -.4s !important; } .tile .wave:nth-of-type(3) { animation-delay: -.7s !important; } @keyframes wave { from { transform: scaleY(.4); } to { transform: scaleY(1.300); } }
+  .tile:is(:hover, .on) .draw { animation: draw .7s var(--out); } .tile .draw { stroke-dasharray: 40; } @keyframes draw { from { stroke-dashoffset: 40; } }
+  .tile .fan { transition: transform .45s var(--spring); } .tile:is(:hover, .on) .fan.l { transform: rotate(-16deg) translateX(-4px); } .tile:is(:hover, .on) .fan.r { transform: rotate(10deg) translateX(3px); }
+  .t-map:is(:hover, .on) .stars circle { animation: twinkle 1.600s ease-in-out infinite alternate; } @keyframes twinkle { to { opacity: .35; } }
+}
+.side-label { padding: 12px 20px 6px; font-size: 14px; }
+.side-folders { padding: 0 10px 10px; }
+.folder > summary { padding: 6px 10px 6px 8px; border-radius: 14px; font-size: 15px; gap: 11px; } .folder > summary .chev { margin-left: auto; }
+.folder > summary .count { min-width: 30px; height: 30px; padding: 0 6px; border-radius: 10px; display: grid; place-items: center; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text); background: color-mix(in srgb, var(--fc) 24%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fc) 40%, transparent); transition: background-color .2s; }
+.folder[open] > summary .count { background: color-mix(in srgb, var(--fc) 45%, var(--panel)); } .folder .kids { margin-left: 22px; border-left-color: color-mix(in srgb, var(--fc, var(--accent)) 45%, transparent); }
+.tools { position: sticky; bottom: 0; z-index: 2; margin-top: auto; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--border); }
+.tools a { display: grid; justify-items: center; gap: 4px; padding: 8px 0 6px; border-radius: 14px; font-size: 12px; color: var(--muted); text-decoration: none; transition: background-color .2s, color .2s, transform .2s var(--out); } .tools a:hover { background: var(--panel-2); color: var(--text); } .tools a:active { transform: scale(.94); }
+.tools a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; } .tools .ic { transition: transform .4s var(--spring); } .tools a:hover .ic { transform: translateY(-2px); }
 
 /* the dock: the four places you go most, and + in the middle, under your thumb */
 .dock { display: none; }
@@ -612,6 +635,7 @@ svg.ic { width: 19px; height: 19px; }
   body:is([data-view="chat"], [data-view="graph"], .focus) .dock, body:has(#modal.open) .dock, body:has(aside.left.open) .dock,
   body:has(.content textarea:focus) .dock, body:has(.content input[type=text]:focus) .dock { transform: translate(-50%, 140%); opacity: 0; pointer-events: none; }
   .note, .list, div.today { padding-bottom: 130px !important; }
+  .tools { background: var(--panel); } .side-new { flex: none; }
   aside.left { background: var(--panel); transition: transform .28s var(--out); will-change: transform; border-radius: 0 24px 24px 0; }
   .scrim { display: block; opacity: 0; pointer-events: none; transition: opacity .3s; } .scrim.open { opacity: 1; pointer-events: auto; }
   .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
@@ -846,6 +870,12 @@ const ICON = {
   work: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12" rx="2"/><path d="M9 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5.5v2M3 12.5h18"/></svg>',
   study: '<svg class="ic" viewBox="0 0 24 24"><path d="M2.5 9 12 4.5 21.5 9 12 13.5z"/><path d="M6.5 11v5c3 2.4 8 2.4 11 0v-5M21.5 9v5"/></svg>',
   more: '<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
+  review: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.500 5.800M4 20v-4.500h4.500M12 8v4.500l3 1.800"/></svg>',
+  status: '<svg class="ic" viewBox="0 0 24 24"><path d="M2.500 12.500H7l2.500-7 4.500 13 2.500-6h5"/></svg>',
+  plug: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>',
+  importing: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 3v11M7.500 10l4.500 4.500L16.500 10M4 16v2.500A2.500 2.500 0 0 0 6.500 21h11a2.500 2.500 0 0 0 2.500-2.500V16"/></svg>',
+  bin: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 6.500h16M9 6.500V4h6v2.500M6.500 6.500 7.500 20h9l1-13.500M10.500 10.500v5.500M13.500 10.500v5.500"/></svg>',
+  look: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17a8.500 8.500 0 0 0 0-17z" fill="currentColor"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
   home: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 11 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
 };
@@ -854,10 +884,11 @@ const ICON = {
 /* Pages open from memory straight away; the brain is asked at the same time and the page only changes if something did. */
 const PAGES = {}, PULLS = {}, SAVING = new Set(), QUICK = /^(note|new|tasks\/|study\/(grade|undo)|work\/(grade|use|add)|capture|journal|move|undelete)/;
 let pagesAge = 0;
+const LIVE_TILES = ["today", "study", "work"];     // the menu shows numbers from these
 function pull(route) {
   if (PULLS[route]) return PULLS[route];
   const age = pagesAge, saved = Promise.race([Promise.allSettled([...SAVING]), new Promise(ok => setTimeout(ok, 3000))]),     // a tick still on its way counts too
-    mine = PULLS[route] = (SAVING.size ? saved.then(() => api("GET", route)) : api("GET", route)).then(data => { if (age === pagesAge) PAGES[route] = { data, j: JSON.stringify(data) }; return data; })
+    mine = PULLS[route] = (SAVING.size ? saved.then(() => api("GET", route)) : api("GET", route)).then(data => { if (age === pagesAge) { PAGES[route] = { data, j: JSON.stringify(data) }; if (LIVE_TILES.includes(route)) paintTiles(); } return data; })
     .finally(() => { if (PULLS[route] === mine) delete PULLS[route]; });
   return mine;
 }
@@ -1100,9 +1131,8 @@ function renderSidebar() {
   document.body.dataset.view = S.view;
   if (SIDE.notes !== S.notes || !$("#sideNav")) buildSidebar();
   const v = S.view === "studying" ? "study" : S.view, page = { home: "#" }[v] || "#" + v;
-  document.querySelectorAll(".side-nav a, #dock a").forEach(a => { const on = a.getAttribute("href") === page; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
-  const more = $(".side-more"); if (!more.open && more.querySelector(".on")) more.open = true;
-  slidePill("#sideNav", v); slidePill("#dock", v);
+  document.querySelectorAll(".tile, .tools a, #dock a").forEach(a => { const on = a.getAttribute("href") === page; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+  paintTiles(); slidePill("#dock", v);
   $("#left .note-link.current")?.classList.remove("current");
   if (S.current) {
     const parts = S.current.path.split("/").slice(0, -1);
@@ -1114,30 +1144,58 @@ function fillFolder(d) {        // a folder's notes are only drawn once you open
   const f = d.dataset.f, kids = d.querySelector(".kids");
   if (d.classList.contains("folder") && !kids.childElementCount && SIDE.groups[f]) kids.innerHTML = sideTree(SIDE.groups[f], f, JSON.parse(store.get("brain.open") || "{}"));
 }
+function sideTiles(groups) {
+  const art = { chat: '<path class="fill" d="M31 16a13 12 0 0 1-18.500 10.700L4 29l2.200-7.500A12.500 12 0 1 1 31 16z"/><path class="wave" d="M12.500 13v6"/><path class="wave" d="M18 11v10"/><path class="wave" d="M23.500 13v6"/>',
+    tasks: '<circle class="fill" cx="17" cy="17" r="13.500"/><path class="draw" d="m11 17.500 4.500 4.500L23.500 13"/>',
+    study: '<rect class="fill fan l" x="5" y="7" width="16" height="22" rx="4"/><rect class="fill fan r" x="12" y="4" width="17" height="23" rx="4"/><path class="fan r" d="M17 12h7M17 17h4"/>',
+    work: '<rect class="fill" x="3" y="10" width="28" height="19" rx="5"/><path d="M12 10V7a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v3"/><path class="draw" d="M3 18h28"/>' };
+  const small = (h, k, name) => `<a class="tile t-${k}" href="${h}"><svg class="art" viewBox="0 0 34 34" aria-hidden="true">${art[k]}</svg><span class="num" id="num-${k}"></span><b>${name}</b><small id="sub-${k}">${k === "chat" ? "Ask your notes" : "\u00a0"}</small></a>`;
+  // the little map has a star per few notes, in the colours of your own folders
+  const all = Object.entries(groups).filter(([f]) => !AI_ONLY.includes(f)), total = all.reduce((n, [, x]) => n + x.length, 0) || 1, stars = [];
+  for (const [f, x] of all) for (let i = Math.max(1, Math.round(x.length / total * 22)); i--;) { const k = stars.length * 2.39996, r = 7 + Math.sqrt(stars.length) * 11.500; stars.push([188 + Math.cos(k) * r * 1.500, 46 + Math.sin(k) * r * .700, folderColor(f)]); }
+  return `<nav class="tiles" id="sideNav" aria-label="Pages">
+    <a class="tile wide t-today" href="#"><svg class="sky" viewBox="0 0 132 74" aria-hidden="true"><path class="way" d="M6 68a60 60 0 0 1 120 0"/><path class="gone" pathLength="100" d="M6 68a60 60 0 0 1 120 0"/><g><circle class="halo" r="13"/><circle r="6.500"/></g></svg><span class="day" id="tileDay"></span><b>Today</b><small id="sub-today">\u00a0</small></a>
+    ${small("#chat", "chat", "Chat")}${small("#tasks", "tasks", "Tasks")}${small("#study", "study", "Study")}${small("#work", "work", "Work")}
+    <a class="tile wide t-map" href="#graph"><svg class="stars" viewBox="0 0 276 92" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><path d="${stars.map((a, i) => i > 1 ? `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${stars[i >> 1][0].toFixed(1)} ${stars[i >> 1][1].toFixed(1)}` : "").join("")}"/>${stars.map(([x, y, c], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i % 5 ? 2.600 : 4}" fill="${c}" style="animation-delay:-${(i * .37 % 1.600).toFixed(2)}s"/>`).join("")}</svg><b>Map</b><small>${total} note${total === 1 ? "" : "s"}</small></a></nav>`;
+}
+function paintTiles() {        // the numbers and the sun on the menu
+  if (!$("#sideNav")) return;
+  const now = new Date(), part = (now.getHours() * 60 + now.getMinutes()) / 1440, a = Math.PI * (1 - part), put = (id, v) => { const el = $("#" + id), t = String(v); if (el.textContent !== t) { const had = el.textContent; el.textContent = t; if (had.trim() && el.className === "num") { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); } } };
+  const day = now.toLocaleDateString(undefined, { weekday: "long" }); put("tileDay", now.getDate());
+  $("#sideNav .gone").setAttribute("stroke-dasharray", `${(part * 100).toFixed(1)} 200`); $("#sideNav .sky g").setAttribute("transform", `translate(${(66 + Math.cos(a) * 60).toFixed(1)} ${(68 - Math.sin(a) * 60).toFixed(1)})`);
+  const T = PAGES.today?.data?.tasks, st = PAGES.study?.data, w = PAGES.work?.data;
+  if (T) {
+    const late = T.overdue.length, due = T.today.length;
+    put("sub-today", `${day} · ${late + due ? late + due + " to do" : "nothing due"}`);
+    put("num-tasks", T.open || ""); put("sub-tasks", late ? `${late} late` : due ? `${due} due today` : T.open ? "Nothing due" : "All done");
+  }
+  if (st) { const n = st.due + Math.min(st.new, 20); put("num-study", n || ""); put("sub-study", n ? `card${n === 1 ? "" : "s"} ready` : st.decks.length ? "All caught up" : "No cards yet"); }
+  if (w) { const n = w.due + w.new; put("num-work", n || ""); put("sub-work", n ? `spec${n === 1 ? "" : "s"} to learn` : w.specs.length ? "All learned" : "No specs yet"); }
+}
+setInterval(() => { if (!document.hidden) paintTiles(); }, 60000);
+document.addEventListener("pointermove", e => {       // the light on a tile follows the mouse
+  const t = e.pointerType === "mouse" && e.target.closest?.(".tile"); if (!t) return;
+  const b = t.getBoundingClientRect(); t.style.setProperty("--mx", e.clientX - b.left + "px"); t.style.setProperty("--my", e.clientY - b.top + "px");
+}, { passive: true });
 function buildSidebar() {
   const groups = SIDE.groups = {}; SIDE.notes = S.notes;
   S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f) && !LAYERS.includes(f)).sort()].filter(f => !AI_ONLY.includes(f));
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true}');
   const v = S.view;
-  const link = (h, ic, label, on, title) => `<a href="${h}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}>${ic}${label}</a>`;
   const folder = f => `
-      <details class="folder" data-f="${esc(f)}" ${open[f] ? "open" : ""}>
-        <summary>${ICON.chev}<span class="dot" style="background:${folderColor(f)}"></span><span class="nm">${esc(f === "(root)" ? "Other" : f)}</span><span class="count">${groups[f].length}</span></summary>
+      <details class="folder" data-f="${esc(f)}" style="--fc:${folderColor(f)}" ${open[f] ? "open" : ""}>
+        <summary><span class="count">${groups[f].length}</span><span class="nm">${esc(f === "(root)" ? "Other" : f)}</span>${ICON.chev}</summary>
         <div class="kids">${open[f] ? sideTree(groups[f], f, open) : ""}</div>
       </details>`;
   const layers = LAYERS.filter(f => groups[f] && !AI_ONLY.includes(f));
-  $("#left").innerHTML = `<button class="btn primary side-new" id="sideNew">${ICON.plus} New note</button><nav class="side-nav" id="sideNav">
-      ${link("#", ICON.today, "Today", v === "home")}${link("#chat", ICON.chat, "Chat", v === "chat")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}${link("#work", ICON.work, "Work", v === "work")}${link("#graph", ICON.graph, "Map of your notes", v === "graph")}
-    </nav>
-    <details class="side-more" data-f="more" ${open.more ? "open" : ""}>
-      <summary>${ICON.more}More</summary>
-      <nav class="side-nav">${[["#review", "Week review", "review"], ["#status", "Status", "status"], ["#connections", "Connections & APIs", "connections"],
-        ["#import", "Import", "import"], ["#deleted", "Recently deleted", "deleted"], ["#look", "Appearance", ""]].map(([h, l, name]) => link(h, "", l, name && v === name)).join("")}</nav>
-    </details>
+  $("#left").innerHTML = `<button class="btn primary side-new" id="sideNew">${ICON.plus} New note</button>${sideTiles(groups)}
     ${layers.length ? `<div class="side-label">Library</div><div class="side-folders">${layers.map(folder).join("")}</div>` : ""}
     <div class="side-label">Folders</div>
-    <div class="side-folders">${order.filter(f => groups[f]).map(folder).join("")}</div>`;
+    <div class="side-folders">${order.filter(f => groups[f]).map(folder).join("")}</div>
+    <nav class="tools" aria-label="Tools and settings">${[["#review", ICON.review, "Review", "Week review"], ["#status", ICON.status, "Status", "Status and updates"], ["#connections", ICON.plug, "Connect", "Connections & APIs"],
+      ["#import", ICON.importing, "Import", "Import files"], ["#deleted", ICON.bin, "Deleted", "Recently deleted"], ["#look", ICON.look, "Look", "Appearance"]].map(([h, ic, l, t]) => `<a href="${h}" title="${t}" aria-label="${t}">${ic}${l}</a>`).join("")}</nav>`;
+  LIVE_TILES.forEach(r => { if (!PAGES[r]) pull(r).catch(() => {}); });
   $("#dock").innerHTML = [["#", ICON.today, "Today", v === "home"], ["#tasks", ICON.tasks, "Tasks", v === "tasks"], null, ["#study", ICON.study, "Study", v === "study"], ["#chat", ICON.chat, "Chat", v === "chat"]]
     .map(x => x ? `<a href="${x[0]}" class="${x[3] ? "on" : ""}" ${x[3] ? 'aria-current="page"' : ""}>${x[1]}${x[2]}</a>` : `<button type="button" id="dockAdd" aria-label="Add a note, task or link">${ICON.plus}</button>`).join("");
   $("#dockAdd").onclick = () => capture(S.view === "tasks" ? "task" : "note");
