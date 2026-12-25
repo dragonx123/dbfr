@@ -573,7 +573,7 @@ h1, h2, .modal h3, .logo, .md h1, .md h2, .md h3, .big { font-family: var(--head
 .md h1 { font-size: 2.1em; line-height: 1.12; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:focus-visible, textarea:focus-visible { outline: 0; }
-.btn { border-radius: 12px; padding: 8px 14px; transition: background-color .2s, border-color .2s, transform .25s var(--out), filter .2s; }
+.btn { border-radius: 12px; padding: 8px 14px; transition: background-color .2s, border-color .2s, transform .16s var(--out), filter .2s; }
 .btn:active, .dock a:active, .dock button:active, .suggest button:active { transform: scale(.96); }
 .card { border-radius: 20px; padding: 18px 20px; border-color: transparent; background: var(--panel-2); }
 .card h3, .side-sec h3 { font-size: 15px; font-weight: 650; }
@@ -601,8 +601,8 @@ svg.ic { width: 19px; height: 19px; }
   header { padding: 8px 12px; } header .logo { display: flex; } header .icon-btn { padding: 11px; }
   .side-new { display: flex; }
   .dock { position: fixed; z-index: 30; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); width: min(400px, calc(100% - 24px)); display: grid; grid-template-columns: 1fr 1fr 64px 1fr 1fr; align-items: center;
-    padding: 6px; border-radius: 26px; background: color-mix(in srgb, var(--panel-2) 86%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
-    border: 1px solid var(--border); box-shadow: 0 10px 34px rgba(0,0,0,.28); transform: translateX(-50%); transition: transform .45s var(--out), opacity .3s; }
+    padding: 6px; border-radius: 26px; background: color-mix(in srgb, var(--panel-2) 96%, transparent);
+    border: 1px solid var(--border); box-shadow: 0 10px 34px rgba(0,0,0,.28); transform: translateX(-50%); transition: transform .28s var(--out), opacity .2s; will-change: transform; }
   .dock a { position: relative; display: grid; justify-items: center; gap: 2px; padding: 7px 0 6px; border-radius: 20px; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none; transition: color .2s, transform .25s var(--out); }
   .dock a .ic { transition: transform .45s var(--spring); }
   .dock a.on { color: var(--accent); } .dock a.on .ic { transform: translateY(-1px) scale(1.12); }
@@ -612,7 +612,7 @@ svg.ic { width: 19px; height: 19px; }
   body:is([data-view="chat"], [data-view="graph"], .focus) .dock, body:has(#modal.open) .dock, body:has(aside.left.open) .dock,
   body:has(.content textarea:focus) .dock, body:has(.content input[type=text]:focus) .dock { transform: translate(-50%, 140%); opacity: 0; pointer-events: none; }
   .note, .list, div.today { padding-bottom: 130px !important; }
-  aside.left { background: var(--panel); transition: transform .42s var(--out); border-radius: 0 24px 24px 0; }
+  aside.left { background: var(--panel); transition: transform .28s var(--out); will-change: transform; border-radius: 0 24px 24px 0; }
   .scrim { display: block; opacity: 0; pointer-events: none; transition: opacity .3s; } .scrim.open { opacity: 1; pointer-events: auto; }
   .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
   .list > h2, .study-head h2 { font-size: 30px; }
@@ -621,8 +621,9 @@ svg.ic { width: 19px; height: 19px; }
 /* Today */
 div.today { max-width: 1080px; padding: 0 28px 80px; }
 .hero { position: relative; min-height: 430px; display: grid; align-content: center; margin-bottom: 26px; }
-.brain3d { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
-.brain3d.on-note { cursor: pointer; }
+.brain3d { position: absolute; inset: 0; width: 100%; height: 100%; contain: strict; }
+.brain3d canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; } .brain3d canvas.on-note { cursor: pointer; }
+a, button, label, summary, input, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .hero .brain3d { left: 38%; width: 66%; }
 .hero-copy { position: relative; width: min(430px, 100%); pointer-events: none; }
 .hero-copy > * { pointer-events: auto; }
@@ -630,7 +631,7 @@ div.today { max-width: 1080px; padding: 0 28px 80px; }
 div.today .hero h1 { font-size: clamp(38px, 5vw, 60px); line-height: 1; letter-spacing: -.035em; margin: 0 0 14px; }
 .hero-sum { margin: 0 0 22px; font-size: 18px; line-height: 1.45; color: var(--muted); max-width: 34ch; }
 .hero-sum b { color: var(--text); font-weight: 600; }
-.ask { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 18px; border-radius: 22px; background: color-mix(in srgb, var(--panel-2) 82%, transparent); border: 1px solid var(--border); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: border-color .25s, box-shadow .35s; }
+.ask { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 18px; border-radius: 22px; background: color-mix(in srgb, var(--panel-2) 82%, transparent); border: 1px solid var(--border); transition: border-color .2s, box-shadow .25s; }
 .ask:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent); }
 .ask input { flex: 1; min-width: 0; border: 0; background: none; outline: 0; font-size: 17px; padding: 9px 0; }
 .ask button { width: 42px; height: 42px; flex: none; border: 0; border-radius: 16px; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; transition: transform .3s var(--spring); }
@@ -677,6 +678,7 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 .task.ticked input { animation: tick .55s var(--spring); }
 @keyframes tick { 0% { transform: scale(.7); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); } 100% { transform: none; box-shadow: 0 0 0 16px transparent; } }
 .due { font-size: 13px; padding: 2px 9px; }
+.list .task, .list .result { content-visibility: auto; contain-intrinsic-size: auto 60px; }
 
 .quick-task.open input[type=text] { flex-basis: 100%; } .quick-task.open :is([type=date], [type=time]) { flex: 1; min-width: 0; }
 .rp .due { padding: 0; background: none; }
@@ -687,13 +689,16 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 @media (max-width: 900px) { .note-bar .path { flex-basis: 100%; } .note-bar select { max-width: 104px; min-height: 40px; } .note-bar .btn { min-height: 40px; } }
 
 /* dialogs: a sheet from the bottom on a phone */
-.modal-bg { -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); animation: fade .25s; }
-.modal { border-radius: 24px; padding: 24px; animation: pop .4s var(--out); } .modal h3 { font-size: 23px; }
+/* opens and closes softly (browsers without this just show and hide it) */
+.modal-bg { background: rgba(0,0,0,.6); opacity: 0; pointer-events: none; transition: opacity .18s, display .18s allow-discrete; } .modal-bg.open { opacity: 1; pointer-events: auto; }
+@starting-style { .modal-bg.open { opacity: 0; } }
+.modal { border-radius: 24px; padding: 24px; transition: transform .18s ease-in; will-change: transform; } .modal-bg.open .modal { animation: pop .26s var(--out); } .modal-bg:not(.open) .modal { transform: translateY(12px); } .modal h3 { font-size: 23px; }
 .field { padding: 12px 14px; border-radius: 14px; border-color: transparent; }
 .toast { border-radius: 14px; padding: 11px 18px; font-size: 15px; transform: translate(-50%, 14px); transition: opacity .25s, transform .45s var(--spring); } .toast.show { transform: translate(-50%, 0); }
 @media (max-width: 600px) {
   .modal-bg { align-items: flex-end; padding: 0; }
-  .modal { max-width: none; max-height: 92dvh; overflow-y: auto; border-radius: 28px 28px 0 0; border-width: 0; padding: 26px 20px calc(22px + env(safe-area-inset-bottom)); animation: sheet .5s var(--out); }
+  .modal { max-width: none; max-height: 92dvh; overflow-y: auto; border-radius: 28px 28px 0 0; border-width: 0; padding: 26px 20px calc(22px + env(safe-area-inset-bottom)); }
+  .modal-bg.open .modal { animation: sheet .32s var(--out); } .modal-bg:not(.open) .modal { transform: translateY(100%); }
   .modal .btn { min-height: 44px; }
 }
 
@@ -715,16 +720,16 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 /* study and work: how much of it is in memory */
 .gauge-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 28px; align-items: center; margin-bottom: 14px; } .gauge-head .study-line { margin: 6px 0 0; font-size: 16px; }
 .gauge { width: 132px; height: 132px; position: relative; } .gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
-.gauge circle { fill: none; stroke-width: 9; stroke: var(--panel-2); } .gauge .arc { stroke-linecap: round; transition: stroke-dashoffset .5s linear; animation: draw 1.2s var(--out) both; }
+.gauge circle { fill: none; stroke-width: 9; stroke: var(--panel-2); } .gauge .arc { stroke-linecap: round; transition: stroke-dashoffset .5s linear; animation: draw .8s var(--out) both; }
 @keyframes draw { from { stroke-dashoffset: var(--len); } }
 .gauge div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; font-size: 13px; line-height: 1.3; color: var(--muted); } .gauge b { display: block; font: 650 32px/1 var(--head); letter-spacing: -.03em; color: var(--text); font-variant-numeric: tabular-nums; }
 .study-start { border-radius: 20px; padding: 17px; font-size: 18px; font-weight: 600; } .study-more { flex-wrap: wrap; } .study-more .btn { padding-left: 10px; padding-right: 10px; min-height: 48px; border-color: transparent; background: var(--panel-2); }
-.flash { border-color: transparent; background: var(--panel-2); border-radius: 28px; padding: 28px; } .flash .q { font: 650 27px/1.25 var(--head); letter-spacing: -.015em; } .flash .a { font-size: 20px; } .flash.flipped { animation: flip .5s var(--out); } .flash .a { animation: rise .45s .08s var(--out) both; }
+.flash { border-color: transparent; background: var(--panel-2); border-radius: 28px; padding: 28px; } .flash .q { font: 650 27px/1.25 var(--head); letter-spacing: -.015em; } .flash .a { font-size: 20px; } .flash.flipped { animation: flip .3s var(--out); } .flash .a { animation: rise .25s .04s var(--out) both; }
 @keyframes flip { from { transform: perspective(1100px) rotateY(-24deg) scale(.97); } }
 .study-top .bar i { border-radius: 3px; transition: width .6s var(--out); }
 .spec-text { background: var(--panel-2); border-color: transparent; border-radius: 22px; padding: 18px 22px; font-size: 18px; }
 .spec-steps span { border-color: transparent; background: var(--panel-2); transition: background-color .4s, color .4s; } .spec-steps .on { background: var(--accent); }
-.spec-text.cover { animation: cover .42s ease-in both; } @keyframes cover { to { filter: blur(16px); opacity: 0; transform: scaleY(.9); } }
+.spec-text.cover { animation: cover .22s ease-in both; } @keyframes cover { to { opacity: 0; transform: translateY(-8px) scale(.98); } }
 .spec-nums span { animation: rise .45s var(--out) both; } .spec-nums span:nth-child(2) { animation-delay: .07s; } .spec-nums span:nth-child(3) { animation-delay: .14s; } .spec-nums span:nth-child(n+4) { animation-delay: .2s; }
 .round-clock { margin: 22px auto 6px; width: 104px; height: 104px; } .round-clock b { font-size: 23px; }
 .rest { text-align: center; } .rest .breathe { width: 220px; height: 220px; margin: 5vh auto 26px; position: relative; display: grid; place-items: center; font: 650 38px/1 var(--head); font-variant-numeric: tabular-nums; }
@@ -733,11 +738,11 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 @media (max-width: 480px) { .gauge { width: 104px; height: 104px; } .gauge b { font-size: 26px; } .gauge-head { column-gap: 20px; } }
 
 /* a page arrives: its parts rise in one after the other (only when you open it, not on every refresh) */
-@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(9px); } }
 @keyframes fade { from { opacity: 0; } } @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.97); } } @keyframes sheet { from { transform: translateY(100%); } }
-.enter :is(.list, .note) > *, .enter .hero-copy > *, .enter .day-main > *, .enter .day-side > *, .enter .suggest button { animation: rise .6s var(--out) both; }
-.enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(2) { animation-delay: .06s; } .enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(3) { animation-delay: .12s; }
-.enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(n+4) { animation-delay: .18s; } .enter .suggest button:nth-child(n+2) { animation-delay: .08s; }
+.enter :is(.list, .note) > *, .enter .hero-copy > *, .enter .day-main > *, .enter .day-side > *, .enter .suggest button { animation: rise .3s var(--out) both; }
+.enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(2) { animation-delay: .025s; } .enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(3) { animation-delay: .05s; }
+.enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(n+4) { animation-delay: .07s; } .enter .suggest button:nth-child(n+2) { animation-delay: .04s; }
 .login { position: relative; margin: 0 auto; padding: 46vh 24px 24px; background: none; border: 0; text-align: center; } .login .brain3d { height: 46vh; pointer-events: none; } .login h2 { font-size: 34px; } .login .row { justify-content: center; } .login .btn { min-height: 46px; padding: 0 26px; }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
@@ -827,14 +832,46 @@ const ICON = {
 };
 
 /* ------------------------------------------------------------------ API */
+/* Pages open from memory straight away; the brain is asked at the same time and the page only changes if something did. */
+const PAGES = {}, PULLS = {}, SAVING = new Set(), QUICK = /^(note|new|tasks\/|study\/(grade|undo)|work\/(grade|use|add)|capture|journal|move|undelete)/;
+let pagesAge = 0;
+function pull(route) {
+  if (PULLS[route]) return PULLS[route];
+  const age = pagesAge, saved = Promise.race([Promise.allSettled([...SAVING]), new Promise(ok => setTimeout(ok, 3000))]),     // a tick still on its way counts too
+    mine = PULLS[route] = (SAVING.size ? saved.then(() => api("GET", route)) : api("GET", route)).then(data => { if (age === pagesAge) PAGES[route] = { data, j: JSON.stringify(data) }; return data; })
+    .finally(() => { if (PULLS[route] === mine) delete PULLS[route]; });
+  return mine;
+}
+function pagesChanged() {       // something was saved: get the pages again in the background, so they're ready before you open them
+  pagesAge++; const had = Object.keys(PAGES); for (const r of had) { PAGES[r].old = true; delete PULLS[r]; }
+  clearTimeout(PAGES.wait); Object.defineProperty(PAGES, "wait", { value: setTimeout(() => had.forEach(r => pull(r).catch(() => {})), 40), configurable: true, enumerable: false });
+}
+async function fresh(route, draw) {
+  const nav = S.nav, view = S.view, was = PAGES[route], shown = was && !was.old ? was.j : null;
+  if (shown) draw(was.data);
+  let data, age; do { age = pagesAge; data = await pull(route); } while (age !== pagesAge && nav === S.nav);
+  if (nav !== S.nav || view !== S.view || (shown && JSON.stringify(data) === shown)) return;
+  const at = document.activeElement;
+  if (shown && at && at.id !== "askBox" && $("#content").contains(at) && /^(text|search|date|time|textarea)$/.test(at.type || "") && at.value) return;     // you're writing something: leave it alone
+  if (shown) $("#content").classList.remove("enter");
+  draw(data);
+}
+const WARM = {};      // a note starts loading when your finger goes down, not when it comes up
+document.addEventListener("pointerdown", e => {
+  const a = e.target.closest?.('a[href^="#note="]'); if (!a) return;
+  const path = decodeURIComponent(a.getAttribute("href").slice(6)), get = api("GET", "note?" + q({ path })); get.catch(() => {}); WARM[path] = { get, at: Date.now() };
+}, { passive: true });
 async function api(method, route, body, signal) {
   const opt = { method, headers: {}, signal };
   if (S.token) opt.headers.Authorization = "Bearer " + S.token;
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  const r = await fetch("api/" + route, opt);
+  const going = fetch("api/" + route, opt);
+  if (method !== "GET" && QUICK.test(route)) { SAVING.add(going); pagesAge++; for (const k in PAGES) PAGES[k].old = true; for (const k in PULLS) delete PULLS[k]; const end = () => SAVING.delete(going); going.then(end, end); }
+  const r = await going;
   if (r.status === 401) { showLogin(S.token ? "That token didn't work." : ""); throw new Error("auth"); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 429) { showLogin(data.error || "Too many wrong tokens. Try again later."); throw new Error("auth"); }
+  if (method !== "GET" && !/^(chats?\b|brief|listen|speak)/.test(route)) pagesChanged();
   if (!r.ok) { const e = new Error(data.error || r.statusText); e.status = r.status; e.data = data; throw e; }
   return data;
 }
@@ -1039,24 +1076,42 @@ function sideTree(notes, top, open) {  // a folder's notes, with its subfolders 
   };
   return draw(tree, top, 0, top);
 }
+const SIDE = { notes: null, groups: {} };
 function renderSidebar() {
-  const groups = {};
+  document.body.dataset.view = S.view;
+  if (SIDE.notes !== S.notes || !$("#sideNav")) buildSidebar();
+  const v = S.view === "studying" ? "study" : S.view, page = { home: "#" }[v] || "#" + v;
+  document.querySelectorAll(".side-nav a, #dock a").forEach(a => { const on = a.getAttribute("href") === page; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+  const more = $(".side-more"); if (!more.open && more.querySelector(".on")) more.open = true;
+  slidePill("#sideNav", v); slidePill("#dock", v);
+  $("#left .note-link.current")?.classList.remove("current");
+  if (S.current) {
+    const parts = S.current.path.split("/").slice(0, -1);
+    parts.forEach((_, i) => { const d = $(`#left details[data-f="${CSS.escape(i ? "dir:" + parts.slice(0, i + 1).join("/") : parts[0])}"]`); if (d) { fillFolder(d); d.open = true; } });
+    $(`#left .note-link[href="${noteHref(S.current.path)}"]`)?.classList.add("current");
+  }
+}
+function fillFolder(d) {        // a folder's notes are only drawn once you open it
+  const f = d.dataset.f, kids = d.querySelector(".kids");
+  if (d.classList.contains("folder") && !kids.childElementCount && SIDE.groups[f]) kids.innerHTML = sideTree(SIDE.groups[f], f, JSON.parse(store.get("brain.open") || "{}"));
+}
+function buildSidebar() {
+  const groups = SIDE.groups = {}; SIDE.notes = S.notes;
   S.notes.forEach(n => (groups[folderOf(n.path) || "(root)"] ||= []).push(n));
   const order = [...S.info.folders, ...Object.keys(groups).filter(f => !S.info.folders.includes(f) && !LAYERS.includes(f)).sort()].filter(f => !AI_ONLY.includes(f));
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true}');
   const v = S.view;
   const link = (h, ic, label, on, title) => `<a href="${h}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}>${ic}${label}</a>`;
   const folder = f => `
-      <details class="folder" data-f="${esc(f)}" ${open[f] || (S.current && folderOf(S.current.path) === f) ? "open" : ""}>
+      <details class="folder" data-f="${esc(f)}" ${open[f] ? "open" : ""}>
         <summary>${ICON.chev}<span class="dot" style="background:${folderColor(f)}"></span><span class="nm">${esc(f === "(root)" ? "Other" : f)}</span><span class="count">${groups[f].length}</span></summary>
-        <div class="kids">${sideTree(groups[f], f, open)}</div>
+        <div class="kids">${open[f] ? sideTree(groups[f], f, open) : ""}</div>
       </details>`;
   const layers = LAYERS.filter(f => groups[f] && !AI_ONLY.includes(f));
-  document.body.dataset.view = v;
   $("#left").innerHTML = `<button class="btn primary side-new" id="sideNew">${ICON.plus} New note</button><nav class="side-nav" id="sideNav">
       ${link("#", ICON.today, "Today", v === "home")}${link("#chat", ICON.chat, "Chat", v === "chat")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}${link("#work", ICON.work, "Work", v === "work")}${link("#graph", ICON.graph, "Map of your notes", v === "graph")}
     </nav>
-    <details class="side-more" data-f="more" ${open.more || ["review", "status", "deleted", "import", "connections"].includes(v) ? "open" : ""}>
+    <details class="side-more" data-f="more" ${open.more ? "open" : ""}>
       <summary>${ICON.more}More</summary>
       <nav class="side-nav">${[["#review", "Week review", "review"], ["#status", "Status", "status"], ["#connections", "Connections & APIs", "connections"],
         ["#import", "Import", "import"], ["#deleted", "Recently deleted", "deleted"], ["#look", "Appearance", ""]].map(([h, l, name]) => link(h, "", l, name && v === name)).join("")}</nav>
@@ -1066,23 +1121,25 @@ function renderSidebar() {
     <div class="side-folders">${order.filter(f => groups[f]).map(folder).join("")}</div>`;
   $("#dock").innerHTML = [["#", ICON.today, "Today", v === "home"], ["#tasks", ICON.tasks, "Tasks", v === "tasks"], null, ["#study", ICON.study, "Study", v === "study"], ["#chat", ICON.chat, "Chat", v === "chat"]]
     .map(x => x ? `<a href="${x[0]}" class="${x[3] ? "on" : ""}" ${x[3] ? 'aria-current="page"' : ""}>${x[1]}${x[2]}</a>` : `<button type="button" id="dockAdd" aria-label="Add a note, task or link">${ICON.plus}</button>`).join("");
-  $("#dockAdd").onclick = () => capture(v === "tasks" ? "task" : "note");
+  $("#dockAdd").onclick = () => capture(S.view === "tasks" ? "task" : "note");
   $("#sideNew").onclick = () => { closeDrawer(); newNote(); };
-  slidePill("#sideNav", v); slidePill("#dock", v);
   $("#left a[href='#look']").onclick = e => { e.preventDefault(); closeDrawer(); showLook(); };
-  $("#left").querySelectorAll("details").forEach(d => d.addEventListener("toggle", () => {
+  if (!SIDE.wired) { SIDE.wired = true; document.addEventListener("toggle", e => {
+    const d = e.target; if (!d.dataset?.f || !d.closest("#left")) return;
+    if (d.open) fillFolder(d);
     const o = JSON.parse(store.get("brain.open") || "{}"); o[d.dataset.f] = d.open; store.set("brain.open", JSON.stringify(o));
-  }));
+  }, true); }
 }
 
 // The highlight glides from the page you were on to the one you opened.
 const PILL = {};
 function slidePill(nav, view) {
-  const on = $(nav + " a.on"), was = PILL[nav]; if (!on) return;
+  const on = $(nav + " a.on"), was = PILL[nav], old = $(nav + " .nav-pill");
+  if (old && old.parentNode === on) return; old?.remove(); if (!on) return;
   const at = PILL[nav] = { x: on.offsetLeft, y: on.offsetTop, view };
   const pill = document.createElement("i"); pill.className = "nav-pill"; on.prepend(pill);
   if (was && was.view !== view && (at.x !== was.x || at.y !== was.y) && !matchMedia("(prefers-reduced-motion: reduce)").matches)
-    pill.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: "none" }], { duration: 480, easing: "cubic-bezier(.2,.8,.2,1)" });
+    pill.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: "none" }], { duration: 300, easing: "cubic-bezier(.2,.8,.2,1)" });
 }
 
 async function loadNotes() {
@@ -1114,9 +1171,10 @@ function taskRow(t, showFrom = true) {
 }
 function wireTasks(root, after) {
   root.querySelectorAll(".task input[data-p]").forEach(cb => cb.onchange = async () => {
-    try { await api("POST", "tasks/toggle", { path: cb.dataset.p, index: +cb.dataset.i, text: cb.dataset.raw, done: cb.checked }); const row = cb.closest(".task"); row.classList.toggle("done", cb.checked); row.classList.toggle("ticked", cb.checked);
-      if (!cb.checked) toast("Reopened"); setTimeout(() => { if (row.isConnected) after(); }, cb.checked ? 750 : 0); }
-    catch (e) { cb.checked = !cb.checked; if (e.message !== "auth") toast(e.message); }
+    const row = cb.closest(".task"), on = cb.checked, show = v => { row.classList.toggle("done", v); row.classList.toggle("ticked", v); }, t0 = Date.now(), nav = S.nav; show(on);
+    try { await api("POST", "tasks/toggle", { path: cb.dataset.p, index: +cb.dataset.i, text: cb.dataset.raw, done: on }); if (!on) toast("Reopened");
+      setTimeout(() => { if (nav === S.nav && row.isConnected) after(); }, on ? Math.max(0, 600 - (Date.now() - t0)) : 0); }
+    catch (e) { cb.checked = !on; show(!on); if (e.message !== "auth") toast(e.message); }
   });
 }
 function wireQuickTask(root, after) {
@@ -1126,7 +1184,8 @@ function wireQuickTask(root, after) {
     e.preventDefault(); const text = f.querySelector("[type=text]").value.trim(); if (!text) return;
     const due = f.querySelector("[type=date]").value || null, time = f.querySelector("[type=time]")?.value || null;
     if (time && !due) { toast("Pick a date for the reminder time"); return; }
-    try { await api("POST", "tasks/add", { text, due, time }); toast(time ? `Task added · ⏰ reminder at ${time}` : "Task added"); after(); }
+    const nav = S.nav;
+    try { await api("POST", "tasks/add", { text, due, time }); toast(time ? `Task added · ⏰ reminder at ${time}` : "Task added"); if (nav === S.nav) after(); }
     catch (err) { if (err.message !== "auth") toast(err.message); }
   };
 }
@@ -1137,7 +1196,7 @@ async function home() {
   if (!$("#todayBody")) {       // a refresh (a task ticked, a note saved) leaves the brain and what you're typing alone
     const hr = new Date().getHours(), greet = hr < 5 ? "Still up?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
     const mine = S.notes.filter(n => !AI_ONLY.includes(folderOf(n.path))).length;
-    $("#content").innerHTML = `<div class="today"><section class="hero"><canvas class="brain3d" id="brain3d" aria-hidden="true"></canvas><div class="brain-tip" id="brainTip"></div>
+    $("#content").innerHTML = `<div class="today"><section class="hero"><div class="brain3d" id="brain3d" aria-hidden="true"></div><div class="brain-tip" id="brainTip"></div>
       <div class="hero-copy"><p class="hero-date">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p><h1>${greet}</h1><p class="hero-sum" id="heroSum">&nbsp;</p>
         <form class="ask" id="askForm"><input id="askBox" type="text" placeholder="${S.info.chat ? "Ask your brain…" : "Search your notes…"}" aria-label="${S.info.chat ? "Ask your brain" : "Search your notes"}" autocomplete="off" enterkeyhint="go"><button aria-label="${S.info.chat ? "Ask" : "Search"}">${ICON.send}</button></form></div>
       <a class="hero-map" href="#graph">${mine} note${mine === 1 ? "" : "s"} · open the map</a></section><div id="todayBody"></div></div>`;
@@ -1151,8 +1210,11 @@ async function home() {
     showBrain($("#brain3d"), { tip: $("#brainTip"), onMap: () => go("#graph") });
     $("#content").scrollTop = 0;
   }
-  let o; try { o = await api("GET", "today"); } catch { return; }
-  if (S.view !== "home" || !$("#todayBody")) return;
+  try { await fresh("today", drawToday); } catch (e) { if (e.message !== "auth" && !$("#todayBody .day")) $("#heroSum").textContent = e.message; }
+}
+const BRIEF = { html: "" };
+function drawToday(o) {
+  if (!$("#todayBody")) return;
   const T = o.tasks, due = [...T.overdue, ...T.today], fresh = o.new.filter(n => !AI_ONLY.includes(folderOf(n.path)));
   const rows = (list, extra) => list.map(n => `<a class="row-link" href="${noteHref(n.path)}"><span>${levelIcon(n.level)}${esc(n.title)}</span><small>${extra(n)}</small></a>`).join("");
   const some = (list, n, extra) => rows(list.slice(0, n), extra) + (list.length > n ? `<details><summary>Show ${list.length - n} more</summary>${rows(list.slice(n), extra)}</details>` : "");
@@ -1160,7 +1222,7 @@ async function home() {
   $("#heroSum").innerHTML = T.overdue.length && T.today.length ? `${things(T.today.length, "task", "tasks")} for today and ${things(T.overdue.length, "overdue", "overdue")}.`
     : T.overdue.length ? `${things(T.overdue.length, "task is", "tasks are")} overdue.` : T.today.length ? `${things(T.today.length, "task", "tasks")} for today.`
     : T.soon.length ? `Nothing due today. ${things(T.soon.length, "task", "tasks")} coming up this week.` : "Nothing due. The day is yours.";
-  const keep = $("#brief")?.innerHTML;
+  const keep = BRIEF.html;
   $("#todayBody").innerHTML = `<div class="day"><div class="day-main">
       ${S.info.chat ? `<section class="brief" id="brief">${keep || `<h3>Your brief</h3><p class="empty">Loading…</p>`}</section>` : ""}
       <section class="card"><h2>To do <a href="#tasks">All ${T.open} task${T.open === 1 ? "" : "s"}</a></h2>
@@ -1193,6 +1255,7 @@ async function loadBrief(tries = 0) {
     ? `<h3>Your brief <span class="n">${esc(b.via || "")}${b.at ? " · " + esc(b.at) : ""} ${redo}</span></h3><div class="md">${md(b.text)}</div>`
     : b.status === "writing" ? `<h3>Your brief</h3><p class="empty">✍️ Your AI is writing today's brief…</p>`
     : `<h3>Your brief <span class="n">${redo}</span></h3><p class="empty">${b.error ? "Couldn't write it: " + esc(b.error) : "No AI is on right now."}</p>`;
+  BRIEF.html = b.status === "ready" ? box.innerHTML : "";
   $("#briefRedo") && ($("#briefRedo").onclick = async () => { try { await api("POST", "brief"); } catch { return; } loadBrief(); });
   if (b.status === "writing" && tries < 120) setTimeout(() => loadBrief(tries + 1), 4000);
 }
@@ -1200,8 +1263,9 @@ async function loadBrief(tries = 0) {
 async function showTasks() {
   S.view = "tasks"; S.current = null; setRight(false); renderSidebar();
   const showDone = store.get("brain.showdone") === "1";
-  let ts; try { ({ tasks: ts } = await api("GET", "tasks?" + q({ done: showDone ? "1" : "0" }))); } catch { return; }
-  if (S.view !== "tasks") return;
+  try { await fresh("tasks?" + q({ done: showDone ? "1" : "0" }), o => drawTasks(o.tasks, showDone)); } catch (e) { if (e.message !== "auth") toast(e.message); }
+}
+function drawTasks(ts, showDone) {
   const t = localISO(), week = localISO(Date.now() + 7 * 864e5);
   const open = ts.filter(x => !x.done), groups = [
     ["Overdue", open.filter(x => x.due && x.due < t)], ["Today", open.filter(x => x.due === t)],
@@ -1239,10 +1303,10 @@ async function showSearch(query) {
 
 async function showNote(path, { edit = false } = {}) {
   if (S.editNext === path) { edit = true; S.editNext = null; }
-  S.view = "note"; setRight(true);
-  const nav = S.nav;
+  S.view = "note"; document.body.dataset.view = "note";
+  const nav = S.nav, warm = WARM[path]; delete WARM[path];
   let n;
-  try { n = await api("GET", "note?" + q({ path })); if (nav !== S.nav) return; }
+  try { n = await (warm && Date.now() - warm.at < 4000 ? warm.get : api("GET", "note?" + q({ path }))); if (nav !== S.nav) return; setRight(true); }
   catch (e) { if (e.message === "auth") return; $("#content").innerHTML = `<div class="list"><h2>Not found</h2><p class="sub">${esc(path)}</p></div>`; $("#right").innerHTML = ""; return; }
   S.current = n; S.editing = edit; S.dirty = false;
   renderSidebar(); renderNote(); loadConnections(n.path);
@@ -1481,7 +1545,7 @@ function modal(html, onOpen) {
   m.onclick = e => { if (e.target === m) closeModal(); };
   onOpen?.(m);
 }
-function closeModal() { $("#modal").classList.remove("open"); }
+function closeModal() { const m = $("#modal"); if (m.contains(document.activeElement)) document.activeElement.blur(); m.classList.remove("open"); }
 
 function capture(kind = "note", opts = {}) {
   if (kind === "voice") return recordVoice();
@@ -1591,31 +1655,25 @@ function cortex(dx, dy, dz) {
   return [x, y, z, ridge * (1 - split)];
 }
 const BRAIN_AREA = { inbox: [.95, .1], work: [.7, .55], notes: [.2, .9], wiki: [-.35, .85], journal: [-.8, .45], sources: [-.95, 0], memory: [.1, -.25] };
-let brainPoints = null;
-function restingBrain(count) {
-  if (brainPoints?.count === count) return brainPoints;
-  const rnd = randomFrom(7), P = [], add = (p, n, a) => P.push(...p, ...n, a, rnd());
-  for (let i = 0; i < count; i++) {        // evenly spread, so the folds show up as clean lines
-    const z = 1 - 2 * (i + .5) / count, a = i * 2.399963 + rnd() * .012, s = Math.sqrt(1 - z * z), d = [s * Math.cos(a), s * Math.sin(a), z], q = cortex(...d);
-    if (q[3] < .3 && rnd() > .12) continue;
-    const n = [d[0], d[1] * 1.2, d[2] * 1.3], l = Math.hypot(...n);
-    add(q.slice(0, 3), n.map(v => v / l), .08 + .92 * q[3] * q[3]);
+// The points of the brain itself, made a few at a time so nothing waits for them. In mixed order: any first part of the list is a whole, thinner brain.
+function* brainPoints(count) {
+  const rnd = randomFrom(7);
+  for (let k = 0; k < count; k++) {
+    const i = k * 7919 % count, z = 1 - 2 * (i + .5) / count, a = i * 2.399963 + rnd() * .012, s = Math.sqrt(1 - z * z), d = [s * Math.cos(a), s * Math.sin(a), z], c = cortex(...d);
+    if (c[3] >= .3 || rnd() < .12) { const n = [d[0], d[1] * 1.2, d[2] * 1.3], l = Math.hypot(...n); yield [c[0], c[1], c[2], n[0] / l, n[1] / l, n[2] / l, 0, 0, 0, 0, .08 + .92 * c[3] * c[3], rnd(), 0]; }
+    if (k % 7 === 0) {        // cerebellum: fine layers
+      const y = rnd() * 2 - 1, b = rnd() * 6.2832, r = Math.sqrt(1 - y * y), e = [r * Math.cos(b), y, r * Math.sin(b)], line = Math.abs(Math.sin(y * 15 + e[0] * 3));
+      if (rnd() < .1 + line) yield [-.62 + e[0] * .3, -.42 + e[1] * .2, e[2] * .42, ...e, 0, 0, 0, 0, .25 + .6 * line, rnd(), 0];
+    }
+    if (k % 29 === 0) { const t = rnd(), b = rnd() * 6.2832, r = .125 - .045 * t; yield [-.2 - .16 * t + Math.cos(b) * r, -.4 - .55 * t, Math.sin(b) * r, Math.cos(b), 0, Math.sin(b), 0, 0, 0, 0, .55 * (1 - t), rnd(), 0]; }   // stem
   }
-  for (let end = P.length / 8 + count * .1; P.length / 8 < end;) {      // cerebellum: fine layers
-    const z = rnd() * 2 - 1, a = rnd() * 6.2832, s = Math.sqrt(1 - z * z), d = [s * Math.cos(a), s * Math.sin(a), z], line = Math.abs(Math.sin(d[1] * 15 + d[0] * 3));
-    if (rnd() > .1 + line) continue;
-    add([-.62 + d[0] * .3, -.42 + d[1] * .2, d[2] * .42], d, .25 + .6 * line);
-  }
-  for (let i = 0; i < count * .035; i++) {            // stem
-    const t = rnd(), a = rnd() * 6.2832, r = .125 - .045 * t; add([-.2 - .16 * t + Math.cos(a) * r, -.4 - .55 * t, Math.sin(a) * r], [Math.cos(a), 0, Math.sin(a)], .55 * (1 - t));
-  }
-  return brainPoints = { count, P };
 }
 const cssRGB = (name, el) => { const m = getComputedStyle(el).getPropertyValue(name).trim().match(/^#([0-9a-f]{6})$/i), n = m ? parseInt(m[1], 16) : 0x9d8df5; return [n >> 16, n >> 8 & 255, n & 255].map(v => v / 255); };
 
-function mountBrain(canvas, { notes = [], tip = null, onNote = null, onMap = null } = {}) {
+function mountBrain(canvas) {
+  let tip = null, onNote = null, onMap = null, slot = null;
   const gl = canvas.getContext("webgl", { alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: "low-power" });
-  if (!gl) { canvas.style.display = "none"; return { stop() {}, links() {} }; }
+  if (!gl) return null;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, small = innerWidth < 900;
   const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
   const prog = gl.createProgram();
@@ -1653,23 +1711,30 @@ function mountBrain(canvas, { notes = [], tip = null, onNote = null, onMap = nul
       a = min(a, 1.) * v.a; gl_FragColor = vec4(v.rgb * a, a * glow);
     }`));
   gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { canvas.style.display = "none"; return { stop() {}, links() {} }; }
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   gl.useProgram(prog); gl.enable(gl.BLEND);
   const U = Object.fromEntries(["r0", "r1", "r2", "ca", "cb", "fit", "t", "px", "born", "hot", "glow"].map(n => [n, gl.getUniformLocation(prog, n)]));
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  [["p", 3, 0], ["n", 3, 3], ["c", 3, 6], ["k", 4, 9]].forEach(([n, size, at]) => { const l = gl.getAttribLocation(prog, n); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 52, at * 4); });
+  const cloud = gl.createBuffer(), lights = gl.createBuffer(), count = small ? 15000 : 24000, room = Math.ceil(count * 1.2);
+  const use = buf => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); [["p", 3, 0], ["n", 3, 3], ["c", 3, 6], ["k", 4, 9]].forEach(([n, size, at]) => { const l = gl.getAttribLocation(prog, n); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 52, at * 4); }); };
+  use(cloud); gl.bufferData(gl.ARRAY_BUFFER, room * 52, gl.STATIC_DRAW);
+  let made = 0, whole = false; const points = brainPoints(count);
+  const grow = () => {
+    if (dead) return; const end = performance.now() + 4, out = []; let got = made;
+    while (!whole && performance.now() < end) for (let i = 0; i < 40; i++) { const p = points.next(); if (p.done || got >= room) { whole = true; break; } for (let j = 0; j < 13; j++) out.push(p.value[j]); got++; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, cloud); gl.bufferSubData(gl.ARRAY_BUFFER, made * 52, new Float32Array(out)); made = got;
+    if (!whole) setTimeout(grow, 6); else if (calm) draw(performance.now());
+  };
 
   // your notes, each at its own fixed place (the newest 170, so it stays readable)
-  const newest = notes.filter(n => !AI_ONLY.includes(folderOf(n.path))).sort((a, b) => b.mtime - a.mtime).slice(0, 170), now = Date.now() / 1000;
-  const dots = newest.map((n, i) => {
+  const place3d = notes => { const newest = notes.filter(n => !AI_ONLY.includes(folderOf(n.path))).sort((a, b) => b.mtime - a.mtime).slice(0, 170), now = Date.now() / 1000;
+  return newest.map((n, i) => {
     const rnd = randomFrom(hashOf(n.path)), at = BRAIN_AREA[folderOf(n.path)] || [.45, .3], side = rnd() < .5 ? -1 : 1;
     const d = [at[0] + (rnd() - .5) * .95, at[1] + (rnd() - .5) * .8, side * (.3 + rnd() * .75)], l = Math.hypot(...d), u = d.map(x => x / l), q = cortex(...u);
     return { path: n.path, title: n.title, f: folderOf(n.path), p: q.slice(0, 3).map(x => x * 1.025), n: u, seed: rnd(), hot: i + 1, fresh: Math.max(0, 1 - (now - n.mtime) / 864e3) };
-  });
-  let edges = [], total = 0, dark = true;
+  }); };
+  let dots = [], edges = [], total = 0, dark = true;
   const build = () => {
-    const el = document.documentElement, bg = cssRGB("--bg", el), base = restingBrain(small ? 15000 : 24000).P, out = []; dark = bg[0] + bg[1] + bg[2] < 1.2;
-    for (let i = 0; i < base.length; i += 8) out.push(base[i], base[i + 1], base[i + 2], base[i + 3], base[i + 4], base[i + 5], 0, 0, 0, 0, base[i + 6], base[i + 7], 0);
+    const el = document.documentElement, bg = cssRGB("--bg", el), out = []; dark = bg[0] + bg[1] + bg[2] < 1.2;
     const color = {}, colorOf = f => color[f] ||= cssRGB(`--f-${["inbox", "notes", "memory", "journal", "sources", "wiki", "schema"].includes(f) ? f : "other"}`, el), by = {};
     dots.forEach(d => by[d.path] = d);
     for (const e of edges.filter(e => by[e.s] && by[e.t] && e.s !== e.t).slice(0, 150)) {
@@ -1680,15 +1745,15 @@ function mountBrain(canvas, { notes = [], tip = null, onNote = null, onMap = nul
       }
     }
     dots.forEach(d => out.push(...d.p, ...d.n, ...colorOf(d.f), 1, d.fresh, d.seed, d.hot));
-    total = out.length / 13; gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+    total = out.length / 13; gl.bindBuffer(gl.ARRAY_BUFFER, lights); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
     gl.uniform3fv(U.ca, cssRGB("--accent", el)); gl.uniform3fv(U.cb, cssRGB("--f-memory", el)); gl.uniform1f(U.glow, dark ? .55 : 1);
     gl.blendFunc(gl.ONE, dark ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
   };
-  let w = 0, h = 0, fit = [1, 1], raf = 0, seen = true, dead = false, t0 = performance.now(), last = 0, used = t0, turn = 0, push = 0, tilt = 0, want = 0, hot = null, drag = null, R = null;
+  let w = 0, h = 0, fit = [1, 1], raf = 0, seen = true, dead = false, t0 = performance.now(), last = 0, used = t0, turn = 0, push = 0, tilt = 0, want = 0, hot = null, drag = null, R = null, level = 0, slow = 0, beats = 0, prev = 0;
   const size = () => {
-    const dpr = Math.min(devicePixelRatio || 1, 2); w = canvas.clientWidth; h = canvas.clientHeight; if (!w || !h) return;
-    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); gl.viewport(0, 0, canvas.width, canvas.height);
-    const s = Math.min(w / 2.5, h / 1.98); fit = [2 * s / w, 2 * s / h]; gl.uniform2fv(U.fit, fit); gl.uniform1f(U.px, dpr * Math.max(.72, Math.min(1.25, s / 190))); if (calm) draw(performance.now());
+    const dpr = Math.min(devicePixelRatio || 1, [2, 1.5, 1.15][level]); w = canvas.clientWidth; h = canvas.clientHeight; if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); } gl.viewport(0, 0, canvas.width, canvas.height);
+    const s = Math.min(w / 2.5, h / 1.98); fit = [2 * s / w, 2 * s / h]; gl.uniform2fv(U.fit, fit); gl.uniform1f(U.px, dpr * Math.max(.72, Math.min(1.25, s / 190))); draw(performance.now());      // in the same frame, so it never blinks
   };
   const rotated = (a, b, [x, y, z]) => { const X = x * Math.cos(a) + z * Math.sin(a), Z = -x * Math.sin(a) + z * Math.cos(a); return [X, y * Math.cos(b) - Z * Math.sin(b), y * Math.sin(b) + Z * Math.cos(b)]; };
   const draw = now => {
@@ -1697,19 +1762,24 @@ function mountBrain(canvas, { notes = [], tip = null, onNote = null, onMap = nul
     R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(v => rotated(a, b, v));
     gl.uniform3fv(U.r0, R[0]); gl.uniform3fv(U.r1, R[1]); gl.uniform3fv(U.r2, R[2]);
     gl.uniform1f(U.t, t); gl.uniform1f(U.born, calm ? 1 : Math.min(1, t / 1.9)); gl.uniform1f(U.hot, hot ? hot.hot : -9);
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.POINTS, 0, total);
-    if (hot && tip) { const s = spot(hot); tip.style.left = canvas.offsetLeft + s[0] + "px"; tip.style.top = canvas.offsetTop + s[1] + "px"; tip.classList.toggle("below", s[1] < 60); }
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    use(cloud); gl.drawArrays(gl.POINTS, 0, Math.floor(made * (level === 2 ? .6 : 1))); if (total) { use(lights); gl.drawArrays(gl.POINTS, 0, total); }
+    if (hot && tip) { const s = spot(hot); tip.style.left = slot.offsetLeft + s[0] + "px"; tip.style.top = slot.offsetTop + s[1] + "px"; tip.classList.toggle("below", s[1] < 60); }
   };
   const spot = d => { const v = [0, 1, 2].map(i => R[0][i] * d.p[0] + R[1][i] * d.p[1] + R[2][i] * d.p[2]), nz = R[0][2] * d.n[0] + R[1][2] * d.n[1] + R[2][2] * d.n[2], k = 3.6 / (3.6 - v[2]);
     return [(v[0] * fit[0] * k + 1) * w / 2, (1 - (v[1] + .07) * fit[1] * k) * h / 2, nz]; };
   const frame = now => {
     raf = 0; if (dead || !seen || document.hidden) return;
-    if (!canvas.isConnected) return stop();
+    if (!canvas.isConnected) return;
     raf = requestAnimationFrame(frame);
+    if ($("#modal")?.classList.contains("open")) { prev = 0; return; }        // it holds still behind a dialog
+    // a phone that can't keep up gets a slightly simpler brain instead of a stuttering one
+    if (prev && whole && level < 2) { beats++; if (now - prev > 24) slow++; if (beats >= 60) { if (slow > 24) { level++; size(); } beats = slow = 0; } }
+    prev = now;
     if (now - last < (now - used > 12000 ? 32 : 14)) return;     // half the frames once nobody has touched it for a while: easier on the battery
     last = now; draw(now);
   };
-  const go = () => { if (!dead && !raf && !calm) raf = requestAnimationFrame(frame); };
+  const go = () => { prev = 0; if (!dead && !raf && !calm) raf = requestAnimationFrame(frame); };
   const pick = (e, reach) => { const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = null, d0 = reach;
     if (R) for (const d of dots) { const s = spot(d), r = Math.hypot(s[0] - x, s[1] - y); if (s[2] > .05 && r < d0) { d0 = r; best = d; } } return best; };
   const light = d => { hot = d; canvas.classList.toggle("on-note", !!d); if (tip) { if (d) tip.textContent = d.title; tip.classList.toggle("show", !!d); } if (calm) draw(performance.now()); };
@@ -1728,16 +1798,22 @@ function mountBrain(canvas, { notes = [], tip = null, onNote = null, onMap = nul
   canvas.onpointercancel = () => { drag = null; }; canvas.onpointerleave = e => { want = 0; if (e.pointerType !== "touch") light(null); };
   const look = () => { build(); if (calm) draw(performance.now()); };
   const ro = new ResizeObserver(size), io = new IntersectionObserver(([e]) => { seen = e.isIntersecting; go(); });
-  function stop() { if (dead) return; dead = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); removeEventListener("brain-look", look); document.removeEventListener("visibilitychange", go); gl.getExtension("WEBGL_lose_context")?.loseContext(); }
-  canvas.addEventListener("webglcontextlost", () => { cancelAnimationFrame(raf); if (!dead) { stop(); canvas.style.display = "none"; } });
+  function stop() { if (dead) return; dead = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); removeEventListener("brain-look", look); document.removeEventListener("visibilitychange", go); }
+  canvas.addEventListener("webglcontextlost", () => { if (!dead) { stop(); canvas.remove(); if (S.brain === self) S.brain = null; } });
   addEventListener("brain-look", look); document.addEventListener("visibilitychange", go);
-  build(); ro.observe(canvas); io.observe(canvas); size(); go();
-  return { stop, links(list) { if (dead) return; edges = list; look(); } };
+  const self = {
+    into(el, o) { light(null); drag = null; slot = el; tip = o.tip || null; onNote = o.onNote; onMap = o.onMap; if (canvas.parentNode !== el) el.replaceChildren(canvas); seen = true; size(); go(); },
+    notes(list) { self.of = list; dots = place3d(list); look(); }, links(list) { edges = list; look(); },
+  };
+  build(); ro.observe(canvas); io.observe(canvas); grow();
+  return self;
 }
-// The brain with your notes in it, on the page that's open now. Only one at a time.
-function showBrain(canvas, opts = {}) {
-  S.brain?.stop(); const nav = S.nav, b = S.brain = mountBrain(canvas, { notes: S.notes, onNote: p => go(noteHref(p)), ...opts });
-  graphData().then(g => { if (S.brain === b && S.nav === nav) b.links(g.edges); }).catch(() => {});
+// There is one brain, and it moves along to the page you open: nothing to load again, and it keeps turning where it was.
+function showBrain(el, opts = {}) {
+  const b = S.brain ||= mountBrain(document.createElement("canvas")), notes = opts.notes || S.notes; if (!b) return el.remove();
+  b.into(el, { onNote: p => go(noteHref(p)), ...opts });
+  if (b.of === notes) return;
+  b.notes(notes); if (notes.length) setTimeout(() => { if (b.of === notes) graphData().then(g => { if (b.of === notes) b.links(g.edges); }).catch(() => {}); }, 900);
 }
 // A ring that draws itself: parts = [[amount, colour]]
 function gauge(parts, total, big, small, cls = "") {
@@ -3316,8 +3392,10 @@ async function showDeleted() {
 const WORKM = { round: null };
 async function showWork() {
   S.view = "work"; S.current = null; WORKM.round = null; setRight(false); renderSidebar();
-  let o; try { o = await api("GET", "work"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
-  if (S.view !== "work") return;
+  try { await fresh("work", drawWork); } catch (e) { if (e.message !== "auth") toast(e.message); }
+}
+function drawWork(o) {
+  if (WORKM.round) return;
   const n = o.specs.length, tag = x => x.missed ? `<b class="due">missed last time</b>` : !x.state ? "new" : x.due ? `<b class="due">due</b>` : `back on ${esc(x.state.due)}`;
   $("#content").innerHTML = `<div class="list"><div class="${n ? "gauge-head" : "study-head"}">${n ? gauge([[n - o.missed - o.new, "var(--ok)"], [o.missed, "var(--f-inbox)"]], n, Math.round(100 * (n - o.missed - o.new) / n) + "%", "in memory") : ""}
     <div class="study-head"><h2>Work</h2><p class="study-line" style="flex-basis:100%">${n ? [o.missed ? `<b>${o.missed}</b> missed last time` : "", o.new ? `<b>${o.new}</b> new` : "", `${n} spec${n > 1 ? "s" : ""}`].filter(Boolean).join(" · ") : "Learn your work specs a few at a time."}</p></div></div>
@@ -3414,21 +3492,21 @@ async function workRound(path) {
     $("#content").scrollTop = 0; scrollTo(0, 0);
     $("#wkStop").onclick = leave;
     if (R.step === "read") {
-      const cover = () => { if (R.covering) return; R.covering = true; clearInterval(tick); $("#wkText").classList.add("cover"); setTimeout(() => { R.covering = false; if (alive() && R.step === "read") step("recall"); }, 400); };
+      const cover = () => { if (R.covering) return; R.covering = true; clearInterval(tick); $("#wkText").classList.add("cover"); setTimeout(() => { R.covering = false; if (alive() && R.step === "read") step("recall"); }, 210); };
       $("#wkCover").onclick = cover; count(120, $("#wkClock"), cover, $("#content .arc"));
     }
     if (R.step === "recall") { const t = $("#wkSay"); t.value = R.said; t.oninput = () => { R.said = t.value; }; t.focus(); $("#wkCheck").onclick = () => step("check"); }
     if (R.step === "check") {
       const grade = async got => {
-        $("#wkMiss").disabled = $("#wkGot").disabled = true;
-        try { await api("POST", "work/grade", { path: x.path, got }); } catch (e) { $("#wkMiss").disabled = $("#wkGot").disabled = false; if (e.message !== "auth") toast(e.message); return; }
+        const send = tries => api("POST", "work/grade", { path: x.path, got }).catch(e => { if (e.message !== "auth") tries ? setTimeout(() => send(tries - 1), 1500) : toast(`“${x.title}” wasn't saved: ${e.message}`); });
+        R.saving = send(2);
         if (!got) R.missed.push(x.title);
         R.i++; R.said = ""; step("read");
       };
       $("#wkMiss").onclick = () => grade(false); $("#wkGot").onclick = () => grade(true);
     }
   };
-  const leave = () => { clearInterval(tick); WORKM.round = null; document.body.classList.remove("focus"); showWork(); };
+  const leave = () => { clearInterval(tick); WORKM.round = null; document.body.classList.remove("focus"); Promise.race([R.saving, new Promise(ok => setTimeout(ok, 400))]).then(() => { if (S.view === "work" && !WORKM.round) showWork(); }); };
   paint();
 }
 function pairSpecs(specs) {
@@ -3478,17 +3556,14 @@ function pickedPath(id) {
 
 async function showStudy() {
   S.view = "study"; S.current = null; setRight(false); renderSidebar();
-  let o; try { o = await api("GET", "study"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
-  if (S.view !== "study") return;
+  try { await fresh("study", drawStudy); } catch (e) { if (e.message !== "auth") toast(e.message); }
+}
+function drawStudy(o) {
   const todo = o.due + Math.min(o.new, 20);
   const line = [o.due ? `<b>${o.due}</b> due` : "", o.new ? `<b>${o.new}</b> new` : "",
     o.streak ? `🔥 <b>${o.streak}</b>-day streak` : "", o.today ? `${o.today} reviewed today` : ""].filter(Boolean).join(" · ")
     || (o.total ? "All caught up 🎉" : "");
-  $("#content").innerHTML = `<div class="list"><div class="${o.total ? "gauge-head" : "study-head"}">${o.total ? gauge([[o.total - o.due - o.new, "var(--ok)"], [o.due, "var(--accent)"]], o.total, Math.round(100 * (o.total - o.due - o.new) / o.total) + "%", "in memory") : ""}
-      <div class="study-head"><h2>Study</h2><p class="study-line" style="flex-basis:100%">${line}</p></div></div>
-    ${o.total ? `<button class="btn ${todo ? "primary" : ""} study-start" id="stReview" ${todo ? "" : "disabled"}>${todo ? `▶ Start studying · ${todo} card${todo !== 1 ? "s" : ""}` : "✓ Nothing due right now"}</button>` : ""}
-    <div class="study-more"><button class="btn" id="stMake">✨ Make flashcards</button><button class="btn" id="stQuiz">❓ Quiz me</button></div>
-    ${o.decks.length ? `<h3 style="margin:22px 0 8px">Your decks</h3>` + o.decks.map(d => {
+  const deck = d => {
         const known = Math.max(0, d.total - d.due - d.new);
         return `<div class="result deck"><div class="deck-name">
         <div class="rt">${levelIcon(d.level)}${esc(d.title)}</div>
@@ -3497,7 +3572,13 @@ async function showStudy() {
         <div class="deck-btns"><button class="btn ${d.due || d.new ? "primary" : ""}" data-rev="${esc(d.path)}" ${d.due || d.new ? "" : "disabled"}>Review</button>
         <button class="btn" data-cram="${esc(d.path)}" title="Go through every card, due or not">All cards</button>
         <button class="btn" data-quiz="${esc(d.path)}" title="Quiz me on this note">Quiz</button>
-        <a class="btn ghost" href="${noteHref(d.path)}" title="Open the note">Open</a></div></div>`; }).join("")
+        <a class="btn ghost" href="${noteHref(d.path)}" title="Open the note">Open</a></div></div>`; };
+  $("#content").innerHTML = `<div class="list"><div class="${o.total ? "gauge-head" : "study-head"}">${o.total ? gauge([[o.total - o.due - o.new, "var(--ok)"], [o.due, "var(--accent)"]], o.total, Math.round(100 * (o.total - o.due - o.new) / o.total) + "%", "in memory") : ""}
+      <div class="study-head"><h2>Study</h2><p class="study-line" style="flex-basis:100%">${line}</p></div></div>
+    ${o.total ? `<button class="btn ${todo ? "primary" : ""} study-start" id="stReview" ${todo ? "" : "disabled"}>${todo ? `▶ Start studying · ${todo} card${todo !== 1 ? "s" : ""}` : "✓ Nothing due right now"}</button>` : ""}
+    <div class="study-more"><button class="btn" id="stMake">✨ Make flashcards</button><button class="btn" id="stQuiz">❓ Quiz me</button></div>
+    ${o.decks.length ? `<h3 style="margin:22px 0 8px">Your decks</h3><div id="decks">` + o.decks.slice(0, 12).map(deck).join("") + "</div>"
+
       : `<div class="card study-help"><b>No flashcards yet.</b> Press <b>✨ Make flashcards</b> to let your AI write some from a note, or write your own in any note, in Obsidian or here:
         <pre>What is the capital of Japan? :: Tokyo
 Who wrote Hamlet? :: Shakespeare
@@ -3510,9 +3591,11 @@ And its answer</pre>They're the same format Obsidian's Spaced Repetition plugin 
   $("#stReview") && ($("#stReview").onclick = () => startReview({}));
   $("#stMake").onclick = () => makeCards();
   $("#stQuiz").onclick = () => quizSetup();
-  $("#content").querySelectorAll("[data-rev]").forEach(b => b.onclick = () => startReview({ path: b.dataset.rev }));
-  $("#content").querySelectorAll("[data-cram]").forEach(b => b.onclick = () => startReview({ path: b.dataset.cram, cram: 1 }));
-  $("#content").querySelectorAll("[data-quiz]").forEach(b => b.onclick = () => startQuiz({ path: b.dataset.quiz }));
+  const box = $("#decks"); if (!box) return;
+  box.onclick = e => { const b = e.target.closest("button")?.dataset; if (!b) return;
+    if (b.rev) startReview({ path: b.rev }); else if (b.cram) startReview({ path: b.cram, cram: 1 }); else if (b.quiz) startQuiz({ path: b.quiz }); };
+  const more = at => { if (!box.isConnected || at >= o.decks.length) return; box.insertAdjacentHTML("beforeend", o.decks.slice(at, at + 20).map(deck).join("")); setTimeout(more, 30, at + 20); };
+  setTimeout(more, 400, 12);      // a long list fills in once the page is there
 }
 
 // "in 3 days" as a short label for the grade buttons
@@ -3602,19 +3685,19 @@ async function startReview({ path = "", cram = 0 }) {
   };
   const grade = async g => {
     const c = R.queue[0]; if (!c || R.busy || !R.shown) return;
-    R.busy = true;
-    const prev = c.state;
-    try { c.state = await api("POST", "study/grade", { id: c.id, grade: g }); }
-    catch (e) { R.busy = false; if (e.message !== "auth") toast(e.message); return; }
-    R.busy = false; R.queue.shift(); R.done++; R.counts[g]++; R.shown = false;
+    const prev = c.state; c.state = c.state || { reps: 0 };
+    R.queue.shift(); R.done++; R.counts[g]++; R.shown = false;
     const again = g === 1 ? { ...c, next: { 1: 0, 2: 1, 3: 1, 4: 4 } } : null;   // again: see it again in a few cards
     if (again) R.queue.splice(Math.min(R.queue.length, 4), 0, again);
+    // the next card comes up at once; the grade is saved behind it, one after the other
+    R.saving = (R.saving || Promise.resolve()).then(() => api("POST", "study/grade", { id: c.id, grade: g })).then(st => { c.state = st; if (again) again.state = st; })
+      .catch(e => { if (e.message === "auth") return; c.state = prev; R.done--; R.counts[g]--; if (!again) R.queue.push(c); if (R.last?.c === c) R.last = null; toast("That grade wasn't saved, so the card comes back: " + e.message); paint(); });
     R.last = { c, g, prev, again };
     paint();
   };
   const undo = async () => {
     const L = R.last; if (!L || R.busy) return;
-    R.busy = true;
+    R.busy = true; await R.saving; if (R.last !== L) { R.busy = false; return; }
     try { await api("POST", "study/undo", { id: L.c.id }); }
     catch (e) { R.busy = false; if (e.message !== "auth") toast(e.message); return; }
     R.busy = false;
@@ -3826,7 +3909,7 @@ function showLook() {
       const change = () => { store.set("brain.theme", b.dataset.t); applyLook(); paint(); }, x = e.clientX, y = e.clientY;
       if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
       document.startViewTransition(change).ready.then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px at ${x}px ${y}px)`] },
-        { duration: 650, easing: "cubic-bezier(.4,0,.2,1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
+        { duration: 420, easing: "cubic-bezier(.4,0,.2,1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
     });
     $("#modal").querySelectorAll("[data-a]").forEach(b => b.onclick = () => { store.set("brain.accent", b.dataset.a); applyLook(); paint(); });
     $("#accentPick").oninput = e => { store.set("brain.accent", e.target.value); applyLook(); };
@@ -4340,13 +4423,13 @@ function renderMsgs(scroll = true) {
   const box = $("#msgs"); if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1, i)).join("") :
-    (CHAT.teach ? `<div class="chat-empty"><canvas class="brain3d" id="chatBrain" aria-hidden="true"></canvas><h2>Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
+    (CHAT.teach ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
      <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
-    : `<div class="chat-empty"><canvas class="brain3d" id="chatBrain" aria-hidden="true"></canvas><h2>What's on your mind?</h2><p>It reads your notes and memories before it answers.</p>
+    : `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>What's on your mind?</h2><p>It reads your notes and memories before it answers.</p>
      <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
-  if ($("#chatBrain")) showBrain($("#chatBrain")); else if (S.view === "chat") { S.brain?.stop(); S.brain = null; }
+  if ($("#chatBrain")) showBrain($("#chatBrain"));
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
   $("#msgsInner").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ({ edit: editLast, retry: retryLast, continue: continueLast, copy: () => copyMsg(+b.dataset.i), note: () => saveAnswer(+b.dataset.i, b) })[b.dataset.act]());
   $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
@@ -4619,6 +4702,12 @@ async function askAI(more) {
 }
 
 /* ------------------------------------------------------------------ routing */
+// The old page stays until the new one is ready, so there's never an empty screen. Then: to the top, and its parts rise in.
+function arriving() {
+  const page = $("#content"); S.arrive?.disconnect();
+  S.arrive = new MutationObserver(() => { S.arrive.disconnect(); page.scrollTop = 0; page.classList.add("enter"); clearTimeout(S.enter); S.enter = setTimeout(() => page.classList.remove("enter"), 700); });
+  page.classList.remove("enter"); S.arrive.observe(page, { childList: true });
+}
 async function route() {
   if (!$("#content")) return;  // still on the login screen
   if (LIVE.on && !location.hash.startsWith("#chat")) stopLive();
@@ -4626,8 +4715,7 @@ async function route() {
   closeDrawer(); closeModal(); document.body.classList.remove("focus");
   if (S.graph && !/^#(graph|galaxy)/.test(location.hash)) { S.graph.stop(); S.graph = null; }
   if (S.mini) { S.mini.stop(); S.mini = null; }
-  if (S.brain) { S.brain.stop(); S.brain = null; }
-  const page = $("#content"); page.innerHTML = ""; page.classList.add("enter"); clearTimeout(S.enter); S.enter = setTimeout(() => page.classList.remove("enter"), 1800);
+  arriving();
   if (/^#(graph|galaxy|note)/.test(location.hash)) GRAPH.at = 0;  // notes may have changed
   const h = location.hash.slice(1), [k, ...rest] = h.split("="), v = decodeURIComponent(rest.join("="));
   if (k === "note" && v) return showNote(v);
@@ -4663,13 +4751,13 @@ document.addEventListener("keydown", e => {
 function showLogin(msg = "") {
   S.ready = false;   // a share from the Android app waits for login (takeAndroidShare)
   if (S.graph) { S.graph.stop(); S.graph = null; }
-  $("#root").innerHTML = `<form class="login" id="loginForm"><canvas class="brain3d" id="loginBrain" aria-hidden="true"></canvas>
+  $("#root").innerHTML = `<form class="login" id="loginForm"><div class="brain3d" id="loginBrain" aria-hidden="true"></div>
     <h2>Unlock your brain</h2>
     <p class="sub">Enter the <b>BRAIN_TOKEN</b> you set on your NAS. It's remembered on this device.</p>
     ${msg ? `<p style="color:var(--danger)">${esc(msg)}</p>` : ""}
     <input class="field" id="tok" type="password" placeholder="Token" autocomplete="current-password" required>
     <div class="row"><button class="btn primary" type="submit">Unlock</button></div></form>`;
-  S.brain?.stop(); S.brain = mountBrain($("#loginBrain"));
+  showBrain($("#loginBrain"), { notes: [] });
   $("#tok").focus();
   $("#loginForm").onsubmit = e => { e.preventDefault(); S.token = $("#tok").value.trim(); store.set("brain.token", S.token); start(); };
 }
@@ -4678,6 +4766,7 @@ async function start() {
     S.info = await api("GET", "info");
     shell(); await loadNotes(); route();
     S.ready = true;
+    setTimeout(async () => { for (const r of ["today", "tasks?" + q({ done: store.get("brain.showdone") === "1" ? "1" : "0" }), "study", "work"]) if (!PAGES[r]) await pull(r).catch(() => {}); }, 1200);   // ready before you open them
     pollAlerts();
     // 🌪️ the Brain Android app keeps listening for weather warnings with this login while the app is closed
     if (window.BrainAndroid && window.BrainAndroid.setToken) try { window.BrainAndroid.setToken(S.token || ""); } catch {}
