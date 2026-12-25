@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.35.0"
+VERSION = "0.38.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -3544,7 +3544,7 @@ def list_tasks(include_done: bool = False, max_level: int = OWNER) -> list[dict]
     out = []
     for p in all_notes():
         r = rel(p)
-        if r in hidden:
+        if r in hidden or r.startswith(SKILLS + "/"):      # checklists in a skill are for the AI, not your tasks
             continue
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
@@ -7294,7 +7294,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
         hashes = " ".join("'sha256-" + b64.b64encode(hashlib.sha256(m).digest()).decode() + "'"
                           for m in re.findall(rb"<script>(.*?)</script>", html, re.S))
         return ("default-src 'none'; script-src " + hashes + "; style-src 'unsafe-inline'; connect-src 'self'; "
-                "img-src 'self' blob: data: https:; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'; "
+                "img-src 'self' blob: data: https:; media-src 'self' blob:; font-src 'self'; worker-src 'self'; manifest-src 'self'; "
                 "frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
     def web_page() -> tuple[bytes, str] | None:
@@ -7414,7 +7414,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             if path.startswith("/api/"):
                 return self._api("GET")
             static = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript",
-                      "/icon-192.png": "image/png", "/icon-512.png": "image/png"}
+                      "/icon-192.png": "image/png", "/icon-512.png": "image/png", "/heading.woff2": "font/woff2"}
             if path in static and (web_dir / path[1:]).exists():
                 return self._send(200, (web_dir / path[1:]).read_bytes(), static[path])
             if path in ("/", "/index.html"):
