@@ -313,6 +313,16 @@ textarea.field { min-height: 130px; resize: vertical; }
 .result.deck { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .result.deck .deck-name { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .result.deck .due { color: var(--accent); }
+.spec-text { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; overflow-wrap: anywhere; }
+.spec-steps { display: flex; gap: 6px; margin: 0 0 14px; font-size: 13px; color: var(--muted); }
+.spec-steps span { flex: 1; text-align: center; padding: 6px 4px; border-radius: 99px; border: 1px solid var(--border); }
+.spec-steps .on { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
+.spec-nums { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
+.spec-nums span { padding: 4px 10px; border-radius: 99px; border: 1px solid var(--border); font-size: 14px; }
+.spec-nums .hit { border-color: var(--ok); color: var(--ok); } .spec-nums .miss { border-color: var(--danger); color: var(--danger); font-weight: 600; }
+.spec-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.spec-say { width: 100%; min-height: 130px; }
+.spec-acts { display: flex; gap: 8px; margin: 14px 0; } .spec-acts .btn { flex: 1; justify-content: center; min-height: 48px; }
 .study-help pre { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13px; white-space: pre-wrap; }
 .study-top a.btn, .deck a.btn, .study-done a.btn { text-decoration: none; }
 .study-top { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; }
@@ -628,6 +638,7 @@ const ICON = {
   send: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   today: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>',
   tasks: '<svg class="ic" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8 12 3 3 5-6"/></svg>',
+  work: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12" rx="2"/><path d="M9 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5.5v2M3 12.5h18"/></svg>',
   study: '<svg class="ic" viewBox="0 0 24 24"><path d="M2.5 9 12 4.5 21.5 9 12 13.5z"/><path d="M6.5 11v5c3 2.4 8 2.4 11 0v-5M21.5 9v5"/></svg>',
   more: '<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
@@ -866,7 +877,7 @@ function renderSidebar() {
       </details>`;
   const layers = LAYERS.filter(f => groups[f] && !AI_ONLY.includes(f));
   $("#left").innerHTML = `<nav class="side-nav">
-      ${link("#", ICON.today, "Today", v === "home")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}
+      ${link("#", ICON.today, "Today", v === "home")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}${link("#work", ICON.work, "Work", v === "work")}
     </nav>
     <details class="side-more" data-f="more" ${open.more || ["review", "status", "deleted", "import", "connections"].includes(v) ? "open" : ""}>
       <summary>${ICON.more}More</summary>
@@ -2913,6 +2924,152 @@ async function showDeleted() {
   });
 }
 
+/* ------------------------------------------------------------------ 💼 work mode: learn your specs by recall */
+const WORKM = { round: null };
+async function showWork() {
+  S.view = "work"; S.current = null; WORKM.round = null; setRight(false); renderSidebar();
+  let o; try { o = await api("GET", "work"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  if (S.view !== "work") return;
+  const n = o.specs.length, tag = x => x.missed ? `<b class="due">missed last time</b>` : !x.state ? "new" : x.due ? `<b class="due">due</b>` : `back on ${esc(x.state.due)}`;
+  $("#content").innerHTML = `<div class="list"><div class="study-head"><h2>💼 Work</h2></div>
+    <p class="study-line">${n ? [o.missed ? `<b>${o.missed}</b> missed last time` : "", o.new ? `<b>${o.new}</b> new` : "", `${n} spec${n > 1 ? "s" : ""}`].filter(Boolean).join(" · ") : "Learn your work specs a few at a time."}</p>
+    ${n ? `<button class="btn primary study-start" id="wkGo">▶ Start a round · ${o.round} spec${o.round > 1 ? "s" : ""}</button>` : ""}
+    <div class="study-more"><button class="btn ${n ? "" : "primary"}" id="wkAdd">${ICON.plus} Add a spec</button>
+      ${n > 1 ? `<button class="btn" id="wkPair">⚖️ Compare two</button>` : ""}${n && S.info.chat ? `<button class="btn" id="wkAsk">💬 Ask</button>` : ""}</div>
+    ${n ? `<h3 style="margin:22px 0 8px">Your specs</h3>` + o.specs.map(x => `<div class="result deck"><div class="deck-name"><div class="rt">${esc(x.title)}</div><div class="rp">${tag(x)}</div></div>
+        <div class="deck-btns"><button class="btn" data-one="${esc(x.path)}">Study</button><a class="btn ghost" href="${noteHref(x.path)}">Open</a>
+        <button class="btn ghost" data-off="${esc(x.path)}" title="Leave this one out of rounds (the note stays)" aria-label="Leave out">✕</button></div></div>`).join("")
+      : `<div class="card study-help"><b>How it works:</b> read a spec once, cover it, write what you remember, then check. The ones you miss come first next time.</div>`}
+    ${o.other.length ? `<details style="margin-top:18px"><summary class="hint">Other notes in work/ (${o.other.length})</summary>${o.other.map(x => `<div class="result deck"><div class="deck-name"><div class="rt">${esc(x.title)}</div><div class="rp">${esc(x.path)}</div></div>
+        <div class="deck-btns"><button class="btn" data-use="${esc(x.path)}">Use as a spec</button></div></div>`).join("")}</details>` : ""}
+    <p class="hint" style="margin-top:18px">🏠 Notes in <code>work/</code> are never shown to cloud AI. Check that your job lets you keep copies.</p></div>`;
+  $("#wkGo") && ($("#wkGo").onclick = () => workRound(""));
+  $("#wkAdd").onclick = addSpec;
+  $("#wkPair") && ($("#wkPair").onclick = () => pairSpecs(o.specs));
+  $("#wkAsk") && ($("#wkAsk").onclick = () => workChat([], ""));
+  $("#content").querySelectorAll("[data-one]").forEach(b => b.onclick = () => workRound(b.dataset.one));
+  const use = (path, on) => api("POST", "work/use", { path, use: on }).then(showWork).catch(e => { if (e.message !== "auth") toast(e.message); });
+  $("#content").querySelectorAll("[data-use]").forEach(b => b.onclick = () => use(b.dataset.use, true));
+  $("#content").querySelectorAll("[data-off]").forEach(b => b.onclick = () => use(b.dataset.off, false));
+}
+function addSpec() {
+  modal(`<h3>💼 Add a spec</h3><p class="hint">One defect or rule per spec. Shorter ones are easier to remember.</p>
+    <input class="field" id="spName" placeholder="Name, e.g. Scratches" maxlength="80">
+    <textarea class="field" id="spText" style="min-height:160px" placeholder="Max length: 5 mm&#10;Max per part: 2"></textarea>
+    <div class="row"><button class="btn" id="spNo">Cancel</button><button class="btn" id="spMore">Save and add another</button><button class="btn primary" id="spYes">Save</button></div>`, () => {
+    const save = async more => {
+      try { await api("POST", "work/add", { title: $("#spName").value, text: $("#spText").value }); }
+      catch (e) { if (e.message !== "auth") toast(e.message); return; }
+      toast("Saved"); loadNotes();
+      if (more) { $("#spName").value = $("#spText").value = ""; $("#spName").focus(); } else closeModal();
+      if (S.view === "work" && !WORKM.round) showWork();
+    };
+    $("#spNo").onclick = closeModal; $("#spYes").onclick = () => save(false); $("#spMore").onclick = () => save(true); $("#spName").focus();
+  });
+}
+// The numbers in a spec, with their unit. Not list numbers ("1.") or dates.
+function specNumbers(text) {
+  const t = text.replace(/```[\s\S]*?```/g, " ").replace(/\]\([^)]*\)/g, "]").replace(/^\s*\d+[.)]\s/gm, " ").replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ");
+  const seen = new Set(), out = [];
+  for (const m of t.matchAll(/(?<![\w.,\/])((?:(?<![\d)] ?)[-−])?(?:\d+(?:[.,]\d+)*(?:\/\d+)?|\.\d+))(?:\s?(%|°\s?[CF]?|["″'′]|(?:mm|cm|km|µm|μm|um|nm|m|inch(?:es)?|in|ft|yd|mils?|kg|mg|g|lbs?|oz|Nm|kN|N|psi|kPa|MPa|Pa|bar|ms|secs?|s|mins?|hrs?|h|days?|mV|kV|V|mA|A|kW|W|kHz|MHz|Hz|mL|ml|L|dB|rpm|ppm)(?:[²³]|\b)))?/g)) {
+    const unit = m[2] || "", show = m[1] + (/^[a-zµμ]/i.test(unit) ? " " + unit : unit.replace(/\s/g, ""));
+    if (!seen.has(show)) { seen.add(show); out.push({ n: m[1], show }); }
+  }
+  return out;
+}
+const numKey = n => { n = n.replace("−", "-"); return /\//.test(n) ? n : String(parseFloat(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(n) ? n.replace(/,/g, "") : n.replace(",", "."))); };
+async function workRound(path) {
+  let specs; try { ({ specs } = await api("GET", "work/round?" + q({ path }))); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  if (!specs.length) return toast("No specs to study yet.");
+  const R = WORKM.round = { specs, i: 0, step: "read", said: "", missed: [], t0: Date.now(), nav: S.nav };
+  document.body.classList.add("focus");
+  let tick = 0;
+  const alive = () => WORKM.round === R && S.nav === R.nav;
+  const count = (secs, el, done) => {   // counts down by the clock, so a locked phone doesn't stop it
+    const end = Date.now() + secs * 1000; clearInterval(tick);
+    const show = () => {
+      if (!alive()) return clearInterval(tick);
+      const left = Math.max(0, Math.ceil((end - Date.now()) / 1000)); el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      if (!left) { clearInterval(tick); done(); }
+    };
+    show(); tick = setInterval(show, 500);
+  };
+  const step = s => { R.step = s; paint(); };
+  const paint = () => {
+    if (!alive()) return; clearInterval(tick);
+    const x = specs[R.i], steps = [["read", "Read"], ["recall", "Recall"], ["check", "Check"]];
+    if (!x) {
+      const mins = Math.max(1, Math.round((Date.now() - R.t0) / 60000));
+      $("#content").innerHTML = `<div class="list study study-done"><h2>☕ Short break</h2><p class="sub">Stand up, no phone. <b id="wkClock"></b></p>
+        <p>${specs.length - R.missed.length} of ${specs.length} right in ${mins} min.${R.missed.length ? ` These come first next time: <b>${R.missed.map(t => esc(t)).join(", ")}</b>.` : " Nice work."}</p>
+        <div class="spec-acts"><button class="btn" id="wkBack">Done</button><button class="btn primary" id="wkNext">▶ Another round</button></div></div>`;
+      $("#wkBack").onclick = leave; $("#wkNext").onclick = () => workRound("");
+      count(300, $("#wkClock"), () => { $("#wkClock").textContent = "Break's over."; });
+      return;
+    }
+    const nums = specNumbers(x.text), said = new Set(specNumbers(R.said).map(v => numKey(v.n)));
+    $("#content").innerHTML = `<div class="list study"><div class="study-top"><button class="btn ghost" id="wkStop" title="Stop">✕</button>
+        <div class="bar"><i style="width:${Math.round(100 * R.i / specs.length)}%"></i></div><span class="hint">${R.i + 1} of ${specs.length}</span></div>
+      <div class="spec-steps">${steps.map(([k, l]) => `<span class="${k === R.step ? "on" : ""}">${l}</span>`).join("")}</div>
+      <h2 style="margin:0 0 12px">${esc(x.title)}</h2>
+      ${R.step === "read" ? `<div class="spec-text md">${md(x.text)}</div>
+          <div class="spec-acts"><button class="btn primary" id="wkCover">Cover it · <span id="wkClock"></span></button></div>`
+      : R.step === "recall" ? `<p class="hint">Write the numbers and limits you remember, or say them with your keyboard's 🎤.${nums.length ? ` There ${nums.length > 1 ? `are ${nums.length} numbers` : "is 1 number"}.` : ""}</p>
+          <textarea class="field spec-say" id="wkSay" placeholder="What do you remember?"></textarea>
+          <div class="spec-acts"><button class="btn primary" id="wkCheck">Check</button></div>`
+      : `${nums.length ? `<p class="hint" style="margin:0">Numbers you wrote are green. Check that each one is with the right rule.</p><div class="spec-nums">${nums.map(v => { const hit = said.has(numKey(v.n)); return `<span class="${hit ? "hit" : "miss"}">${hit ? "✓" : "✗"} ${esc(v.show)}</span>`; }).join("")}</div>` : ""}
+          <div class="spec-pair"><div><div class="hint">You wrote</div><div class="spec-text" style="white-space:pre-wrap">${esc(R.said) || "<i>nothing</i>"}</div></div>
+          <div><div class="hint">The spec</div><div class="spec-text md">${md(x.text)}</div></div></div>
+          <div class="spec-acts"><button class="btn" id="wkMiss">✗ Missed some</button><button class="btn primary" id="wkGot">✓ Got it all</button></div>`}</div>`;
+    $("#content").scrollTop = 0; scrollTo(0, 0);
+    $("#wkStop").onclick = leave;
+    if (R.step === "read") { $("#wkCover").onclick = () => step("recall"); count(120, $("#wkClock"), () => step("recall")); }
+    if (R.step === "recall") { const t = $("#wkSay"); t.value = R.said; t.oninput = () => { R.said = t.value; }; t.focus(); $("#wkCheck").onclick = () => step("check"); }
+    if (R.step === "check") {
+      const grade = async got => {
+        $("#wkMiss").disabled = $("#wkGot").disabled = true;
+        try { await api("POST", "work/grade", { path: x.path, got }); } catch (e) { $("#wkMiss").disabled = $("#wkGot").disabled = false; if (e.message !== "auth") toast(e.message); return; }
+        if (!got) R.missed.push(x.title);
+        R.i++; R.said = ""; step("read");
+      };
+      $("#wkMiss").onclick = () => grade(false); $("#wkGot").onclick = () => grade(true);
+    }
+  };
+  const leave = () => { clearInterval(tick); WORKM.round = null; document.body.classList.remove("focus"); showWork(); };
+  paint();
+}
+function pairSpecs(specs) {
+  const opts = sel => specs.map((x, i) => `<option value="${i}" ${i === sel ? "selected" : ""}>${esc(x.title)}</option>`).join("");
+  modal(`<h3>⚖️ Compare two specs</h3><p class="hint">Good for ones with similar numbers.</p>
+    <select class="field" id="pA" aria-label="First spec">${opts(0)}</select><select class="field" id="pB" aria-label="Second spec">${opts(1)}</select>
+    <div class="row"><button class="btn" id="pNo">Cancel</button><button class="btn primary" id="pYes">Compare</button></div>`, () => {
+    $("#pNo").onclick = closeModal;
+    $("#pYes").onclick = async () => {
+      const two = [specs[+$("#pA").value], specs[+$("#pB").value]];
+      if (two[0] === two[1]) return toast("Pick two different specs");
+      let texts; try { texts = (await Promise.all(two.map(x => api("GET", "work/round?" + q({ path: x.path }))))).map(r => r.specs[0]); }
+      catch (e) { if (e.message !== "auth") toast(e.message); return; }
+      closeModal();
+      const nums = texts.map(t => specNumbers(t.text)), keys = nums.map(l => new Set(l.map(v => v.show)));
+      $("#content").innerHTML = `<div class="list"><p><a class="btn ghost" id="pBack" href="#work">← Work</a></p><h2>⚖️ ${esc(two[0].title)} or ${esc(two[1].title)}?</h2>
+        <p class="hint">Red numbers are only in that spec. Those are the ones to learn.</p>
+        <div class="spec-pair">${texts.map((t, i) => `<div><h3>${esc(t.title)}</h3><div class="spec-nums">${nums[i].map(v => `<span class="${keys[1 - i].has(v.show) ? "" : "miss"}">${esc(v.show)}</span>`).join("")}</div><div class="spec-text md">${md(t.text)}</div></div>`).join("")}</div>
+        ${S.info.chat ? `<div class="spec-acts"><button class="btn primary" id="pQuiz">❓ Quiz me on the difference</button></div>` : ""}</div>`;
+      $("#pBack").onclick = e => { e.preventDefault(); showWork(); };
+      $("#pQuiz") && ($("#pQuiz").onclick = () => workChat(two, "Quiz me on the differences between these two specs, one question at a time."));
+    };
+  });
+}
+// Brain Chat with only the work notes, and only your own AIs
+function workChat(pins, ask) {
+  if (CHAT.busy) return toast("Brain Chat is still answering. Try again when it's done.");
+  newChat(); setPins(pins.map(({ path, title }) => ({ path, title }))); setWork(true);
+  if (CHAT.backend.startsWith("claude:")) { CHAT.backend = "auto"; store.set("brain.backend", "auto"); toast("Switched to Auto: work mode only uses your own AIs"); }
+  go("#chat");
+  if (ask) setTimeout(() => { const i = $("#chatInput"); if (i) { i.value = ask; sendChat(); } }, 300);
+}
+function setWork(on) { CHAT.work = !!on; store.set("brain.chatWork", on ? "1" : "0"); renderThumbs(); }
+
 /* ------------------------------------------------------------------ study: flashcards and quizzes */
 const STUDY = {};
 function notePicker(id, path = "") {
@@ -3240,7 +3397,7 @@ async function suggestMemories() {
   const btn = $("#memAsk"); if (btn) { btn.disabled = true; btn.textContent = "Thinking…"; }
   const sources = [...new Set(CHAT.messages.flatMap(m => (m.sources || []).map(s => s.path)))];
   let list;
-  try { ({ suggestions: list } = await api("POST", "chat/memories", { messages: CHAT.messages.map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content })), sources })); }
+  try { ({ suggestions: list } = await api("POST", "chat/memories", { messages: CHAT.messages.map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content })), sources, work: CHAT.work })); }
   catch (e) { if (btn) { btn.disabled = false; btn.textContent = "💡 Remember anything from this chat?"; } if (e.message !== "auth") toast(e.message); return; }
   CHAT.memAsked = CHAT.messages.length; renderMsgs(false);
   if (!list.length) { toast("Nothing new worth remembering in this chat"); return; }
@@ -3526,7 +3683,7 @@ function showImport() {
 }
 
 /* ------------------------------------------------------------------ chat */
-const CHAT = { pics: [], pins: JSON.parse(store.get("brain.chatPins") || "[]"), messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
+const CHAT = { work: store.get("brain.chatWork") === "1", pics: [], pins: JSON.parse(store.get("brain.chatPins") || "[]"), messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
   id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1" };
 const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
 // Every chat is kept on the NAS (🕘 Chats), so you can reopen it on any device or delete it for good.
@@ -3535,7 +3692,7 @@ async function storeChat() {
     .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
                  pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut, speed: m.speed }));
   if (!msgs.some(m => m.role === "user")) return;
-  try { const r = await api("PUT", "chats", { id: CHAT.id, messages: msgs, backend: CHAT.backend, pins: CHAT.pins.map(p => p.path) }); setChatId(r.id); } catch { }
+  try { const r = await api("PUT", "chats", { id: CHAT.id, messages: msgs, backend: CHAT.backend, pins: CHAT.pins.map(p => p.path), work: CHAT.work }); setChatId(r.id); } catch { }
 }
 async function showChats() {
   let chats = [];
@@ -3567,6 +3724,7 @@ async function showChats() {
         if (CHAT.busy) CHAT.abort?.abort();
         stopEditing(); CHAT.messages = c.messages.map(({ pics, ...m }) => pics ? { ...m, picCount: pics } : m);
         setPins((c.pins || []).map(path => ({ path, title: titleOf(path) })));
+        setWork(c.work);
         setChatId(c.id); saveChatLocal(); closeModal();
         if (S.view !== "chat") go("#chat"); else { renderMsgs(); renderChatTop(); }
       } catch (e) { if (e.message !== "auth") toast(e.message); }
@@ -3584,7 +3742,7 @@ async function showChats() {
   };
   modal(`<div class="box"></div>`, paint);
 }
-function newChat() { stopEditing(); if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; setPins([]); setChatId(null); saveChatLocal(); renderMsgs(); renderChatTop(); }
+function newChat() { stopEditing(); if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; setPins([]); setWork(false); setChatId(null); saveChatLocal(); renderMsgs(); renderChatTop(); }
 // pictures aren't kept in the browser's storage (too big); the conversation text is
 const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60).map(({ images, ...m }) => images ? { ...m, picCount: images.length } : m)));
 
@@ -3914,9 +4072,10 @@ function showChat() {
 }
 function renderThumbs() {
   const box = $("#thumbs"); if (!box) return;
-  box.innerHTML = (CHAT.editing ? `<div class="edit-note">✏️ Editing your last message <button type="button" id="editCancel">Cancel</button></div>` : "") + CHAT.pins.map((p, i) => `<div class="pin-chip" title="${esc(p.path)}">📌 <span>${esc(p.title)}</span><button type="button" data-pin="${i}" aria-label="Unpin ${esc(p.title)}">×</button></div>`).join("") + CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+  box.innerHTML = (CHAT.editing ? `<div class="edit-note">✏️ Editing your last message <button type="button" id="editCancel">Cancel</button></div>` : "") + (CHAT.work ? `<div class="pin-chip" title="Only your work notes, only your own AIs, no web search">💼 <span>Work mode</span><button type="button" id="workOff" aria-label="Leave work mode">×</button></div>` : "") + CHAT.pins.map((p, i) => `<div class="pin-chip" title="${esc(p.path)}">📌 <span>${esc(p.title)}</span><button type="button" data-pin="${i}" aria-label="Unpin ${esc(p.title)}">×</button></div>`).join("") + CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
   box.querySelectorAll(".th button").forEach(b => b.onclick = () => { CHAT.pics.splice(+b.dataset.i, 1); renderThumbs(); });
   box.querySelectorAll("[data-pin]").forEach(b => b.onclick = () => { setPins(CHAT.pins.filter((_, i) => i !== +b.dataset.pin)); storeChat(); });
+  $("#workOff") && ($("#workOff").onclick = () => { newChat(); toast("Work mode off. This is a new chat."); });
   $("#editCancel") && ($("#editCancel").onclick = () => { stopEditing(); $("#chatInput").value = ""; });
 }
 function stopEditing() { if (CHAT.editing) { CHAT.editing = false; CHAT.pics = []; renderThumbs(); } }
@@ -4007,7 +4166,7 @@ async function askAI(more) {
     // only the newest message carries its pictures; older turns are text
     const sent = more ? CHAT.messages.slice() : CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path) }), signal: CHAT.abort.signal });
+    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work }), signal: CHAT.abort.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
     if (!r.ok || !r.body) throw new Error("Server error " + r.status);
     const reader = r.body.getReader(), dec = new TextDecoder();
@@ -4080,6 +4239,7 @@ async function route() {
   if (k === "import") return showImport();
   if (k === "connections") return showConnections();
   if (k === "study" || k === "studying") return showStudy();
+  if (k === "work") return showWork();
   if (k === "look") { history.replaceState(null, "", location.pathname); home(); return showLook(); }
   if (k === "new") { home(); return newNote(v); }
   home();

@@ -428,6 +428,18 @@ sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_RERANK_SWITCH=http://<mini-pc
 sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_RERANK_KEY=<the key>'
 ```
 
+## Work mode (💼)
+
+**💼 Work** in the side menu helps you learn work specs by recall, a few at a time:
+- **Add a spec** for each defect or rule (saved in `work/specs/`). Other notes in `work/` can be added with **Use as a spec**.
+- **Start a round** takes up to 4 specs, the ones you missed first. For each: read it (2 minutes), it's covered, you write what you
+  remember, then you see both side by side with the numbers you left out in red. You decide if you got it. Then a 5-minute break.
+- **Compare two** shows look-alike specs next to each other, with the numbers that differ in red.
+- **Ask** opens Brain Chat in work mode: it answers from your work notes only and says so when they don't cover it.
+
+Rounds and Compare don't use AI, so the numbers are exactly what your notes say. Notes in `work/` never go to a cloud AI, and work
+mode has no web search. Your progress is in `.brain/study.json` and in the backups.
+
 ## Alert when Brain is down (optional)
 
 A NAS that's off, or a folder that locked itself after a restart, can't tell you. `brain-watch.py` runs on another computer

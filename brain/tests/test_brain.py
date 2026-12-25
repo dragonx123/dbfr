@@ -1016,6 +1016,58 @@ class TestWorkFolder(VaultTest):
         self.assertEqual((note["level"], note["floor"]), (b.LOCAL, b.LOCAL))
         self.assertIn("work", b.web_api("GET", "folders", {}, {})["folders"])
 
+    def test_a_round_starts_with_the_specs_i_missed(self):
+        b = self.brain
+        api = lambda m, r, body=None, **q: b.web_api(m, r, {k: [v] for k, v in q.items()}, body or {})
+        paths = [api("POST", "work/add", {"title": t, "text": "Max: 5 mm"})["path"] for t in ("Chips", "Dents", "Scratches", "Scuffs", "Stains")]
+        write(self.vault, "work/standup.md", "# Standup\nfreeze")
+        write(self.vault, "notes/home.md", "# Home\nnormal")
+        self.assertTrue(paths[0].startswith("work/specs/")); self.assertEqual(b.file_level(self.vault / paths[0]), b.LOCAL)
+        o = api("GET", "work")
+        self.assertEqual((len(o["specs"]), o["round"], o["new"], [x["path"] for x in o["other"]]), (5, 4, 5, ["work/standup.md"]))
+        api("POST", "work/grade", {"path": paths[4], "got": False})
+        for p in paths[:3]:
+            api("POST", "work/grade", {"path": p, "got": True})
+        r = api("GET", "work/round")["specs"]
+        self.assertEqual([x["title"] for x in r[:2]], ["Stains", "Scuffs"])                # missed, then new, then the rest
+        self.assertEqual(r[0]["text"], "Max: 5 mm")                                        # exactly the note, without its title
+        self.assertEqual(len(api("GET", "work/round", path=paths[1])["specs"]), 1)
+        self.assertEqual(api("GET", "study")["today"], 4)                                  # counts for the streak
+        self.assertEqual(len(api("POST", "work/use", {"path": "work/standup.md", "use": True})["specs"]), 6)
+        self.assertEqual(len(api("POST", "work/use", {"path": paths[0], "use": False})["specs"]), 5)
+        for bad in ("notes/home.md", "work/../notes/home.md", "work/gone.md"):
+            with self.assertRaises(b.ApiError):
+                api("POST", "work/grade", {"path": bad, "got": True})
+        with self.assertRaises(b.ApiError):
+            api("POST", "work/add", {"title": "x", "text": " "})
+        moved = b.rel(b.move_note(paths[4], "work/line2"))
+        self.assertTrue(b.load_study()["specs"][moved]["state"])                           # a moved spec keeps its progress
+
+    def test_work_chat_only_uses_work_notes_and_my_own_ai(self):
+        write(self.vault, "work/specs/scratch.md", "# Scratch\nMax scratch length walrus 5 mm")
+        write(self.vault, "notes/hobby.md", "# Hobby\nscratch length flamingo")
+        write(self.vault, "memory/me.md", "# Me\nscratch zebra")
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        ask = [{"role": "user", "content": "max scratch length?"}]
+        CHAT_LOG.clear()
+        list(b.chat_stream(ask, "auto", web=True, teach=True, work=True, pins=["notes/hobby.md"]))
+        sent = told(CHAT_LOG[0])
+        self.assertIn("walrus", sent); self.assertIn("That's not in your work notes", sent)
+        self.assertNotIn("flamingo", sent); self.assertNotIn("zebra", sent)
+        self.assertLessEqual({t["function"]["name"] for t in CHAT_LOG[0].get("tools", [])}, set(b.WORK_TOOLS))
+        self.assertFalse(b.in_work("notes/hobby.md")); self.assertFalse(b.in_work("work/../notes/hobby.md"))
+        self.assertTrue(b.in_work("work/specs/scratch"))
+        # never a cloud AI, also when another app reopens the chat and doesn't say it's a work chat
+        cid = b.store_chat(None, ask, work=True)["id"]
+        b.store_chat(cid, ask)
+        self.assertTrue(b.load_chat(cid)["work"])
+        b.web_api("POST", "connections/api", {}, {"name": "Other", "base": AI_URL + "/v1", "own": False})
+        CHAT_LOG.clear()
+        for want in ("claude", "claude:x", "conn:other:m"):
+            for kw in ({"work": True}, {"chat_id": cid}):
+                self.assertEqual(list(b.chat_stream(ask, want, **kw))[-1], {"type": "error", "message": b.WORK_CLOUD}, (want, kw))
+        self.assertEqual(CHAT_LOG, [])
+
     def test_old_index_is_rerated(self):
         b = self.brain
         write(self.vault, "work/old.md", "# Old\nfrom before")
