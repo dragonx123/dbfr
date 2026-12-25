@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.34.0"
+VERSION = "0.35.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1307,6 +1307,16 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
                 p.rename(dest)
                 snapshot(rel(p), "deleted")
             return {"trashed": rel(p)}
+    if route == "work" and method == "GET":
+        return work_overview()
+    if route == "work/round" and method == "GET":
+        return {"specs": work_round(arg("path") or "", int(arg("n") or ROUND_SIZE))}
+    if route == "work/grade" and method == "POST":
+        return grade_spec(str(body.get("path") or ""), body.get("got") is True)
+    if route == "work/use" and method == "POST":
+        return use_as_spec(str(body.get("path") or ""), body.get("use") is True)
+    if route == "work/add" and method == "POST":
+        return {"path": rel(add_spec(body.get("title") or "", body.get("text") or ""))}
     if route == "study" and method == "GET":
         return study_overview()
     if route == "study/cards" and method == "GET":
@@ -1406,7 +1416,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         return {"path": path, "message": "Saved. The transcript appears in your inbox in a minute or two."}
     if route == "chat/memories" and method == "POST":
         try:
-            return {"suggestions": suggest_memories(body.get("messages", []), body.get("sources", []))}
+            return {"suggestions": suggest_memories(body.get("messages", []), body.get("sources", []),
+                                                    bool(body.get("work")) or is_work_chat(str(body.get("id") or "")))}
         except RuntimeError as e:
             raise ApiError(503, str(e))
     if route == "digest" and method == "POST":
@@ -1491,7 +1502,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "chats/one" and method == "GET":
         return load_chat(arg("id", ""))
     if route == "chats" and method == "PUT":
-        return store_chat(body.get("id"), body.get("messages", []), body.get("title"), body.get("backend"), body.get("pins"))
+        return store_chat(body.get("id"), body.get("messages", []), body.get("title"), body.get("backend"), body.get("pins"), body.get("work"))
     if route == "chats" and method == "DELETE":
         return {"deleted": delete_chat(arg("id", ""))}
     if route == "notify/test" and method == "POST":
@@ -2223,9 +2234,10 @@ def pinned_notes(paths, budget: int, level: int) -> tuple[str, list[dict], list[
     return text, [{"path": p, "title": titles[p]} for p in kept], [titles[p] for p in paths if p in titles and p in hidden]
 
 
-def context_facts(messages: list[dict], budget: int, level: int | None = None, pinned=()) -> tuple[str, list[dict]]:
+def context_facts(messages: list[dict], budget: int, level: int | None = None, pinned=(),
+                  folder: str | None = None) -> tuple[str, list[dict]]:
     """The time, the user's memories and the notes that matter for the newest message.
-    `level`: the AI's clearance (cloud AIs only get normal notes)."""
+    `level`: the AI's clearance (cloud AIs only get normal notes). `folder`: only notes from here, and no memories."""
     level = CHAT_LEVEL if level is None else level
     query = notes_query(messages)
     sources, parts, used = [], [], 0
@@ -2235,7 +2247,7 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
     close, sure = {}, cutoff(CHAT_SURE_SCORE, 0.65)
     if words and OLLAMA:
         try:
-            close = {h["path"]: h["score"] for h in search(query, 30, mode="meaning", max_level=level)}
+            close = {h["path"]: h["score"] for h in search(query, 30, folder, mode="meaning", max_level=level)}
         except Exception:
             close = {}
 
@@ -2249,7 +2261,7 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
         return any(re.search(r"(?<![\w])" + re.escape(w), text) for w in words)
 
     try:
-        found = [h for h in search(query, 40, max_level=level, min_score=cutoff(CHAT_MIN_SCORE, 0.5))
+        found = [h for h in search(query, 40, folder, max_level=level, min_score=cutoff(CHAT_MIN_SCORE, 0.5))
                  if not not_a_note(h["path"]) and h["path"] not in pinned][:10] if words else []
     except Exception:
         found = []
@@ -2271,7 +2283,7 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
         when = f' (updated {dt.datetime.fromtimestamp(mtimes[h["path"]]):%Y-%m-%d})' if h["path"] in mtimes else ""
         parts.append(f'### [[{h["path"][:-3]}|{h["title"]}]]{when}\n{snip}')
     mems = []
-    for i, p in enumerate(do_recent(40, "memory", max_level=level)):
+    for i, p in enumerate([] if folder else do_recent(40, "memory", max_level=level)):
         if i >= CHAT_MEMORIES and not (words and relevant(p)):
             continue   # older memories only come along when they're about the question
         snip = read_snippet(p, 300).replace("\n", " ")
@@ -2788,15 +2800,22 @@ def start_brief(force: bool = False) -> dict:
 
 CONTINUE_ASK = ("Your last answer was cut off. Continue it from exactly where it stops: start with the next word, and don't "
                 "repeat anything, apologise or add an introduction.")
+WORK_CLOUD = "Work mode only uses your own AIs, so work notes stay at home. Pick Auto or one of your own at the top."
 CUT_EMPTY = "The AI ran out of room before it could answer. Start a new chat, or ask for something shorter."
 
 
 def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, teach: bool = False,
-                cont: bool = False, chat_id: str = "", pins: list | None = None):
+                cont: bool = False, chat_id: str = "", pins: list | None = None, work: bool = False):
     """Yield chat events (dicts). `want`: "auto" (PC, else laptop, else NAS), "pc", "laptop", "nas",
     "pc:<model>", "laptop:<model>", or "claude:<model>".
     `web`: let the AI search the web (only if SearXNG is set up). `teach`: 🎓 Teach mode (a step-by-step tutor).
     `cont`: the last message is an answer that was cut off: carry on with it. `chat_id`: this chat, when it's saved."""
+    work = work or is_work_chat(chat_id)      # reopened from an app that doesn't know about work mode
+    if work:     # 💼 only work notes, only the user's own AIs, and nothing about work goes to a search engine
+        web = teach = False
+        if want.startswith("claude"):
+            yield {"type": "error", "message": WORK_CLOUD}
+            return
     web = bool(web and SEARCH_URL)
     cont = bool(cont and messages and messages[-1].get("role") == "assistant")
     if cont:
@@ -2852,6 +2871,9 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         yield {"type": "error", "message": f"No AI is reachable right now ({why})."}
         return
     level = chosen.get("level", CHAT_LEVEL)   # what this AI may see: normal notes only for one saved in Connections
+    if work and level < LOCAL:
+        yield {"type": "error", "message": WORK_CLOUD}
+        return
     yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"],
            **({"cloud": True} if level < CHAT_LEVEL else {})}
 
@@ -2861,13 +2883,15 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     ctx = backend_ctx(chosen)
     room = int((ctx - min(4096, max(1024, ctx // 4))) * CHARS_PER_TOKEN)   # the rest is left for the answer
     # `system` stays the same all chat long and `facts` go with the newest message (see FROM_BRAIN)
-    system, notes_room = CHAT_RULES, min(chosen["budget"], int(room * 0.35))
+    system, notes_room = WORK_RULES if work else CHAT_RULES, min(chosen["budget"], int(room * 0.35))
+    if work:
+        pins = [p for p in pins if isinstance(p, str) and p.startswith(WORK + "/")] if isinstance(pins, list) else []
     pin_text, sources, unseen = pinned_notes(pins, notes_room * 2 // 3, level)
     if unseen:
         yield {"type": "pins_hidden", "titles": unseen}
     system += pin_text
     facts, more = context_facts(history[:-2] if cont else history, max(600, notes_room - len(pin_text)), level,
-                                [x["path"] for x in sources])
+                                [x["path"] for x in sources], WORK if work else None)
     sources += more
     if sources:
         yield {"type": "sources", "items": sources}
@@ -2878,7 +2902,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                        [{"type": "image_url", "image_url": {"url": u}} for u in images]}
     use_tools = chosen["tools"]
     ask = history[-1]["content"] if history and not cont and history[-1]["role"] == "user" and isinstance(history[-1]["content"], str) else ""
-    vid = video_request(ask)
+    vid = video_request(ask) if not work else None
     if vid:   # 🎬 small models get this wrong, so the brain starts the video note itself
         yield {"type": "tool", "name": "video_to_note", "args": vid}
         try:
@@ -2889,11 +2913,11 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                    + done + " Tell the user this in one or two short sentences, and that the note appears under "
                    "sources/transcripts when it's ready.")
         use_tools = False
-    if ask and BRIEF_RE.search(ask):   # ☀️ the morning brief: today's facts from the brain, written up by the AI
+    if ask and not work and BRIEF_RE.search(ask):   # ☀️ the morning brief: today's facts from the brain, written up by the AI
         yield {"type": "tool", "name": "today", "args": {}}
         facts += BRIEF_NOTE.format(facts=brief_facts(level))
         use_tools, web = False, False
-    if ask and WEATHER_ALERTS and ALERTS_RE.search(ask):
+    if ask and not work and WEATHER_ALERTS and ALERTS_RE.search(ask):
         yield {"type": "tool", "name": "weather_alerts", "args": {}}
         try:
             alerts = weather_alerts_text()
@@ -2912,13 +2936,15 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             found = f"Web search failed: {e}"
     if found:
         facts += WEB_FOUND.format(results=found)
-    if ask and PAST_CHAT_RE.search(ask):   # "what did we decide about the NAS last week?": look in the other chats first
+    if ask and not work and PAST_CHAT_RE.search(ask):   # "what did we decide about the NAS last week?": look in the other chats first
         yield {"type": "tool", "name": "search_chats", "args": {"query": ask[:120]}}
         facts += CHATS_FOUND.format(results=search_chats(ask, level, _days_back(ask), chat_id)[: max(1500, room // 6)])
     system += ((WEB_NOTE if web and use_tools else "") + (teach_note(use_tools) if teach else "")
-               + (skills_note(level) if use_tools else ""))
+               + (skills_note(level) if use_tools and not work else ""))
     tools = tools_for(ask, web, teach, "\n".join(m["content"] for m in (history[:-1] if cont else history)
                                                  if m["role"] == "user" and isinstance(m["content"], str)))
+    if work:
+        tools = [t for t in tools if t["function"]["name"] in WORK_TOOLS]
     tools_chars = len(json.dumps(tools)) if use_tools else 0
     whole, left = history, room - len(system) - len(facts) - len(FROM_BRAIN) - tools_chars
     history, dropped = fit_history(whole, left)
@@ -3019,7 +3045,12 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                 continue
             yield {"type": "tool", "name": c["name"], "args": args}
             try:
-                result = run_chat_tool(c["name"], args if isinstance(args, dict) else {}, level, web, teach, chat_id)
+                args = args if isinstance(args, dict) else {}
+                if work:     # only these tools, only in work/
+                    if c["name"] not in WORK_TOOLS or (c["name"] == "read_note" and not in_work(args.get("path"))):
+                        raise ValueError("only notes in work/ can be used in work mode")
+                    args = dict(args, folder=WORK) if c["name"] == "search_brain" else args
+                result = run_chat_tool(c["name"], args, level, web, teach, chat_id)
             except Exception as e:
                 result = f"Error: {e}"
             left = room - tools_chars - sum(_msg_chars(m) for m in convo)
@@ -3635,7 +3666,13 @@ def move_note(path: str, folder: str) -> Path:
     while dest.exists():
         dest = dest.with_name(f"{src.stem}-{n}.md"); n += 1
     dest.parent.mkdir(parents=True, exist_ok=True)
+    old = rel(src)
     src.rename(dest)
+    with _study_lock:       # 💼 a spec keeps its progress
+        d = load_study()
+        if old in (d.get("specs") or {}):
+            d["specs"][rel(dest)] = d["specs"].pop(old)
+            save_study(d)
     return dest
 
 
@@ -4355,6 +4392,103 @@ def make_quiz(path: str = "", topic: str = "", count: int = 8) -> dict:
     return {"title": title_of_path(sources[0]) if path else (topic or "Quiz"), "questions": qs[:count], "sources": sources}
 
 
+# ---------------------------------------------------------------- 💼 work mode: learn your work specs by recall
+
+SPECS = WORK + "/specs"      # one note per spec; any other note in work/ can be added too
+ROUND_SIZE = 4
+
+
+def work_specs(d: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """(specs, other notes in work/). A spec: {path, title, state, missed, due}."""
+    d = d or load_study()
+    saved, today = d.get("specs") or {}, now().date().isoformat()
+    con = reindex()
+    specs, other = [], []
+    for path, title in con.execute("SELECT path, title FROM docs WHERE path LIKE ? ORDER BY title COLLATE NOCASE", (WORK + "/%",)):
+        e = saved.get(path) or {}
+        if not e.get("use", path.startswith(SPECS + "/")):
+            other.append({"path": path, "title": title})
+            continue
+        st = e.get("state")
+        specs.append({"path": path, "title": title, "state": st, "missed": bool(st and not st["reps"]),
+                      "due": bool(st and st["due"] <= today)})
+    return specs, other
+
+
+def work_overview() -> dict:
+    specs, other = work_specs()
+    return {"specs": specs, "other": other, "round": min(ROUND_SIZE, len(specs)), "missed": sum(x["missed"] for x in specs),
+            "due": sum(x["due"] for x in specs), "new": sum(not x["state"] for x in specs)}
+
+
+def work_round(path: str = "", count: int = ROUND_SIZE) -> list[dict]:
+    """The specs for one sitting: the ones missed last time first, then due ones, new ones, then whatever is due soonest."""
+    specs, _ = work_specs()
+    if path:
+        specs = [x for x in specs if x["path"] == path]
+    order = lambda x: (0 if x["missed"] else 1 if x["due"] else 2 if not x["state"] else 3, (x["state"] or {}).get("due", ""))
+    out = []
+    for x in sorted(specs, key=order)[:max(1, min(count, 10))]:
+        text = read_snippet(x["path"], 20000)
+        out.append(dict(x, text=re.sub(r"\A#\s+.*\n?", "", text).strip()))     # the title is shown on its own
+    return out
+
+
+def in_work(path) -> bool:
+    try:
+        return rel(safe_path(str(path or ""))).startswith(WORK + "/")
+    except ValueError:
+        return False
+
+
+def _work_note(path: str) -> str:
+    p = rel(safe_path(path))
+    if not p.startswith(WORK + "/") or not (VAULT / p).is_file():
+        raise ApiError(404, "That isn't a note in work/.")
+    return p
+
+
+def grade_spec(path: str, got: bool) -> dict:
+    p = _work_note(path)
+    today = now().date()
+    with _study_lock:
+        d = load_study()
+        e = d.setdefault("specs", {}).setdefault(p, {})
+        e["state"] = schedule(e.get("state"), 3 if got else 1, today)
+        log = d.setdefault("log", {})
+        log[today.isoformat()] = log.get(today.isoformat(), 0) + 1       # counts for the study streak too
+        save_study(d)
+    return e["state"]
+
+
+def use_as_spec(path: str, use: bool) -> dict:
+    p = _work_note(path)
+    with _study_lock:
+        d = load_study()
+        d.setdefault("specs", {}).setdefault(p, {})["use"] = bool(use)
+        save_study(d)
+    return work_overview()
+
+
+def add_spec(title: str, text: str) -> Path:
+    title, text = re.sub(r"\s+", " ", str(title)).strip()[:80], str(text).strip()
+    if not title or not text:
+        raise ApiError(400, "Give the spec a name and its text.")
+    with _lock:
+        return write_new(SPECS, title, text, ["spec"], "local")
+
+
+WORK_RULES = (
+    "You help the user look up and learn the specs and rules for their job. You only have their own work notes.\n"
+    "Answer only from the notes you're given or find with your tools. Copy every number, unit and limit exactly as written, "
+    "and name the note it's from with its link, exactly as in its heading, e.g. [[work/specs/example|Example]]. "
+    "If the notes don't say, answer \"That's not in your work notes\" and stop there: never estimate, never use general "
+    "knowledge, never convert units unless asked. If two notes disagree, show both and say so. "
+    "When the user wants to be quizzed: ask one question, wait for their answer, then compare it with the note and show the "
+    "exact line. For specs that look alike, ask about what's different between them. Keep answers short.\n")
+WORK_TOOLS = ("search_brain", "read_note")
+
+
 def study_due_line() -> str:
     try:
         o = study_overview()
@@ -4968,7 +5102,7 @@ def attach_transcript(audio: Path, text: str) -> str:
 
 # ---------------------------------------------------------------- automatic memories
 
-def suggest_memories(messages: list[dict], sources: list[str] | None = None) -> list[dict]:
+def suggest_memories(messages: list[dict], sources: list[str] | None = None, work: bool = False) -> list[dict]:
     """Facts about the user worth remembering, taken from a conversation. Nothing is saved here."""
     import difflib
     # the whole chat: the facts are in what the user said, the AI's answers are only there to make sense of it
@@ -4991,7 +5125,7 @@ def suggest_memories(messages: list[dict], sources: list[str] | None = None) -> 
     if not isinstance(items, list):
         return []
     lv = levels(reindex())
-    privacy = "local" if any(lv.get(s, 0) >= LOCAL for s in (sources or [])) else "normal"
+    privacy = "local" if work or any(lv.get(s, 0) >= LOCAL for s in (sources or [])) else "normal"
     known = [e.lower() for e in existing]
     out = []
     for it in items[:5]:
@@ -6360,7 +6494,7 @@ def _chat_file(cid: str) -> Path:
 
 
 def store_chat(cid: str | None, messages: list, title: str | None = None, backend: str | None = None,
-               pins: list | None = None) -> dict:
+               pins: list | None = None, work: bool | None = None) -> dict:
     """Save a Brain Chat so every device can reopen it. Pictures aren't kept (just how many there were)."""
     clean = []
     for m in messages[-300:]:
@@ -6383,7 +6517,8 @@ def store_chat(cid: str | None, messages: list, title: str | None = None, backen
     chat = {"id": cid, "title": (title or old.get("title") or first.strip().splitlines()[0])[:80],
             "created": old.get("created") or time.time(), "updated": time.time(),
             "backend": backend or old.get("backend") or "auto", "messages": clean,
-            "pins": [str(p) for p in (old.get("pins") or [] if pins is None else pins)][:PIN_MAX]}
+            "pins": [str(p) for p in (old.get("pins") or [] if pins is None else pins)][:PIN_MAX],
+            "work": bool(old.get("work") if work is None else work)}
     CHATS_DIR.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(chat, ensure_ascii=False), encoding="utf-8")
@@ -6431,6 +6566,13 @@ def load_chat(cid: str) -> dict:
     if not p.exists():
         raise ApiError(404, "That chat was deleted.")
     return json.loads(p.read_text(encoding="utf-8"))
+
+
+def is_work_chat(cid: str) -> bool:
+    try:
+        return bool(cid and load_chat(cid).get("work"))
+    except (ApiError, OSError, ValueError):
+        return False
 
 
 def delete_chat(cid: str) -> str:
@@ -7308,7 +7450,8 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             try:
                 for ev in keep_alive(chat_stream(body.get("messages", []), body.get("backend", "auto"),
                                                  bool(body.get("web")), bool(body.get("teach")),
-                                                 bool(body.get("continue")), str(body.get("id") or ""), body.get("pins"))):
+                                                 bool(body.get("continue")), str(body.get("id") or ""), body.get("pins"),
+                                                 bool(body.get("work")))):
                     self.wfile.write(b": still working\n\n" if ev is None else f"data: {json.dumps(ev)}\n\n".encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
