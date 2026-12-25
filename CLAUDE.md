@@ -19,5 +19,6 @@ personal details.
 - Cloud AI (Claude) only sees normal notes, never local or private ones.
 
 ## Code
+- Before changing how the brain web app looks, read `brain/DESIGN.md` and follow it.
 - Tests: `cd brain && python3 -m pytest -q tests` (they use fake AI/GitHub servers, no network).
 - The NAS updates itself from `main` daily (`BRAIN_AUTO_UPDATE`), so anything merged reaches it.

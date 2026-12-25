@@ -2855,6 +2855,15 @@ class TestTeam(VaultTest):
         self.assertEqual((len(kept), len(kept[0]["text"]), "evil" in kept[0]), (1, 6000, False))
 
 
+class TestDesign(unittest.TestCase):
+    """The web app keeps to the sizes in DESIGN.md."""
+    def test_sizes_are_on_the_scale(self):
+        page = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+        off = lambda prop, ok: sorted({v for v in re.findall(prop + r": ([0-9.]+)px(?=\s*[;}\"])", page) if float(v) not in ok})
+        self.assertEqual(off("font-size", {12, 13, 14, 15, 16, 18, 20, 22, 28, 34, 40}), [])
+        self.assertEqual(off("border-radius", {3, 6, 10, 14, 20, 28, 99}), [])
+
+
 class TestTeachClaude(VaultTest):
     env = {"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_BASE_URL": CLAUDE_URL, "BRAIN_OLLAMA": AI_URL}
 
