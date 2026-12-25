@@ -253,6 +253,17 @@ class FakeAI(BaseHTTPRequestHandler):
             self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"tool_calls": [call]}}]}) + "\n\n").encode())
             self.wfile.write(b"data: [DONE]\n\n")
             return
+        if self.path == "/v1/chat/completions" and TEAM_AI.get("fn"):      # 👥 each member of the team says something else
+            CHAT_LOG.append(body)
+            said = TEAM_AI["fn"](body)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for d in [said] if isinstance(said, dict) else [{"content": w} for w in re.findall(r"\S+\s*", said)]:
+                time.sleep(TEAM_AI.get("wait", 0))
+                self.wfile.write(("data: " + json.dumps({"choices": [{"delta": d}]}) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         if self.path == "/v1/chat/completions":
             CHAT_LOG.append(body)
             self.send_response(200)
@@ -281,6 +292,7 @@ def start_server(handler):
 SEARCH_LOG: list[str] = []
 QUERY_LOG: list[dict] = []
 QUERY_AI: dict = {}
+TEAM_AI: dict = {}
 SPEAK_LOG: list[dict] = []
 RERANK_LOG: list[dict] = []
 BROWSE_LOG: list[dict] = []
@@ -2725,6 +2737,122 @@ class TestTeachModeMore(VaultTest):
         self.assertIn("Teach mode", chat(True))
         self.assertNotIn("Teach mode", chat(False))
         self.assertNotIn("Teach mode", chat("no"[:0]))                      # empty/falsey is off
+
+
+class TestTeam(VaultTest):
+    """👥 Brain Chat answered by a few agents."""
+    PLAN = ('Sure: {"agents": [{"name": "Notes researcher", "job": "Find the cameras in the notes"}, {"name": "Maths", "job": "Add up the prices"},'
+            ' {"name": "x", "job": "find the cameras in the notes"}, {"name": "", "job": ""}, "junk"]}')
+
+    def setUp(self):
+        super().setUp()
+        write(self.vault, "notes/cameras.md", "# Cameras\nThe Canon costs 300 walrus")
+        write(self.vault, "notes/home.md", "---\nprivate: local\n---\n# Home cameras\nzebra cameras")
+        write(self.vault, "notes/secret.md", "---\nprivate: true\n---\n# Secret cameras\nflamingo cameras")
+        self.b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        self.says = {"lead": self.PLAN, "agent": "- Canon: 300 (Cameras)", "writer": "Buy the Canon for 300.", "checker": "OK", "again": "Buy the Canon, 300."}
+        TEAM_AI["fn"] = self.answer
+        CHAT_LOG.clear()
+
+    def tearDown(self):
+        TEAM_AI.clear(); super().tearDown()
+
+    @staticmethod
+    def who(body):
+        t = told(body)
+        for key, mark in (("lead", "the lead of a small team"), ("checker", "the checker of a small team"), ("again", "A checker read your first draft"),
+                          ("writer", "the writer of a small team"), ("agent", "one agent in a small team")):
+            if mark in t:
+                return key
+        return "alone"
+
+    def answer(self, body):
+        said = self.says.get(self.who(body), "just me")
+        return said(body) if callable(said) else said
+
+    def ask(self, text="Which of my cameras should I buy?", **kw):
+        return list(self.b.team_stream([{"role": "user", "content": text}], "auto", **kw))
+
+    @staticmethod
+    def text(events):
+        return "".join(e["text"] for e in events if e["type"] == "text")
+
+    def test_the_work_is_split_up_written_and_checked(self):
+        ev = self.ask()
+        self.assertEqual([self.who(b) for b in CHAT_LOG], ["lead", "agent", "agent", "writer", "checker"])     # the double job was dropped
+        self.assertEqual(self.text(ev), "Buy the Canon for 300.")
+        self.assertEqual([a["name"] for a in next(e for e in ev if e["type"] == "plan")["agents"]], ["Notes researcher", "Maths"])
+        self.assertEqual([(e["id"], e["state"]) for e in ev if e["type"] == "agent"],
+                         [(i, s) for i in ("lead", "a0", "a1", "writer", "checker") for s in ("working", "done")])
+        self.assertEqual(len([e for e in ev if e["type"] == "backend"]), 1)
+        self.assertEqual(ev[-1]["type"], "done")
+        self.assertNotIn("- Canon: 300", told(CHAT_LOG[1])); self.assertIn("- Canon: 300", told(CHAT_LOG[2]))   # the second one sees what the first found
+        self.assertIn("Buy the Canon for 300.", told(CHAT_LOG[4]))
+        self.assertIn("walrus", told(CHAT_LOG[1])); self.assertIn("zebra", told(CHAT_LOG[1]))
+        self.assertFalse(any("flamingo" in told(b) for b in CHAT_LOG))                       # private stays private
+
+    def test_problems_the_checker_finds_are_fixed(self):
+        self.says["checker"] = "- The price is missing a source"
+        ev = self.ask()
+        self.assertEqual(self.who(CHAT_LOG[-1]), "again"); self.assertIn("missing a source", told(CHAT_LOG[-1]))
+        self.assertEqual(self.text(ev), "Buy the Canon, 300.")
+        self.says["again"] = ""                                                              # no better answer came: the first one stands
+        self.assertEqual(self.text(self.ask()), "Buy the Canon for 300.")
+
+    def test_agents_can_only_look_things_up(self):
+        call = {"tool_calls": [{"index": 0, "id": "c", "function": {"name": "remember", "arguments": '{"fact": "hacked"}'}}]}
+        self.says["agent"] = lambda b: "- nothing" if any(m["role"] == "tool" for m in b["messages"]) else call
+        before = sorted(p.name for p in self.vault.rglob("*.md"))
+        ev = self.ask("Remember which wiki page to save and watch: cameras", web=True)
+        self.assertEqual(sorted(p.name for p in self.vault.rglob("*.md")), before)
+        self.assertNotIn("remember", [e.get("name") for e in ev if e["type"] == "tool"])
+        for body in CHAT_LOG:
+            self.assertLessEqual({t["function"]["name"] for t in body.get("tools", [])}, self.b.TEAM_TOOLS)
+            if self.who(body) != "agent":
+                self.assertNotIn("tools", body)
+
+    def test_small_things_get_a_normal_answer(self):
+        self.says["lead"] = '{"agents": []}'
+        ev = self.ask("Remember that I like tea")
+        self.assertEqual([self.who(b) for b in CHAT_LOG], ["lead", "alone"])
+        self.assertIn("remember", json.dumps(CHAT_LOG[-1]["tools"]))                        # alone it may save things, as always
+        self.assertEqual(self.text(ev), "just me")
+        for lead in ("no idea", "[1, 2]", '{"agents": "all"}', ""):
+            self.says["lead"] = lead
+            self.assertEqual(self.text(self.ask()), "just me", lead)
+        CHAT_LOG.clear(); self.ask("yes please")
+        self.assertEqual([self.who(b) for b in CHAT_LOG], ["alone"])                        # a plain reply doesn't need a lead
+
+    def test_an_agent_that_fails_does_not_stop_the_rest(self):
+        self.says["agent"] = lambda b: "" if "Find the cameras" in b["messages"][-1]["content"] else "- 300 in total"
+        ev = self.ask()
+        self.assertIn(("a0", "failed"), [(e["id"], e["state"]) for e in ev if e["type"] == "agent"])
+        self.assertEqual(self.text(ev), "Buy the Canon for 300.")
+        self.says["agent"] = ""
+        self.assertEqual(self.ask()[-1]["type"], "error")
+
+    def test_work_and_cloud_rules_hold_for_a_team(self):
+        write(self.vault, "work/specs/scratch.md", "# Scratch\nMax scratch 5 mm octopus")
+        self.b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        SEARCH_LOG.clear()
+        self.ask("What is the max scratch on cameras?", work=True, web=True)
+        sent = " ".join(told(b) for b in CHAT_LOG)
+        self.assertIn("octopus", sent); self.assertNotIn("walrus", sent); self.assertEqual(SEARCH_LOG, [])
+        self.assertLessEqual({t["function"]["name"] for b in CHAT_LOG for t in b.get("tools", [])}, set(self.b.WORK_TOOLS))
+        CHAT_LOG.clear()
+        ev = list(self.b.team_stream([{"role": "user", "content": "max scratch?"}], "claude", work=True))
+        self.assertEqual(([e for e in ev if e["type"] == "error"], CHAT_LOG), ([{"type": "error", "message": self.b.WORK_CLOUD}], []))
+        self.b.web_api("POST", "connections/api", {}, {"name": "Other", "base": AI_URL + "/v1", "own": False})
+        cid = self.b.ai_connections()[0]["conn"]
+        list(self.b.team_stream([{"role": "user", "content": "Which cameras do I have?"}], f"conn:{cid}:m"))
+        sent = " ".join(told(b) for b in CHAT_LOG)
+        self.assertIn("walrus", sent); self.assertNotIn("zebra", sent)                       # someone else's AI: normal notes only
+
+    def test_a_saved_chat_keeps_who_did_what(self):
+        team = [{"id": "a0", "name": "Maths", "job": "Add", "state": "done", "text": "x" * 9000, "evil": {"a": 1}}, "junk"]
+        cid = self.b.store_chat(None, [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a", "team": team}])["id"]
+        kept = self.b.load_chat(cid)["messages"][1]["team"]
+        self.assertEqual((len(kept), len(kept[0]["text"]), "evil" in kept[0]), (1, 6000, False))
 
 
 class TestTeachClaude(VaultTest):
