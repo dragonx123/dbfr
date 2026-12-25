@@ -2863,6 +2863,27 @@ class TestDesign(unittest.TestCase):
         self.assertEqual(off("font-size", {12, 13, 14, 15, 16, 18, 20, 22, 28, 34, 40}), [])
         self.assertEqual(off("border-radius", {3, 6, 10, 14, 20, 28, 99}), [])
 
+    def test_colours_are_readable_and_match_the_design_file(self):
+        brain = Path(__file__).parents[1]
+        page = (brain / "web" / "index.html").read_text(encoding="utf-8")
+        themes = [dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6})", b)) for b in re.findall(r":root[^{}]*\{([^{}]*--muted[^{}]*)\}", page)]
+        self.assertEqual(len(themes), 4)      # light, the phone's own dark, black, grey
+
+        def light(c):
+            v = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            v = [x / 12.92 if x <= .03928 else ((x + .055) / 1.055) ** 2.4 for x in v]
+            return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+        for t in themes:
+            for ink in ("text", "muted", "accent", "danger"):
+                for back in ("bg", "panel", "panel-2"):
+                    a, b = sorted((light(t[ink]), light(t[back])))
+                    self.assertGreaterEqual((b + .05) / (a + .05), 4.5, f"{ink} {t[ink]} on {back} {t[back]}")
+        spec = dict(re.findall(r'^  ([\w-]+): "(#[0-9a-f]{6})"', (brain / "DESIGN.md").read_text(encoding="utf-8"), re.M))
+        black = themes[2]
+        for name, var in {"primary": "accent", "on-primary": "on-accent", "primary-soft": "accent-soft", "canvas": "bg", "surface-1": "panel", "surface-2": "panel-2",
+                          "hairline": "border", "ink": "text", "ink-muted": "muted", "danger": "danger", "ok": "ok"}.items():
+            self.assertEqual(spec[name], black[var], name)
+
 
 class TestTeachClaude(VaultTest):
     env = {"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_BASE_URL": CLAUDE_URL, "BRAIN_OLLAMA": AI_URL}
