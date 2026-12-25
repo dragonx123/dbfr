@@ -560,6 +560,187 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
 #wxAlert .wx-more { display: none; max-height: 45vh; overflow: auto; }
 #wxAlert.open .wx-more { display: block; }
 #wxAlert .wx-more p { margin: 6px 0 0; }
+
+/* ==================================================================== the look: type, surfaces, motion
+   One idea: the brain on Today is alive, everything around it is quiet. Loaded last, so it refines the rules above. */
+@font-face { font-family: "Brain Heading"; src: url("heading.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+:root { --head: "Brain Heading", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --out: cubic-bezier(.2,.8,.2,1); --spring: cubic-bezier(.3,1.5,.5,1);
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 8.4 2.7 2.7L12 5.4'/%3E%3C/svg%3E"); }
+body { font-size: 16px; }
+h1, h2, .modal h3, .logo, .md h1, .md h2, .md h3, .big { font-family: var(--head); letter-spacing: -.018em; font-weight: 650; text-wrap: balance; }
+.list > h2, .study-head h2 { font-size: 34px; line-height: 1.1; }
+.md { line-height: 1.65; }
+.md h1 { font-size: 2.1em; line-height: 1.12; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input:focus-visible, textarea:focus-visible { outline: 0; }
+.btn { border-radius: 12px; padding: 8px 14px; transition: background-color .2s, border-color .2s, transform .25s var(--out), filter .2s; }
+.btn:active, .dock a:active, .dock button:active, .suggest button:active { transform: scale(.96); }
+.card { border-radius: 20px; padding: 18px 20px; border-color: transparent; background: var(--panel-2); }
+.card h3, .side-sec h3 { font-size: 15px; font-weight: 650; }
+.card .quick input, .card .btn:not(.primary), .card .field { background: var(--bg); }
+.result { border-radius: 16px; padding: 14px 16px; border-color: transparent; background: var(--panel-2); transition: background-color .2s, transform .3s var(--out); }
+.result:hover { border-color: transparent; background: color-mix(in srgb, var(--accent) 12%, var(--panel-2)); }
+.msg.user .bubble, .modes button.on { color: var(--on-accent, #fff); }
+.group-h, .right h3, .related-box h4 { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 600; }
+
+/* header and menu */
+header { background: var(--bg); border-bottom-color: transparent; padding: 10px 14px; }
+aside.left { background: var(--bg); border-right-color: transparent; }
+.search input { border-radius: 14px; border-color: transparent; padding-top: 10px; padding-bottom: 10px; transition: border-color .2s, background-color .2s; }
+.side-nav a, .side-more > summary { position: relative; padding: 10px 12px; border-radius: 12px; font-size: 15px; gap: 12px; }
+.side-nav a.on { background: none; }
+.nav-pill { position: absolute; inset: 0; border-radius: 12px; background: var(--accent-soft); z-index: -1; }
+.side-nav { position: relative; z-index: 0; }
+svg.ic { width: 19px; height: 19px; }
+.side-new { display: none; margin: 14px 14px 4px; width: calc(100% - 28px); justify-content: center; min-height: 46px; }
+
+/* the dock: the four places you go most, and + in the middle, under your thumb */
+.dock { display: none; }
+@media (max-width: 900px) {
+  header .btn.primary, header #captureBtn { display: none; }
+  header { padding: 8px 12px; } header .logo { display: flex; } header .icon-btn { padding: 11px; }
+  .side-new { display: flex; }
+  .dock { position: fixed; z-index: 30; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); width: min(400px, calc(100% - 24px)); display: grid; grid-template-columns: 1fr 1fr 64px 1fr 1fr; align-items: center;
+    padding: 6px; border-radius: 26px; background: color-mix(in srgb, var(--panel-2) 86%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
+    border: 1px solid var(--border); box-shadow: 0 10px 34px rgba(0,0,0,.28); transform: translateX(-50%); transition: transform .45s var(--out), opacity .3s; }
+  .dock a { position: relative; display: grid; justify-items: center; gap: 2px; padding: 7px 0 6px; border-radius: 20px; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none; transition: color .2s, transform .25s var(--out); }
+  .dock a .ic { transition: transform .45s var(--spring); }
+  .dock a.on { color: var(--accent); } .dock a.on .ic { transform: translateY(-1px) scale(1.12); }
+  .dock .nav-pill { border-radius: 20px; }
+  .dock button { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; transition: transform .35s var(--spring); }
+  .dock button svg { width: 22px; height: 22px; }
+  body:is([data-view="chat"], [data-view="graph"], .focus) .dock, body:has(#modal.open) .dock, body:has(aside.left.open) .dock,
+  body:has(.content textarea:focus) .dock, body:has(.content input[type=text]:focus) .dock { transform: translate(-50%, 140%); opacity: 0; pointer-events: none; }
+  .note, .list, div.today { padding-bottom: 130px !important; }
+  aside.left { background: var(--panel); transition: transform .42s var(--out); border-radius: 0 24px 24px 0; }
+  .scrim { display: block; opacity: 0; pointer-events: none; transition: opacity .3s; } .scrim.open { opacity: 1; pointer-events: auto; }
+  .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
+  .list > h2, .study-head h2 { font-size: 30px; }
+}
+
+/* Today */
+div.today { max-width: 1080px; padding: 0 28px 80px; }
+.hero { position: relative; min-height: 430px; display: grid; align-content: center; margin-bottom: 26px; }
+.brain3d { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
+.brain3d.on-note { cursor: pointer; }
+.hero .brain3d { left: 38%; width: 66%; }
+.hero-copy { position: relative; width: min(430px, 100%); pointer-events: none; }
+.hero-copy > * { pointer-events: auto; }
+.hero-date { margin: 0 0 6px; color: var(--muted); font-size: 15px; }
+div.today .hero h1 { font-size: clamp(38px, 5vw, 60px); line-height: 1; letter-spacing: -.035em; margin: 0 0 14px; }
+.hero-sum { margin: 0 0 22px; font-size: 18px; line-height: 1.45; color: var(--muted); max-width: 34ch; }
+.hero-sum b { color: var(--text); font-weight: 600; }
+.ask { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 18px; border-radius: 22px; background: color-mix(in srgb, var(--panel-2) 82%, transparent); border: 1px solid var(--border); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: border-color .25s, box-shadow .35s; }
+.ask:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent); }
+.ask input { flex: 1; min-width: 0; border: 0; background: none; outline: 0; font-size: 17px; padding: 9px 0; }
+.ask button { width: 42px; height: 42px; flex: none; border: 0; border-radius: 16px; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; transition: transform .3s var(--spring); }
+.ask button:hover { transform: translateX(2px); }
+.hero-map { position: absolute; right: 0; bottom: 6px; color: var(--muted); font-size: 14px; text-decoration: none; padding: 8px 4px; }
+.hero-map:hover { color: var(--accent); }
+.brain-tip { position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, calc(-100% - 14px)); max-width: 230px; padding: 6px 12px; border-radius: 12px; background: var(--text); color: var(--bg); font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .15s; }
+.brain-tip.show { opacity: 1; } .brain-tip.below { transform: translate(-50%, 18px); }
+.day { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 20px 44px; align-items: start; }
+.day-main { display: grid; gap: 20px; min-width: 0; } .day-side { display: grid; gap: 26px; min-width: 0; padding-top: 6px; }
+div.today .brief { margin: 0; border: 0; background: none; padding: 0 2px; }
+div.today .brief .md { font-size: 17px; }
+div.today .card h2 { margin: 0 0 8px; font-size: 22px; display: flex; align-items: center; gap: 10px; }
+div.today .card h2 a { margin-left: auto; font: 500 14px/1.4 system-ui, sans-serif; letter-spacing: 0; text-decoration: none; }
+.side-sec h3 { margin: 0 0 4px; display: flex; gap: 8px; align-items: baseline; } .side-sec h3 span { color: var(--muted); font-weight: 500; }
+.side-sec .row-link { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; color: var(--text); text-decoration: none; font-size: 15px; border-bottom: 1px solid var(--border); }
+.side-sec .row-link:last-child { border-bottom: 0; }
+.side-sec .row-link span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-sec .row-link small { color: var(--muted); flex: none; } .side-sec .row-link:hover span { color: var(--accent); }
+.side-sec p { margin: 4px 0; color: var(--muted); font-size: 15px; }
+.side-sec details summary { cursor: pointer; color: var(--accent); font-size: 14px; padding: 10px 0; list-style: none; } .side-sec details[open] summary { display: none; }
+.quick-task { transition: gap .3s; } .quick-task input[type=text] { min-height: 46px; padding: 9px 14px; border-radius: 14px; font-size: 16px; border-color: transparent; } .quick-task .btn { min-height: 46px; }
+.quick-task:not(.open) :is([type=date], [type=time], .btn) { display: none; }
+.quick-task.open :is([type=date], [type=time], .btn) { animation: rise .35s var(--out) both; }
+@media (max-width: 900px) {
+  div.today { padding: 0 18px; }
+  .hero { min-height: 0; padding-top: min(74vw, 40dvh); margin-bottom: 28px; text-align: center; justify-items: center; }
+  .hero .brain3d { left: -18px; width: calc(100% + 36px); height: min(84vw, 45dvh); }
+  .hero-date { font-size: 14px; margin-bottom: 4px; } div.today .hero h1 { font-size: 40px; margin-bottom: 10px; } .hero-sum { margin: 0 auto 18px; font-size: 17px; }
+  .ask { text-align: left; } .hero-map { position: static; margin-top: 6px; }
+  .day { grid-template-columns: minmax(0, 1fr); gap: 30px; }
+}
+
+.brief h3 { margin: 0 0 6px; font: 650 22px/1.3 var(--head); letter-spacing: -.018em; display: flex; align-items: center; gap: 10px; } .brief h3 .n { margin-left: auto; font: 400 13px/1.4 system-ui, sans-serif; letter-spacing: 0; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.brief .empty { padding: 0; font-size: 15px; }
+
+/* ticking something off */
+input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 22px; height: 22px; flex: none; margin: 0; border: 1.8px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 8px; background: transparent center/100% no-repeat; cursor: pointer; transition: background-color .2s, border-color .2s; vertical-align: -5px; }
+input[type=checkbox]:hover { border-color: var(--accent); }
+input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--ok); background-image: var(--tick); }
+.task { padding: 11px 0; font-size: 16px; gap: 13px; cursor: pointer; } .task input { width: 24px; height: 24px; margin-top: 0; }
+.task .txt { background: linear-gradient(currentColor, currentColor) 0 56% / 0 1.5px no-repeat; transition: background-size .4s var(--out), color .4s; }
+.task.done .tt { text-decoration: none; } .task.done .txt { background-size: 100% 1.5px; }
+.task.ticked input { animation: tick .55s var(--spring); }
+@keyframes tick { 0% { transform: scale(.7); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); } 100% { transform: none; box-shadow: 0 0 0 16px transparent; } }
+.due { font-size: 13px; padding: 2px 9px; }
+
+.quick-task.open input[type=text] { flex-basis: 100%; } .quick-task.open :is([type=date], [type=time]) { flex: 1; min-width: 0; }
+.rp .due { padding: 0; background: none; }
+
+/* the buttons above a note stay on one quiet line */
+.note-bar { gap: 6px; } .note-bar .path { min-width: 90px; } .note-bar .btn { padding: 7px 11px; font-size: 14px; border-color: transparent; background: var(--panel-2); } .note-bar .btn.danger { background: none; }
+.note-bar select { max-width: 132px; border-color: transparent; background: var(--panel-2); border-radius: 12px; }
+@media (max-width: 900px) { .note-bar .path { flex-basis: 100%; } .note-bar select { max-width: 104px; min-height: 40px; } .note-bar .btn { min-height: 40px; } }
+
+/* dialogs: a sheet from the bottom on a phone */
+.modal-bg { -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); animation: fade .25s; }
+.modal { border-radius: 24px; padding: 24px; animation: pop .4s var(--out); } .modal h3 { font-size: 23px; }
+.field { padding: 12px 14px; border-radius: 14px; border-color: transparent; }
+.toast { border-radius: 14px; padding: 11px 18px; font-size: 15px; transform: translate(-50%, 14px); transition: opacity .25s, transform .45s var(--spring); } .toast.show { transform: translate(-50%, 0); }
+@media (max-width: 600px) {
+  .modal-bg { align-items: flex-end; padding: 0; }
+  .modal { max-width: none; max-height: 92dvh; overflow-y: auto; border-radius: 28px 28px 0 0; border-width: 0; padding: 26px 20px calc(22px + env(safe-area-inset-bottom)); animation: sheet .5s var(--out); }
+  .modal .btn { min-height: 44px; }
+}
+
+/* chat */
+.chat-top, .composer { background: var(--bg); border-color: transparent; }
+.composer textarea { border-radius: 20px; padding: 12px 18px; min-height: 48px; border-color: transparent; transition: border-color .2s, box-shadow .3s; } .composer .btn { height: 48px !important; min-width: 48px; justify-content: center; border-radius: 16px; }
+.composer textarea:focus { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 14%, transparent); }
+.msg.user .bubble { border-radius: 22px 22px 6px 22px; padding: 11px 17px; }
+.chat-empty { margin-top: 0; position: relative; padding-top: min(46vh, 380px); }
+.chat-empty .brain3d { height: min(48vh, 400px); }
+.chat-empty h2 { font-size: 32px; margin: 0 0 6px; } .chat-empty p { margin: 0 auto; max-width: 44ch; }
+.suggest button { border-color: transparent; background: var(--panel-2); border-radius: 14px; padding: 11px 16px; font-size: 15px; transition: background-color .2s, transform .25s var(--out); } .suggest button:hover { background: var(--accent-soft); }
+.neurons { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 15px; } .neurons svg { width: 74px; height: 40px; overflow: visible; }
+.neurons path { fill: none; stroke: var(--border); stroke-width: 1.5; } .neurons .run { stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 7 100; animation: run 1.5s linear infinite; }
+.neurons circle { fill: var(--accent); transform-box: fill-box; transform-origin: center; animation: fire 1.5s ease-in-out infinite; }
+@keyframes run { from { stroke-dashoffset: 7; } to { stroke-dashoffset: -100; } }
+@keyframes fire { 0%, 100% { transform: scale(.7); opacity: .45; } 18% { transform: scale(1.35); opacity: 1; } }
+
+/* study and work: how much of it is in memory */
+.gauge-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 28px; align-items: center; margin-bottom: 14px; } .gauge-head .study-line { margin: 6px 0 0; font-size: 16px; }
+.gauge { width: 132px; height: 132px; position: relative; } .gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.gauge circle { fill: none; stroke-width: 9; stroke: var(--panel-2); } .gauge .arc { stroke-linecap: round; transition: stroke-dashoffset .5s linear; animation: draw 1.2s var(--out) both; }
+@keyframes draw { from { stroke-dashoffset: var(--len); } }
+.gauge div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; font-size: 13px; line-height: 1.3; color: var(--muted); } .gauge b { display: block; font: 650 32px/1 var(--head); letter-spacing: -.03em; color: var(--text); font-variant-numeric: tabular-nums; }
+.study-start { border-radius: 20px; padding: 17px; font-size: 18px; font-weight: 600; } .study-more { flex-wrap: wrap; } .study-more .btn { padding-left: 10px; padding-right: 10px; min-height: 48px; border-color: transparent; background: var(--panel-2); }
+.flash { border-color: transparent; background: var(--panel-2); border-radius: 28px; padding: 28px; } .flash .q { font: 650 27px/1.25 var(--head); letter-spacing: -.015em; } .flash .a { font-size: 20px; } .flash.flipped { animation: flip .5s var(--out); } .flash .a { animation: rise .45s .08s var(--out) both; }
+@keyframes flip { from { transform: perspective(1100px) rotateY(-24deg) scale(.97); } }
+.study-top .bar i { border-radius: 3px; transition: width .6s var(--out); }
+.spec-text { background: var(--panel-2); border-color: transparent; border-radius: 22px; padding: 18px 22px; font-size: 18px; }
+.spec-steps span { border-color: transparent; background: var(--panel-2); transition: background-color .4s, color .4s; } .spec-steps .on { background: var(--accent); }
+.spec-text.cover { animation: cover .42s ease-in both; } @keyframes cover { to { filter: blur(16px); opacity: 0; transform: scaleY(.9); } }
+.spec-nums span { animation: rise .45s var(--out) both; } .spec-nums span:nth-child(2) { animation-delay: .07s; } .spec-nums span:nth-child(3) { animation-delay: .14s; } .spec-nums span:nth-child(n+4) { animation-delay: .2s; }
+.round-clock { margin: 22px auto 6px; width: 104px; height: 104px; } .round-clock b { font-size: 23px; }
+.rest { text-align: center; } .rest .breathe { width: 220px; height: 220px; margin: 5vh auto 26px; position: relative; display: grid; place-items: center; font: 650 38px/1 var(--head); font-variant-numeric: tabular-nums; }
+.rest .breathe i { position: absolute; inset: 0; border-radius: 50%; background: var(--accent); opacity: .13; animation: breathe 9s ease-in-out infinite; } .rest .breathe i:nth-child(2) { inset: 26px; animation-delay: -.35s; } .rest .breathe i:nth-child(3) { inset: 52px; animation-delay: -.7s; }
+@keyframes breathe { 0%, 100% { transform: scale(.72); } 45%, 55% { transform: scale(1.08); } }
+@media (max-width: 480px) { .gauge { width: 104px; height: 104px; } .gauge b { font-size: 26px; } .gauge-head { column-gap: 20px; } }
+
+/* a page arrives: its parts rise in one after the other (only when you open it, not on every refresh) */
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes fade { from { opacity: 0; } } @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.97); } } @keyframes sheet { from { transform: translateY(100%); } }
+.enter :is(.list, .note) > *, .enter .hero-copy > *, .enter .day-main > *, .enter .day-side > *, .enter .suggest button { animation: rise .6s var(--out) both; }
+.enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(2) { animation-delay: .06s; } .enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(3) { animation-delay: .12s; }
+.enter :is(.list, .note, .hero-copy, .day-main, .day-side) > :nth-child(n+4) { animation-delay: .18s; } .enter .suggest button:nth-child(n+2) { animation-delay: .08s; }
+.login { position: relative; margin: 0 auto; padding: 46vh 24px 24px; background: none; border: 0; text-align: center; } .login .brain3d { height: 46vh; pointer-events: none; } .login h2 { font-size: 34px; } .login .row { justify-content: center; } .login .btn { min-height: 46px; padding: 0 26px; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
 </style>
 <script>
 /* Appearance, applied before the page draws: theme (system / light / dark / black) and accent colour. */
@@ -631,10 +812,10 @@ function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.ad
 const ICON = {
   search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   menu: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
-  graph: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.2 7.1 15.6 7.7M7 8.3l2.2 7.4M16.6 10.1l-4.8 6.1"/></svg>',
+  graph: '<svg class="ic" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.2 7.1 15.6 7.7M7 8.3l2.2 7.4M16.6 10.1l-4.8 6.1"/></svg>',
   plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>',
   bolt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
-  chat: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg>',
+  chat: '<svg class="ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg>',
   send: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   today: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>',
   tasks: '<svg class="ic" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8 12 3 3 5-6"/></svg>',
@@ -793,12 +974,9 @@ function shell() {
   <div class="app">
     <header>
       <button class="btn ghost icon-btn only-mobile" id="menuBtn" aria-label="Notes">${ICON.menu}</button>
-      <a class="logo" href="#" style="color:inherit;text-decoration:none"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect x=".5" y=".5" width="31" height="31" rx="8.5" fill="#fff" stroke="#7c3aed" stroke-opacity=".22"/><g id="brainHalf"><path d="M15.2 6.3c-2-1-4.6-.4-5.6 1.6-2.4.1-4 2.3-3.5 4.6-1.8 1.2-2.1 3.8-.7 5.4-.8 2.2.6 4.6 2.9 5 .6 2 2.7 3.2 4.8 2.6.8.6 1.5.8 2.1.8z" fill="#7c3aed"/><path d="M10 11c1.4.2 2.2 1.3 1.8 2.6M7.8 15.6c1.6-.4 3 .4 3.3 1.8M10.6 20.4c.3-1.4 1.6-2.2 3-1.9M13.4 9.6c.6 1.2.2 2.6-1 3.2" stroke="#fff" stroke-width="1.3" stroke-linecap="round" fill="none" stroke-opacity=".7"/></g><use href="#brainHalf" transform="translate(32 0) scale(-1 1)"/></svg><span class="hide-mobile">Brain</span></a>
+      <a class="logo" href="#" style="color:inherit;text-decoration:none"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect x=".5" y=".5" width="31" height="31" rx="8.5" fill="#fff" stroke="#7c3aed" stroke-opacity=".22"/><g id="brainHalf"><path d="M15.2 6.3c-2-1-4.6-.4-5.6 1.6-2.4.1-4 2.3-3.5 4.6-1.8 1.2-2.1 3.8-.7 5.4-.8 2.2.6 4.6 2.9 5 .6 2 2.7 3.2 4.8 2.6.8.6 1.5.8 2.1.8z" fill="#7c3aed"/><path d="M10 11c1.4.2 2.2 1.3 1.8 2.6M7.8 15.6c1.6-.4 3 .4 3.3 1.8M10.6 20.4c.3-1.4 1.6-2.2 3-1.9M13.4 9.6c.6 1.2.2 2.6-1 3.2" stroke="#fff" stroke-width="1.3" stroke-linecap="round" fill="none" stroke-opacity=".7"/></g><use href="#brainHalf" transform="translate(32 0) scale(-1 1)"/></svg><span>Brain</span></a>
       <form class="search" id="searchForm" role="search">${ICON.search}<input id="searchBox" type="search" placeholder="${matchMedia("(max-width: 600px)").matches ? "Search…" : "Search your notes…"}" autocomplete="off"></form>
       <div class="spacer hide-mobile"></div>
-      <button class="btn ghost icon-btn hide-mobile" id="homeBtn" title="Home">${ICON.home}</button>
-      <button class="btn ghost" id="chatBtn" title="Chat with your brain">${ICON.chat}<span class="hide-mobile">Chat</span></button>
-      <button class="btn ghost" id="graphBtn" title="Graph">${ICON.graph}<span class="hide-mobile">Graph</span></button>
       <button class="btn ghost" id="captureBtn" title="Quick capture (Ctrl+K)">${ICON.bolt}<span class="hide-mobile">Capture</span></button>
       <button class="btn primary" id="newBtn" title="New note">${ICON.plus}<span class="hide-mobile">New</span></button>
     </header>
@@ -808,12 +986,10 @@ function shell() {
       <aside class="right" id="right"></aside>
     </div>
   </div>
+  <nav class="dock" id="dock" aria-label="Main"></nav>
   <div class="scrim" id="scrim"></div>
   <div class="modal-bg" id="modal"></div>`;
   $("#searchForm").onsubmit = e => { e.preventDefault(); const v = $("#searchBox").value.trim(); if (v) go("#search=" + encodeURIComponent(v)); };
-  $("#graphBtn").onclick = () => go("#graph");
-  $("#chatBtn").onclick = () => go("#chat");
-  $("#homeBtn").onclick = () => go("#");
   $("#captureBtn").onclick = () => capture();
   $("#newBtn").onclick = () => newNote();
   $("#menuBtn").onclick = () => { $("#left").classList.toggle("open"); $("#scrim").classList.toggle("open"); };
@@ -876,8 +1052,9 @@ function renderSidebar() {
         <div class="kids">${sideTree(groups[f], f, open)}</div>
       </details>`;
   const layers = LAYERS.filter(f => groups[f] && !AI_ONLY.includes(f));
-  $("#left").innerHTML = `<nav class="side-nav">
-      ${link("#", ICON.today, "Today", v === "home")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}${link("#work", ICON.work, "Work", v === "work")}
+  document.body.dataset.view = v;
+  $("#left").innerHTML = `<button class="btn primary side-new" id="sideNew">${ICON.plus} New note</button><nav class="side-nav" id="sideNav">
+      ${link("#", ICON.today, "Today", v === "home")}${link("#chat", ICON.chat, "Chat", v === "chat")}${link("#tasks", ICON.tasks, "Tasks", v === "tasks")}${link("#study", ICON.study, "Study", v === "study" || v === "studying")}${link("#work", ICON.work, "Work", v === "work")}${link("#graph", ICON.graph, "Map of your notes", v === "graph")}
     </nav>
     <details class="side-more" data-f="more" ${open.more || ["review", "status", "deleted", "import", "connections"].includes(v) ? "open" : ""}>
       <summary>${ICON.more}More</summary>
@@ -887,10 +1064,25 @@ function renderSidebar() {
     ${layers.length ? `<div class="side-label">Library</div><div class="side-folders">${layers.map(folder).join("")}</div>` : ""}
     <div class="side-label">Folders</div>
     <div class="side-folders">${order.filter(f => groups[f]).map(folder).join("")}</div>`;
+  $("#dock").innerHTML = [["#", ICON.today, "Today", v === "home"], ["#tasks", ICON.tasks, "Tasks", v === "tasks"], null, ["#study", ICON.study, "Study", v === "study"], ["#chat", ICON.chat, "Chat", v === "chat"]]
+    .map(x => x ? `<a href="${x[0]}" class="${x[3] ? "on" : ""}" ${x[3] ? 'aria-current="page"' : ""}>${x[1]}${x[2]}</a>` : `<button type="button" id="dockAdd" aria-label="Add a note, task or link">${ICON.plus}</button>`).join("");
+  $("#dockAdd").onclick = () => capture(v === "tasks" ? "task" : "note");
+  $("#sideNew").onclick = () => { closeDrawer(); newNote(); };
+  slidePill("#sideNav", v); slidePill("#dock", v);
   $("#left a[href='#look']").onclick = e => { e.preventDefault(); closeDrawer(); showLook(); };
   $("#left").querySelectorAll("details").forEach(d => d.addEventListener("toggle", () => {
     const o = JSON.parse(store.get("brain.open") || "{}"); o[d.dataset.f] = d.open; store.set("brain.open", JSON.stringify(o));
   }));
+}
+
+// The highlight glides from the page you were on to the one you opened.
+const PILL = {};
+function slidePill(nav, view) {
+  const on = $(nav + " a.on"), was = PILL[nav]; if (!on) return;
+  const at = PILL[nav] = { x: on.offsetLeft, y: on.offsetTop, view };
+  const pill = document.createElement("i"); pill.className = "nav-pill"; on.prepend(pill);
+  if (was && was.view !== view && (at.x !== was.x || at.y !== was.y) && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    pill.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: "none" }], { duration: 480, easing: "cubic-bezier(.2,.8,.2,1)" });
 }
 
 async function loadNotes() {
@@ -918,16 +1110,18 @@ function dueChip(d) {
 function taskRow(t, showFrom = true) {
   const text = t.text.replace(/\s*(📅|due:)\s*\d{4}-\d{2}-\d{2}/, "");
   return `<label class="task ${t.done ? "done" : ""}"><input type="checkbox" ${t.done ? "checked" : ""} data-p="${esc(t.path)}" data-i="${t.index}" data-raw="${esc(t.raw)}">
-    <span class="tt">${inline(text)} ${dueChip(t.due)}${showFrom ? `<a class="from" href="${noteHref(t.path)}">${levelIcon(levelOf(t.path))}${esc(t.title)}</a>` : ""}</span></label>`;
+    <span class="tt"><span class="txt">${inline(text)}</span> ${dueChip(t.due)}${showFrom ? `<a class="from" href="${noteHref(t.path)}">${levelIcon(levelOf(t.path))}${esc(t.title)}</a>` : ""}</span></label>`;
 }
 function wireTasks(root, after) {
   root.querySelectorAll(".task input[data-p]").forEach(cb => cb.onchange = async () => {
-    try { await api("POST", "tasks/toggle", { path: cb.dataset.p, index: +cb.dataset.i, text: cb.dataset.raw, done: cb.checked }); toast(cb.checked ? "Done ✓" : "Reopened"); after(); }
+    try { await api("POST", "tasks/toggle", { path: cb.dataset.p, index: +cb.dataset.i, text: cb.dataset.raw, done: cb.checked }); const row = cb.closest(".task"); row.classList.toggle("done", cb.checked); row.classList.toggle("ticked", cb.checked);
+      if (!cb.checked) toast("Reopened"); setTimeout(() => { if (row.isConnected) after(); }, cb.checked ? 750 : 0); }
     catch (e) { cb.checked = !cb.checked; if (e.message !== "auth") toast(e.message); }
   });
 }
 function wireQuickTask(root, after) {
   const f = root.querySelector(".quick-task"); if (!f) return;
+  f.addEventListener("focusin", () => f.classList.add("open"));      // the date only shows up once you're adding something
   f.onsubmit = async e => {
     e.preventDefault(); const text = f.querySelector("[type=text]").value.trim(); if (!text) return;
     const due = f.querySelector("[type=date]").value || null, time = f.querySelector("[type=time]")?.value || null;
@@ -940,39 +1134,53 @@ const quickTaskForm = () => `<form class="quick quick-task"><input type="text" p
 
 async function home() {
   S.view = "home"; S.current = null; setRight(false); renderSidebar();
-  $("#content").innerHTML = `<div class="today"><p class="empty">Loading your day…</p></div>`;
+  if (!$("#todayBody")) {       // a refresh (a task ticked, a note saved) leaves the brain and what you're typing alone
+    const hr = new Date().getHours(), greet = hr < 5 ? "Still up?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+    const mine = S.notes.filter(n => !AI_ONLY.includes(folderOf(n.path))).length;
+    $("#content").innerHTML = `<div class="today"><section class="hero"><canvas class="brain3d" id="brain3d" aria-hidden="true"></canvas><div class="brain-tip" id="brainTip"></div>
+      <div class="hero-copy"><p class="hero-date">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p><h1>${greet}</h1><p class="hero-sum" id="heroSum">&nbsp;</p>
+        <form class="ask" id="askForm"><input id="askBox" type="text" placeholder="${S.info.chat ? "Ask your brain…" : "Search your notes…"}" aria-label="${S.info.chat ? "Ask your brain" : "Search your notes"}" autocomplete="off" enterkeyhint="go"><button aria-label="${S.info.chat ? "Ask" : "Search"}">${ICON.send}</button></form></div>
+      <a class="hero-map" href="#graph">${mine} note${mine === 1 ? "" : "s"} · open the map</a></section><div id="todayBody"></div></div>`;
+    $("#askForm").onsubmit = e => {
+      e.preventDefault(); const v = $("#askBox").value.trim();
+      if (!S.info.chat) return v ? go("#search=" + encodeURIComponent(v)) : $("#askBox").focus();
+      if (v && CHAT.busy) return toast("Brain Chat is still answering. Try again when it's done.");
+      if (v) { newChat(); CHAT.pending = v; CHAT.sendNow = true; }
+      go("#chat");
+    };
+    showBrain($("#brain3d"), { tip: $("#brainTip"), onMap: () => go("#graph") });
+    $("#content").scrollTop = 0;
+  }
   let o; try { o = await api("GET", "today"); } catch { return; }
-  if (S.view !== "home") return;
-  const hr = new Date().getHours(), greet = hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
-  const noteLinks = (list, extra) => list.length ? list.map(n => `<a class="row-link" href="${noteHref(n.path)}">${levelIcon(n.level)}${esc(n.title)} <small>${extra(n)}</small></a>`).join("") : `<p class="empty">Nothing here</p>`;
-  const T = o.tasks, due = [...T.overdue, ...T.today];
-  $("#content").innerHTML = `<div class="today">
-    <h1>${greet} 👋</h1>
-    <p class="sub">${esc(o.weekday)}, ${new Date(o.date + "T12:00").toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })} · ${S.notes.length} notes · ${T.open} open tasks</p>
-    ${S.info.chat ? `<div class="card brief" id="brief"><h3>☀️ Your brief</h3><p class="empty">Loading…</p></div>` : ""}
-    <div class="cards">
-      <div class="card"><h3>☑ Due ${T.overdue.length ? `<span class="due over">${T.overdue.length} overdue</span>` : ""}<span class="n"><a href="#tasks">all tasks →</a></span></h3>
-        ${due.length ? due.map(t => taskRow(t)).join("") : `<p class="empty">Nothing due today 🎉</p>`}
-        ${T.soon.length ? `<div class="group-h">Next 7 days</div>${T.soon.slice(0, 6).map(t => taskRow(t)).join("")}` : ""}
-        ${quickTaskForm()}</div>
-      <div class="card"><h3>📥 Inbox to sort <span class="n">${o.inbox_count}</span></h3>
-        ${noteLinks(o.inbox.slice(0, 8), n => ago(n.mtime))}
-        ${o.inbox_count ? `<p class="empty" style="margin-top:6px">Open a note and use <b>📁 Move…</b> to file it.</p>` : ""}</div>
-      <div class="card"><h3>📓 Journal</h3>
-        <p class="empty">${o.journal_today ? "You've written today." : "Nothing written today yet."}</p>
-        <div class="quick"><button class="btn" id="jWrite">✍️ Add a journal line</button>
-          ${o.journal_today ? `<a class="btn" style="text-decoration:none" href="${noteHref("journal/" + o.date + ".md")}">Open today</a>` : ""}
-          ${S.info.chat ? `<button class="btn" id="askDay">🤖 Plan my day</button>` : ""}</div></div>
-      <div class="card"><h3>✨ New in the last day <span class="n">${o.new.length}</span></h3>${noteLinks(o.new, n => ago(n.mtime))}</div>
-      ${o.on_this_day.length ? `<div class="card"><h3>🕰 On this day</h3>${noteLinks(o.on_this_day, n => n.created.slice(0, 4))}</div>` : ""}
-      ${o.resurface ? `<div class="card resurface"><h3>💡 From the archive</h3><p class="empty" style="margin:0 0 6px">A note you haven't opened in a while:</p>
-        <a class="row-link" href="${noteHref(o.resurface.path)}"><b>${levelIcon(o.resurface.level)}${esc(o.resurface.title)}</b> <small>${esc(o.resurface.created)}</small></a></div>` : ""}
+  if (S.view !== "home" || !$("#todayBody")) return;
+  const T = o.tasks, due = [...T.overdue, ...T.today], fresh = o.new.filter(n => !AI_ONLY.includes(folderOf(n.path)));
+  const rows = (list, extra) => list.map(n => `<a class="row-link" href="${noteHref(n.path)}"><span>${levelIcon(n.level)}${esc(n.title)}</span><small>${extra(n)}</small></a>`).join("");
+  const some = (list, n, extra) => rows(list.slice(0, n), extra) + (list.length > n ? `<details><summary>Show ${list.length - n} more</summary>${rows(list.slice(n), extra)}</details>` : "");
+  const things = (n, one, many) => `<b>${n} ${n === 1 ? one : many}</b>`;
+  $("#heroSum").innerHTML = T.overdue.length && T.today.length ? `${things(T.today.length, "task", "tasks")} for today and ${things(T.overdue.length, "overdue", "overdue")}.`
+    : T.overdue.length ? `${things(T.overdue.length, "task is", "tasks are")} overdue.` : T.today.length ? `${things(T.today.length, "task", "tasks")} for today.`
+    : T.soon.length ? `Nothing due today. ${things(T.soon.length, "task", "tasks")} coming up this week.` : "Nothing due. The day is yours.";
+  const keep = $("#brief")?.innerHTML;
+  $("#todayBody").innerHTML = `<div class="day"><div class="day-main">
+      ${S.info.chat ? `<section class="brief" id="brief">${keep || `<h3>Your brief</h3><p class="empty">Loading…</p>`}</section>` : ""}
+      <section class="card"><h2>To do <a href="#tasks">All ${T.open} task${T.open === 1 ? "" : "s"}</a></h2>
+        ${due.length ? due.map(t => taskRow(t)).join("") : `<p class="empty" style="font-size:15px">Nothing due today.</p>`}
+        ${T.soon.length ? `<div class="group-h">Next 7 days</div>${T.soon.slice(0, 5).map(t => taskRow(t)).join("")}` : ""}
+        ${quickTaskForm()}</section></div>
+    <div class="day-side">
+      <section class="side-sec"><h3>Journal</h3><p>${o.journal_today ? "You've written today." : "Nothing written today yet."}</p>
+        <div class="quick"><button class="btn" id="jWrite">Add a line</button>
+          ${o.journal_today ? `<a class="btn ghost" style="text-decoration:none" href="${noteHref("journal/" + o.date + ".md")}">Open today</a>` : ""}
+          ${S.info.chat ? `<button class="btn" id="askDay">Plan my day</button>` : ""}</div></section>
+      ${o.inbox_count ? `<section class="side-sec"><h3>Inbox to sort <span>${o.inbox_count}</span></h3>${some(o.inbox, 4, n => ago(n.mtime))}</section>` : ""}
+      ${fresh.length ? `<section class="side-sec"><h3>New since yesterday</h3>${some(fresh, 4, n => ago(n.mtime))}</section>` : ""}
+      ${o.on_this_day.length ? `<section class="side-sec"><h3>On this day</h3>${some(o.on_this_day, 4, n => n.created.slice(0, 4))}</section>` : ""}
+      ${o.resurface ? `<section class="side-sec"><h3>From the archive</h3>${rows([o.resurface], n => esc(n.created))}</section>` : ""}
     </div></div>`;
-  const c = $("#content");
+  const c = $("#todayBody");
   wireTasks(c, home); wireQuickTask(c, home); loadBrief();
   $("#jWrite").onclick = () => capture("journal");
   $("#askDay") && ($("#askDay").onclick = () => { CHAT.pending = "Look at my open tasks and recent notes, and help me plan today. Keep it short."; go("#chat"); });
-  c.scrollTop = 0;
 }
 
 // ☀️ the morning brief on the Today page: the brain gathers today and your own AI writes it up once a day
@@ -982,9 +1190,9 @@ async function loadBrief(tries = 0) {
   if (!$("#brief") || S.view !== "home") return;
   const redo = `<button class="btn small" id="briefRedo" title="Write it again">↻</button>`;
   box.innerHTML = b.status === "ready"
-    ? `<h3>☀️ Your brief <span class="n">${esc(b.via || "")}${b.at ? " · " + esc(b.at) : ""} ${redo}</span></h3><div class="md">${md(b.text)}</div>`
-    : b.status === "writing" ? `<h3>☀️ Your brief</h3><p class="empty">✍️ Your AI is writing today's brief…</p>`
-    : `<h3>☀️ Your brief <span class="n">${redo}</span></h3><p class="empty">${b.error ? "Couldn't write it: " + esc(b.error) : "No AI is on right now."}</p>`;
+    ? `<h3>Your brief <span class="n">${esc(b.via || "")}${b.at ? " · " + esc(b.at) : ""} ${redo}</span></h3><div class="md">${md(b.text)}</div>`
+    : b.status === "writing" ? `<h3>Your brief</h3><p class="empty">✍️ Your AI is writing today's brief…</p>`
+    : `<h3>Your brief <span class="n">${redo}</span></h3><p class="empty">${b.error ? "Couldn't write it: " + esc(b.error) : "No AI is on right now."}</p>`;
   $("#briefRedo") && ($("#briefRedo").onclick = async () => { try { await api("POST", "brief"); } catch { return; } loadBrief(); });
   if (b.status === "writing" && tries < 120) setTimeout(() => loadBrief(tries + 1), 4000);
 }
@@ -1356,6 +1564,186 @@ function newNote(title = "") {
       $("#nCreate").onclick = create; $("#nCancel").onclick = closeModal;
       m.onkeydown = e => { if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") create(); if (e.key === "Escape") closeModal(); };
     });
+}
+
+/* ------------------------------------------------------------------ 🧠 the living brain
+   A brain drawn from points of light (WebGL). The bright ones are your own notes, each folder has its own area,
+   and the lights running between them follow your real links. Drag to turn it, tap a light to open that note. */
+const smooth = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+function randomFrom(n) { return () => { n = (n + 0x6d2b79f5) | 0; let t = Math.imul(n ^ (n >>> 15), 1 | n); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const hashOf = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h | 0; };
+function noise3(x, y, z) {
+  const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z), f = t => t * t * (3 - 2 * t), u = f(x - X), v = f(y - Y), w = f(z - Z);
+  const h = (a, b, c) => { let n = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(c, 1274126177); n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 2147483648 - 1; };
+  const m = (a, b, t) => a + (b - a) * t;
+  return m(m(m(h(X, Y, Z), h(X + 1, Y, Z), u), m(h(X, Y + 1, Z), h(X + 1, Y + 1, Z), u), v), m(m(h(X, Y, Z + 1), h(X + 1, Y, Z + 1), u), m(h(X, Y + 1, Z + 1), h(X + 1, Y + 1, Z + 1), u), v), w);
+}
+// A direction → the brain's surface there: [x, y, z, how far it is from a fold]. x: front, y: up, z: side.
+function cortex(dx, dy, dz) {
+  const wx = noise3(dx * 2.6 + 9, dy * 2.6, dz * 2.6), wy = noise3(dx * 2.6, dy * 2.6 + 5, dz * 2.6), wz = noise3(dx * 2.6, dy * 2.6, dz * 2.6 + 7);
+  let ridge = smooth(.035, .19, Math.abs(noise3(dx * 5.2 + wx * 2.1 + 3, dy * 5.2 + wy * 2.1, dz * 5.2 + wz * 2.1)));
+  const side = smooth(.25, .5, Math.abs(dz)), line = dy + .2 - dx * .38;                          // the long fold above the temple
+  if (dx > -.5 && dx < .8) ridge *= 1 - side * (1 - smooth(.02, .085, Math.abs(line)));
+  const split = Math.exp(-((dz / .06) ** 2)) * smooth(-.25, .15, dy), r = 1 - .06 * (1 - ridge) - .17 * split;
+  const temple = side * smooth(-.55, -.1, dx) * (1 - smooth(.42, .66, dx));
+  const x = dx * 1.06 * r + (dy < 0 ? .06 * temple : 0), z = dz * .74 * r * (1 - .2 * Math.max(0, dx)), floor = -.24 + .16 * smooth(.3, .8, dx) - .2 * temple;
+  let y = dy * .82 * r * (1 - .1 * smooth(.2, 1, dx)); if (y < floor) y = floor + (y - floor) * .3;
+  return [x, y, z, ridge * (1 - split)];
+}
+const BRAIN_AREA = { inbox: [.95, .1], work: [.7, .55], notes: [.2, .9], wiki: [-.35, .85], journal: [-.8, .45], sources: [-.95, 0], memory: [.1, -.25] };
+let brainPoints = null;
+function restingBrain(count) {
+  if (brainPoints?.count === count) return brainPoints;
+  const rnd = randomFrom(7), P = [], add = (p, n, a) => P.push(...p, ...n, a, rnd());
+  for (let i = 0; i < count; i++) {        // evenly spread, so the folds show up as clean lines
+    const z = 1 - 2 * (i + .5) / count, a = i * 2.399963 + rnd() * .012, s = Math.sqrt(1 - z * z), d = [s * Math.cos(a), s * Math.sin(a), z], q = cortex(...d);
+    if (q[3] < .3 && rnd() > .12) continue;
+    const n = [d[0], d[1] * 1.2, d[2] * 1.3], l = Math.hypot(...n);
+    add(q.slice(0, 3), n.map(v => v / l), .08 + .92 * q[3] * q[3]);
+  }
+  for (let end = P.length / 8 + count * .1; P.length / 8 < end;) {      // cerebellum: fine layers
+    const z = rnd() * 2 - 1, a = rnd() * 6.2832, s = Math.sqrt(1 - z * z), d = [s * Math.cos(a), s * Math.sin(a), z], line = Math.abs(Math.sin(d[1] * 15 + d[0] * 3));
+    if (rnd() > .1 + line) continue;
+    add([-.62 + d[0] * .3, -.42 + d[1] * .2, d[2] * .42], d, .25 + .6 * line);
+  }
+  for (let i = 0; i < count * .035; i++) {            // stem
+    const t = rnd(), a = rnd() * 6.2832, r = .125 - .045 * t; add([-.2 - .16 * t + Math.cos(a) * r, -.4 - .55 * t, Math.sin(a) * r], [Math.cos(a), 0, Math.sin(a)], .55 * (1 - t));
+  }
+  return brainPoints = { count, P };
+}
+const cssRGB = (name, el) => { const m = getComputedStyle(el).getPropertyValue(name).trim().match(/^#([0-9a-f]{6})$/i), n = m ? parseInt(m[1], 16) : 0x9d8df5; return [n >> 16, n >> 8 & 255, n & 255].map(v => v / 255); };
+
+function mountBrain(canvas, { notes = [], tip = null, onNote = null, onMap = null } = {}) {
+  const gl = canvas.getContext("webgl", { alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: "low-power" });
+  if (!gl) { canvas.style.display = "none"; return { stop() {}, links() {} }; }
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, small = innerWidth < 900;
+  const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, `
+    attribute vec3 p, n, c; attribute vec4 k;   // k: kind (0 brain, 1 note, 2 link), strength, seed, place along the link
+    uniform vec3 r0, r1, r2, ca, cb; uniform vec2 fit; uniform float t, px, born, hot; varying vec4 v; varying float hard;
+    void main() {
+      float s = clamp(born * 1.7 - k.z * .7, 0., 1.); s = 1. - pow(1. - s, 3.);
+      vec3 q = p * (1. + .013 * sin(t * .9));
+      vec3 far = p * (1.5 + k.z) + vec3(sin(k.z * 40.), cos(k.z * 57.), sin(k.z * 91.)) * .7;
+      q = mix(far, q, s);
+      vec3 w = r0 * q.x + r1 * q.y + r2 * q.z, m = r0 * n.x + r1 * n.y + r2 * n.z;
+      float persp = 3.6 / (3.6 - w.z), front = smoothstep(-.3, .4, m.z), rim = pow(1. - abs(m.z), 2.5);
+      gl_Position = vec4((w.x) * fit.x * persp, (w.y + .07) * fit.y * persp, 0., 1.);
+      float a, size; vec3 col = c; hard = 0.;
+      if (k.x < .5) {
+        float wave = pow(max(0., sin(dot(p, vec3(2.1, 1.3, .6)) + sin(p.y * 3. + t * .23) * 1.2 - t * .8)), 14.);
+        col = mix(ca, cb, clamp(.5 + p.x * -.55 + p.y * .25, 0., 1.));
+        float lit = .52 + .72 * max(0., dot(m, vec3(-.36, .62, .7)));
+        a = k.y * (.035 + front * (.78 * lit + .16 * rim)) * (.85 + wave * 1.4); size = (1.35 + .9 * k.y + wave * .9) * persp;
+      } else if (k.x < 1.5) {
+        float beat = .5 + .5 * sin(t * 1.6 + k.z * 40.), on = step(abs(k.w - hot), .5);
+        a = mix(.13, 1., front); size = (9. + 5. * k.y + beat * 2. + on * 9.) * persp; hard = 1.; col = mix(col, vec3(1.), on * .25);
+      } else {
+        float run = fract(t * .16 + k.z), near = exp(-pow((run - k.w) * 13., 2.));
+        a = (.1 + near * .95) * mix(.12, 1., front); size = (1.5 + near * 3.6) * persp;
+      }
+      v = vec4(col, a * s); gl_PointSize = size * px;
+    }`));
+  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `
+    precision mediump float; varying vec4 v; varying float hard; uniform float glow;
+    void main() {
+      float d = length(gl_PointCoord - .5) * 2.; if (d > 1.) discard;
+      float a = hard > .5 ? smoothstep(.42, .3, d) + (1. - d) * (1. - d) * .5 : 1. - d * d;
+      a = min(a, 1.) * v.a; gl_FragColor = vec4(v.rgb * a, a * glow);
+    }`));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { canvas.style.display = "none"; return { stop() {}, links() {} }; }
+  gl.useProgram(prog); gl.enable(gl.BLEND);
+  const U = Object.fromEntries(["r0", "r1", "r2", "ca", "cb", "fit", "t", "px", "born", "hot", "glow"].map(n => [n, gl.getUniformLocation(prog, n)]));
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  [["p", 3, 0], ["n", 3, 3], ["c", 3, 6], ["k", 4, 9]].forEach(([n, size, at]) => { const l = gl.getAttribLocation(prog, n); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 52, at * 4); });
+
+  // your notes, each at its own fixed place (the newest 170, so it stays readable)
+  const newest = notes.filter(n => !AI_ONLY.includes(folderOf(n.path))).sort((a, b) => b.mtime - a.mtime).slice(0, 170), now = Date.now() / 1000;
+  const dots = newest.map((n, i) => {
+    const rnd = randomFrom(hashOf(n.path)), at = BRAIN_AREA[folderOf(n.path)] || [.45, .3], side = rnd() < .5 ? -1 : 1;
+    const d = [at[0] + (rnd() - .5) * .95, at[1] + (rnd() - .5) * .8, side * (.3 + rnd() * .75)], l = Math.hypot(...d), u = d.map(x => x / l), q = cortex(...u);
+    return { path: n.path, title: n.title, f: folderOf(n.path), p: q.slice(0, 3).map(x => x * 1.025), n: u, seed: rnd(), hot: i + 1, fresh: Math.max(0, 1 - (now - n.mtime) / 864e3) };
+  });
+  let edges = [], total = 0, dark = true;
+  const build = () => {
+    const el = document.documentElement, bg = cssRGB("--bg", el), base = restingBrain(small ? 15000 : 24000).P, out = []; dark = bg[0] + bg[1] + bg[2] < 1.2;
+    for (let i = 0; i < base.length; i += 8) out.push(base[i], base[i + 1], base[i + 2], base[i + 3], base[i + 4], base[i + 5], 0, 0, 0, 0, base[i + 6], base[i + 7], 0);
+    const color = {}, colorOf = f => color[f] ||= cssRGB(`--f-${["inbox", "notes", "memory", "journal", "sources", "wiki", "schema"].includes(f) ? f : "other"}`, el), by = {};
+    dots.forEach(d => by[d.path] = d);
+    for (const e of edges.filter(e => by[e.s] && by[e.t] && e.s !== e.t).slice(0, 150)) {
+      const a = by[e.s], b = by[e.t], seed = randomFrom(hashOf(e.s + e.t))(), ca = colorOf(a.f), cb = colorOf(b.f), steps = 34;
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps, m = a.p.map((x, j) => x + (b.p[j] - x) * u), l = Math.hypot(...m) || 1, want = Math.hypot(...a.p) * (1 - u) + Math.hypot(...b.p) * u + Math.sin(u * Math.PI) * .13, n = m.map(x => x / l);
+        out.push(...n.map(x => x * want), ...n, ...ca.map((x, j) => x + (cb[j] - x) * u), 2, 1, seed, u);
+      }
+    }
+    dots.forEach(d => out.push(...d.p, ...d.n, ...colorOf(d.f), 1, d.fresh, d.seed, d.hot));
+    total = out.length / 13; gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+    gl.uniform3fv(U.ca, cssRGB("--accent", el)); gl.uniform3fv(U.cb, cssRGB("--f-memory", el)); gl.uniform1f(U.glow, dark ? .55 : 1);
+    gl.blendFunc(gl.ONE, dark ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+  };
+  let w = 0, h = 0, fit = [1, 1], raf = 0, seen = true, dead = false, t0 = performance.now(), last = 0, used = t0, turn = 0, push = 0, tilt = 0, want = 0, hot = null, drag = null, R = null;
+  const size = () => {
+    const dpr = Math.min(devicePixelRatio || 1, 2); w = canvas.clientWidth; h = canvas.clientHeight; if (!w || !h) return;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); gl.viewport(0, 0, canvas.width, canvas.height);
+    const s = Math.min(w / 2.5, h / 1.98); fit = [2 * s / w, 2 * s / h]; gl.uniform2fv(U.fit, fit); gl.uniform1f(U.px, dpr * Math.max(.72, Math.min(1.25, s / 190))); if (calm) draw(performance.now());
+  };
+  const rotated = (a, b, [x, y, z]) => { const X = x * Math.cos(a) + z * Math.sin(a), Z = -x * Math.sin(a) + z * Math.cos(a); return [X, y * Math.cos(b) - Z * Math.sin(b), y * Math.sin(b) + Z * Math.cos(b)]; };
+  const draw = now => {
+    const t = calm ? 3 : (now - t0) / 1000; push *= .95; if (!drag) turn += push; tilt += (want - tilt) * .06;
+    const a = .3 + Math.sin(t * .16) * .55 + turn, b = .16 + tilt;
+    R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(v => rotated(a, b, v));
+    gl.uniform3fv(U.r0, R[0]); gl.uniform3fv(U.r1, R[1]); gl.uniform3fv(U.r2, R[2]);
+    gl.uniform1f(U.t, t); gl.uniform1f(U.born, calm ? 1 : Math.min(1, t / 1.9)); gl.uniform1f(U.hot, hot ? hot.hot : -9);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.POINTS, 0, total);
+    if (hot && tip) { const s = spot(hot); tip.style.left = canvas.offsetLeft + s[0] + "px"; tip.style.top = canvas.offsetTop + s[1] + "px"; tip.classList.toggle("below", s[1] < 60); }
+  };
+  const spot = d => { const v = [0, 1, 2].map(i => R[0][i] * d.p[0] + R[1][i] * d.p[1] + R[2][i] * d.p[2]), nz = R[0][2] * d.n[0] + R[1][2] * d.n[1] + R[2][2] * d.n[2], k = 3.6 / (3.6 - v[2]);
+    return [(v[0] * fit[0] * k + 1) * w / 2, (1 - (v[1] + .07) * fit[1] * k) * h / 2, nz]; };
+  const frame = now => {
+    raf = 0; if (dead || !seen || document.hidden) return;
+    if (!canvas.isConnected) return stop();
+    raf = requestAnimationFrame(frame);
+    if (now - last < (now - used > 12000 ? 32 : 14)) return;     // half the frames once nobody has touched it for a while: easier on the battery
+    last = now; draw(now);
+  };
+  const go = () => { if (!dead && !raf && !calm) raf = requestAnimationFrame(frame); };
+  const pick = (e, reach) => { const b = canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = null, d0 = reach;
+    if (R) for (const d of dots) { const s = spot(d), r = Math.hypot(s[0] - x, s[1] - y); if (s[2] > .05 && r < d0) { d0 = r; best = d; } } return best; };
+  const light = d => { hot = d; canvas.classList.toggle("on-note", !!d); if (tip) { if (d) tip.textContent = d.title; tip.classList.toggle("show", !!d); } if (calm) draw(performance.now()); };
+  canvas.onpointerdown = e => { used = performance.now(); drag = { x: e.clientX, x0: e.clientX, y0: e.clientY, id: e.pointerId }; push = 0; };
+  canvas.onpointermove = e => {
+    used = performance.now();
+    if (drag) { const dx = e.clientX - drag.x; drag.x = e.clientX; push = dx * .007; turn += push; if (Math.abs(e.clientX - drag.x0) > 6) { light(null); try { canvas.setPointerCapture(drag.id); } catch {} } if (calm) draw(used); return; }
+    const b = canvas.getBoundingClientRect(); want = ((e.clientY - b.top) / b.height - .5) * .35; light(pick(e, 20));
+  };
+  canvas.onpointerup = e => {
+    const d = drag; drag = null; if (!d || Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > 6) return;
+    const n = pick(e, 26);
+    if (n && e.pointerType === "touch" && hot !== n) light(n);       // on a phone: the first tap shows the title, the second opens it
+    else if (n) onNote?.(n.path); else if (hot) light(null); else onMap?.();
+  };
+  canvas.onpointercancel = () => { drag = null; }; canvas.onpointerleave = e => { want = 0; if (e.pointerType !== "touch") light(null); };
+  const look = () => { build(); if (calm) draw(performance.now()); };
+  const ro = new ResizeObserver(size), io = new IntersectionObserver(([e]) => { seen = e.isIntersecting; go(); });
+  function stop() { if (dead) return; dead = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); removeEventListener("brain-look", look); document.removeEventListener("visibilitychange", go); gl.getExtension("WEBGL_lose_context")?.loseContext(); }
+  canvas.addEventListener("webglcontextlost", () => { cancelAnimationFrame(raf); if (!dead) { stop(); canvas.style.display = "none"; } });
+  addEventListener("brain-look", look); document.addEventListener("visibilitychange", go);
+  build(); ro.observe(canvas); io.observe(canvas); size(); go();
+  return { stop, links(list) { if (dead) return; edges = list; look(); } };
+}
+// The brain with your notes in it, on the page that's open now. Only one at a time.
+function showBrain(canvas, opts = {}) {
+  S.brain?.stop(); const nav = S.nav, b = S.brain = mountBrain(canvas, { notes: S.notes, onNote: p => go(noteHref(p)), ...opts });
+  graphData().then(g => { if (S.brain === b && S.nav === nav) b.links(g.edges); }).catch(() => {});
+}
+// A ring that draws itself: parts = [[amount, colour]]
+function gauge(parts, total, big, small, cls = "") {
+  const r = 44, len = 2 * Math.PI * r; let at = 0;
+  return `<div class="gauge ${cls}"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="${r}"/>${parts.filter(([n]) => n > 0).map(([n, c]) => {
+    const l = len * n / Math.max(1, total), g = parts.filter(([x]) => x > 0).length > 1 ? 10 : 0, on = Math.max(.1, l - g), s = `<circle class="arc" cx="50" cy="50" r="${r}" style="stroke:${c};--len:${on}" stroke-dasharray="${on} ${len}" stroke-dashoffset="0" transform="rotate(${(at + g / 2) / len * 360} 50 50)"/>`; at += l; return s; }).join("")}</svg><div><b>${big}</b>${small}</div></div>`;
 }
 
 /* ------------------------------------------------------------------ graph */
@@ -2931,8 +3319,8 @@ async function showWork() {
   let o; try { o = await api("GET", "work"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
   if (S.view !== "work") return;
   const n = o.specs.length, tag = x => x.missed ? `<b class="due">missed last time</b>` : !x.state ? "new" : x.due ? `<b class="due">due</b>` : `back on ${esc(x.state.due)}`;
-  $("#content").innerHTML = `<div class="list"><div class="study-head"><h2>💼 Work</h2></div>
-    <p class="study-line">${n ? [o.missed ? `<b>${o.missed}</b> missed last time` : "", o.new ? `<b>${o.new}</b> new` : "", `${n} spec${n > 1 ? "s" : ""}`].filter(Boolean).join(" · ") : "Learn your work specs a few at a time."}</p>
+  $("#content").innerHTML = `<div class="list"><div class="${n ? "gauge-head" : "study-head"}">${n ? gauge([[n - o.missed - o.new, "var(--ok)"], [o.missed, "var(--f-inbox)"]], n, Math.round(100 * (n - o.missed - o.new) / n) + "%", "in memory") : ""}
+    <div class="study-head"><h2>Work</h2><p class="study-line" style="flex-basis:100%">${n ? [o.missed ? `<b>${o.missed}</b> missed last time` : "", o.new ? `<b>${o.new}</b> new` : "", `${n} spec${n > 1 ? "s" : ""}`].filter(Boolean).join(" · ") : "Learn your work specs a few at a time."}</p></div></div>
     ${n ? `<button class="btn primary study-start" id="wkGo">▶ Start a round · ${o.round} spec${o.round > 1 ? "s" : ""}</button>` : ""}
     <div class="study-more"><button class="btn ${n ? "" : "primary"}" id="wkAdd">${ICON.plus} Add a spec</button>
       ${n > 1 ? `<button class="btn" id="wkPair">⚖️ Compare two</button>` : ""}${n && S.info.chat ? `<button class="btn" id="wkAsk">💬 Ask</button>` : ""}</div>
@@ -2985,11 +3373,12 @@ async function workRound(path) {
   document.body.classList.add("focus");
   let tick = 0;
   const alive = () => WORKM.round === R && S.nav === R.nav;
-  const count = (secs, el, done) => {   // counts down by the clock, so a locked phone doesn't stop it
+  const count = (secs, el, done, ring) => {   // counts down by the clock, so a locked phone doesn't stop it
     const end = Date.now() + secs * 1000; clearInterval(tick);
     const show = () => {
       if (!alive()) return clearInterval(tick);
       const left = Math.max(0, Math.ceil((end - Date.now()) / 1000)); el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      if (ring) ring.style.strokeDashoffset = ring.style.getPropertyValue("--len") * (1 - left / secs);
       if (!left) { clearInterval(tick); done(); }
     };
     show(); tick = setInterval(show, 500);
@@ -3000,7 +3389,7 @@ async function workRound(path) {
     const x = specs[R.i], steps = [["read", "Read"], ["recall", "Recall"], ["check", "Check"]];
     if (!x) {
       const mins = Math.max(1, Math.round((Date.now() - R.t0) / 60000));
-      $("#content").innerHTML = `<div class="list study study-done"><h2>☕ Short break</h2><p class="sub">Stand up, no phone. <b id="wkClock"></b></p>
+      $("#content").innerHTML = `<div class="list study study-done rest"><div class="breathe"><i></i><i></i><i></i><span id="wkClock"></span></div><h2>Short break</h2><p class="sub">Stand up, no phone. Breathe with the circle if you like.</p>
         <p>${specs.length - R.missed.length} of ${specs.length} right in ${mins} min.${R.missed.length ? ` These come first next time: <b>${R.missed.map(t => esc(t)).join(", ")}</b>.` : " Nice work."}</p>
         <div class="spec-acts"><button class="btn" id="wkBack">Done</button><button class="btn primary" id="wkNext">▶ Another round</button></div></div>`;
       $("#wkBack").onclick = leave; $("#wkNext").onclick = () => workRound("");
@@ -3012,8 +3401,9 @@ async function workRound(path) {
         <div class="bar"><i style="width:${Math.round(100 * R.i / specs.length)}%"></i></div><span class="hint">${R.i + 1} of ${specs.length}</span></div>
       <div class="spec-steps">${steps.map(([k, l]) => `<span class="${k === R.step ? "on" : ""}">${l}</span>`).join("")}</div>
       <h2 style="margin:0 0 12px">${esc(x.title)}</h2>
-      ${R.step === "read" ? `<div class="spec-text md">${md(x.text)}</div>
-          <div class="spec-acts"><button class="btn primary" id="wkCover">Cover it · <span id="wkClock"></span></button></div>`
+      ${R.step === "read" ? `<div class="spec-text md" id="wkText">${md(x.text)}</div>
+          ${gauge([[1, "var(--accent)"]], 1, "", "", "round-clock").replace("<b>", '<b id="wkClock">')}
+          <div class="spec-acts"><button class="btn primary" id="wkCover">Cover it</button></div>`
       : R.step === "recall" ? `<p class="hint">Write the numbers and limits you remember, or say them with your keyboard's 🎤.${nums.length ? ` There ${nums.length > 1 ? `are ${nums.length} numbers` : "is 1 number"}.` : ""}</p>
           <textarea class="field spec-say" id="wkSay" placeholder="What do you remember?"></textarea>
           <div class="spec-acts"><button class="btn primary" id="wkCheck">Check</button></div>`
@@ -3023,7 +3413,10 @@ async function workRound(path) {
           <div class="spec-acts"><button class="btn" id="wkMiss">✗ Missed some</button><button class="btn primary" id="wkGot">✓ Got it all</button></div>`}</div>`;
     $("#content").scrollTop = 0; scrollTo(0, 0);
     $("#wkStop").onclick = leave;
-    if (R.step === "read") { $("#wkCover").onclick = () => step("recall"); count(120, $("#wkClock"), () => step("recall")); }
+    if (R.step === "read") {
+      const cover = () => { if (R.covering) return; R.covering = true; clearInterval(tick); $("#wkText").classList.add("cover"); setTimeout(() => { R.covering = false; if (alive() && R.step === "read") step("recall"); }, 400); };
+      $("#wkCover").onclick = cover; count(120, $("#wkClock"), cover, $("#content .arc"));
+    }
     if (R.step === "recall") { const t = $("#wkSay"); t.value = R.said; t.oninput = () => { R.said = t.value; }; t.focus(); $("#wkCheck").onclick = () => step("check"); }
     if (R.step === "check") {
       const grade = async got => {
@@ -3091,8 +3484,8 @@ async function showStudy() {
   const line = [o.due ? `<b>${o.due}</b> due` : "", o.new ? `<b>${o.new}</b> new` : "",
     o.streak ? `🔥 <b>${o.streak}</b>-day streak` : "", o.today ? `${o.today} reviewed today` : ""].filter(Boolean).join(" · ")
     || (o.total ? "All caught up 🎉" : "");
-  $("#content").innerHTML = `<div class="list"><div class="study-head"><h2>🎓 Study</h2></div>
-    <p class="study-line">${line}</p>
+  $("#content").innerHTML = `<div class="list"><div class="${o.total ? "gauge-head" : "study-head"}">${o.total ? gauge([[o.total - o.due - o.new, "var(--ok)"], [o.due, "var(--accent)"]], o.total, Math.round(100 * (o.total - o.due - o.new) / o.total) + "%", "in memory") : ""}
+      <div class="study-head"><h2>Study</h2><p class="study-line" style="flex-basis:100%">${line}</p></div></div>
     ${o.total ? `<button class="btn ${todo ? "primary" : ""} study-start" id="stReview" ${todo ? "" : "disabled"}>${todo ? `▶ Start studying · ${todo} card${todo !== 1 ? "s" : ""}` : "✓ Nothing due right now"}</button>` : ""}
     <div class="study-more"><button class="btn" id="stMake">✨ Make flashcards</button><button class="btn" id="stQuiz">❓ Quiz me</button></div>
     ${o.decks.length ? `<h3 style="margin:22px 0 8px">Your decks</h3>` + o.decks.map(d => {
@@ -3429,7 +3822,12 @@ function showLook() {
         <label class="swatch ${ACCENTS[a] ? "" : "on"}" title="Pick any colour" style="background:${ACCENTS[a] ? "conic-gradient(red,yellow,lime,cyan,blue,magenta,red)" : a}"><input type="color" id="accentPick" value="${ACCENTS[a] ? "#6d5bd0" : a}"></label></div>
       <p class="hint">Saved on this device. Buttons, links and the graph follow it.</p>
       <div class="row"><button class="btn primary" id="lookDone">Done</button></div>`;
-    $("#modal").querySelectorAll("[data-t]").forEach(b => b.onclick = () => { store.set("brain.theme", b.dataset.t); applyLook(); paint(); });
+    $("#modal").querySelectorAll("[data-t]").forEach(b => b.onclick = e => {
+      const change = () => { store.set("brain.theme", b.dataset.t); applyLook(); paint(); }, x = e.clientX, y = e.clientY;
+      if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+      document.startViewTransition(change).ready.then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px at ${x}px ${y}px)`] },
+        { duration: 650, easing: "cubic-bezier(.4,0,.2,1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
+    });
     $("#modal").querySelectorAll("[data-a]").forEach(b => b.onclick = () => { store.set("brain.accent", b.dataset.a); applyLook(); paint(); });
     $("#accentPick").oninput = e => { store.set("brain.accent", e.target.value); applyLook(); };
     $("#accentPick").onchange = () => paint();
@@ -3919,6 +4317,7 @@ async function liveLoop() {
   }
 }
 
+const NEURONS = `<div class="neurons" role="status"><svg viewBox="0 0 74 40" aria-hidden="true">${["M6 22 24 8", "M24 8 40 26", "M40 26 56 10", "M56 10 69 27", "M6 22 40 26"].map((d, i) => `<path d="${d}"/><path class="run" d="${d}" style="animation-delay:${i * .28}s"/>`).join("")}${[[6, 22], [24, 8], [40, 26], [56, 10], [69, 27]].map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="3.6" style="animation-delay:${i * .28}s"/>`).join("")}</svg>Thinking</div>`;
 function renderMsg(m, live, i) {
   if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div>${!CHAT.busy && i === CHAT.messages.length - 2 ? `<div class="msg-acts"><button data-act="edit" title="Edit this message and ask again">✏️ Edit</button></div>` : ""}</div>`;
   const { think, answer } = splitThink(m.content || "");
@@ -3927,7 +4326,7 @@ function renderMsg(m, live, i) {
     ${m.via ? `<div class="via">${esc(m.via)}</div>` : ""}
     ${(m.tools || []).map(t => `<div class="toolline">${t}</div>`).join("")}
     ${th ? `<details class="think"><summary>Thinking…</summary><div>${esc(th)}</div></details>` : ""}
-    <div class="md ${live ? "cursor" : ""}">${answer ? md(answer) : (live ? "" : "")}</div>
+    ${live && !answer ? NEURONS : `<div class="md ${live ? "cursor" : ""}">${md(answer)}</div>`}
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ""}
     ${m.sources?.length ? `<div class="srcs">${m.sources.map(s => `<a href="${noteHref(s.path)}" title="${esc(s.path)}">📄 ${esc(s.title)}</a>`).join("")}</div>` : ""}
     ${S.info?.speak && !live && answer ? `<button class="speak${SPEAK.i === i ? " on" : ""}" data-i="${i}" title="${SPEAK.i === i ? "Stop reading" : "Read aloud"}">${SPEAK.i === i ? "⏹ Stop" : "🔊"}</button>` : ""}
@@ -3941,12 +4340,13 @@ function renderMsgs(scroll = true) {
   const box = $("#msgs"); if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1, i)).join("") :
-    (CHAT.teach ? `<div class="chat-empty"><h2>🎓 Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
+    (CHAT.teach ? `<div class="chat-empty"><canvas class="brain3d" id="chatBrain" aria-hidden="true"></canvas><h2>Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
      <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
-    : `<div class="chat-empty"><h2>Chat with your brain</h2><p>Ask anything. It reads your notes and memories first.</p>
-     <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?", "Remember that I have an iPhone 11 and an Android phone"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
+    : `<div class="chat-empty"><canvas class="brain3d" id="chatBrain" aria-hidden="true"></canvas><h2>What's on your mind?</h2><p>It reads your notes and memories before it answers.</p>
+     <div class="suggest">${["What do you know about me?", "Summarise my recent notes", "What was I working on this week?"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`);
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
+  if ($("#chatBrain")) showBrain($("#chatBrain")); else if (S.view === "chat") { S.brain?.stop(); S.brain = null; }
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
   $("#msgsInner").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ({ edit: editLast, retry: retryLast, continue: continueLast, copy: () => copyMsg(+b.dataset.i), note: () => saveAnswer(+b.dataset.i, b) })[b.dataset.act]());
   $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
@@ -4045,7 +4445,8 @@ function showChat() {
   inp.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(hover: hover)").matches) { e.preventDefault(); sendChat(); } };
   $("#composer").onsubmit = e => { e.preventDefault(); CHAT.busy ? CHAT.abort?.abort() : sendChat(); };
   renderChatTop(); renderMsgs(); refreshChatStatus(); updateSendBtn();
-  if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); }
+  if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); if (CHAT.sendNow) setTimeout(() => { if (inp.isConnected && !CHAT.busy) sendChat(); }, 0); }
+  CHAT.sendNow = false;
   const addPics = async files => {
     for (const f of files.filter(f => f.type.startsWith("image/")).slice(0, 4 - CHAT.pics.length)) {
       try { CHAT.pics.push(await shrinkImage(f)); } catch (e) { toast(e.message); }
@@ -4225,6 +4626,8 @@ async function route() {
   closeDrawer(); closeModal(); document.body.classList.remove("focus");
   if (S.graph && !/^#(graph|galaxy)/.test(location.hash)) { S.graph.stop(); S.graph = null; }
   if (S.mini) { S.mini.stop(); S.mini = null; }
+  if (S.brain) { S.brain.stop(); S.brain = null; }
+  const page = $("#content"); page.innerHTML = ""; page.classList.add("enter"); clearTimeout(S.enter); S.enter = setTimeout(() => page.classList.remove("enter"), 1800);
   if (/^#(graph|galaxy|note)/.test(location.hash)) GRAPH.at = 0;  // notes may have changed
   const h = location.hash.slice(1), [k, ...rest] = h.split("="), v = decodeURIComponent(rest.join("="));
   if (k === "note" && v) return showNote(v);
@@ -4260,12 +4663,13 @@ document.addEventListener("keydown", e => {
 function showLogin(msg = "") {
   S.ready = false;   // a share from the Android app waits for login (takeAndroidShare)
   if (S.graph) { S.graph.stop(); S.graph = null; }
-  $("#root").innerHTML = `<form class="login" id="loginForm">
-    <h2>🧠 Unlock your brain</h2>
+  $("#root").innerHTML = `<form class="login" id="loginForm"><canvas class="brain3d" id="loginBrain" aria-hidden="true"></canvas>
+    <h2>Unlock your brain</h2>
     <p class="sub">Enter the <b>BRAIN_TOKEN</b> you set on your NAS. It's remembered on this device.</p>
     ${msg ? `<p style="color:var(--danger)">${esc(msg)}</p>` : ""}
     <input class="field" id="tok" type="password" placeholder="Token" autocomplete="current-password" required>
     <div class="row"><button class="btn primary" type="submit">Unlock</button></div></form>`;
+  S.brain?.stop(); S.brain = mountBrain($("#loginBrain"));
   $("#tok").focus();
   $("#loginForm").onsubmit = e => { e.preventDefault(); S.token = $("#tok").value.trim(); store.set("brain.token", S.token); start(); };
 }

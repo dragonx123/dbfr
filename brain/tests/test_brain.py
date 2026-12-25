@@ -1410,6 +1410,11 @@ class TestAutolink(VaultTest):
 
 
 class TestTasks(VaultTest):
+    def test_checklists_in_skills_are_not_my_tasks(self):
+        write(self.vault, "skills/writer/SKILL.md", "# Writer\n- [ ] Find data on [topic]")
+        write(self.vault, "notes/a.md", "# A\n- [ ] Call mum")
+        self.assertEqual([t["text"] for t in self.brain.list_tasks()], ["Call mum"])
+
     NOTE = ("# Weekend\n- [ ] Clean garage 📅 2030-01-02\n- [ ] Wash car\n  - [ ] nested\n1. numbered\n"
             "- [x] Done thing\n\n```\n- [ ] in code\n```\n> - [ ] quoted\n- [ ] after code\n")
 
@@ -2479,6 +2484,12 @@ class TestAlertEvents(VaultTest):
 
 
 class TestScanPage(unittest.TestCase):
+    def test_heading_font_is_served_from_the_brain(self):
+        page, server = (HERE / "web/index.html").read_text(), (HERE / "brain.py").read_text()
+        self.assertIn('url("heading.woff2")', page)
+        self.assertEqual((HERE / "web/heading.woff2").read_bytes()[:4], b"wOF2")
+        self.assertIn('"/heading.woff2": "font/woff2"', server); self.assertIn("font-src 'self'", server)
+
     def test_page_has_scan_view(self):
         page = (HERE / "web/index.html").read_text()
         for bit in ["📡 Scan", "◎ Map", "🌌 Galaxy", "function scanId(", "function scanStatus(", 'look === "scan"',

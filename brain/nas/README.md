@@ -530,6 +530,10 @@ Every Brain Chat is kept on the NAS after each answer, so you can reopen it on a
 
 ## Look, and home-screen shortcuts
 
+The brain on **Today** is drawn from your notes: each bright point is one of your newest notes, coloured by folder, and the lights between them follow
+your links. Drag to turn it, tap a point to see its title and tap again to open it. It stops moving when it's off screen, and stands still if your
+device is set to reduce motion.
+
 **🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device.
 
 On Android, after **Add to Home screen**, long-press the Brain icon for shortcuts: **Quick capture**, **New task**, **Brain Chat** and **Journal**. Drag one onto your home screen to get a one-tap button.
