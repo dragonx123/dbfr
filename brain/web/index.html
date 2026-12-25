@@ -583,36 +583,30 @@ aside.left { background: var(--bg); border-right-color: transparent; }
 svg.ic { width: 19px; height: 19px; }
 .side-new { display: none; margin: 14px 14px 4px; width: calc(100% - 28px); justify-content: center; min-height: 46px; }
 
-/* the menu: live tiles. Each place has its own colour (--c) and a small picture that moves when you point at it or are there */
+/* the menu: liquid light. A violet drop sits behind the page you're on and flows to the next one; the blur + threshold filter makes drops melt together */
+:root { --p1: #6d3be0; --p2: #b266f2; --p-on: #fff; --p-cell: #e2d8f8; --p-text: #6d3be0; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { --p1: #8250f7; --p2: #d38cff; --p-on: #14052e; --p-cell: #2f2352; --p-text: #c49aff; } }
+:root:is([data-theme="black"], [data-theme="dark"]) { --p1: #8250f7; --p2: #d38cff; --p-on: #14052e; --p-cell: #2f2352; --p-text: #c49aff; }
 aside.left { display: flex; flex-direction: column; }
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 6px 14px 10px; }
-.tile { --c: var(--accent); position: relative; overflow: hidden; isolation: isolate; display: grid; align-content: end; min-height: 108px; padding: 13px 14px; border-radius: 22px; color: var(--text); text-decoration: none;
-  background: color-mix(in srgb, var(--c) 13%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 18%, transparent); transition: transform .3s var(--out), background-color .25s, box-shadow .25s; }
-.tile::before { content: ""; position: absolute; z-index: -1; left: var(--mx, 80%); top: var(--my, 0%); width: 220px; height: 220px; margin: -110px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 42%, transparent), transparent); opacity: .35; transition: opacity .3s; }
-.tile.wide { grid-column: 1 / -1; } .tile:active { transform: scale(.97); }
-@media (hover: hover) { .tile:hover { transform: translateY(-2px); } .tile:hover::before { opacity: .9; } }
-.tile.on { background: color-mix(in srgb, var(--c) 27%, var(--panel)); box-shadow: inset 0 0 0 2px var(--c); } .tile.on::before { opacity: .8; }
-.tile b { font-family: var(--head); font-weight: 650; font-size: 17px; line-height: 1.2; letter-spacing: -.01em; } .tile small { font-size: 13px; line-height: 1.35; color: color-mix(in srgb, var(--text) 74%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile .art { position: absolute; left: 13px; top: 12px; width: 34px; height: 34px; fill: none; stroke: var(--c); stroke-width: 2.200; stroke-linecap: round; stroke-linejoin: round; overflow: visible; } .tile .art * { transform-box: fill-box; transform-origin: center; }
-.tile .art .fill { fill: color-mix(in srgb, var(--c) 26%, var(--panel)); }
-.tile .num { position: absolute; right: 14px; top: 9px; font-family: var(--head); font-weight: 650; font-size: 30px; line-height: 1.2; letter-spacing: -.03em; } .tile .num.bump { animation: bump .45s var(--spring); }
-@keyframes bump { 0% { transform: scale(.6); opacity: 0; } }
-.t-today { --c: var(--f-inbox); min-height: 126px; } .t-chat { --c: var(--f-notes); } .t-tasks { --c: var(--f-memory); } .t-study { --c: var(--f-journal); } .t-work { --c: #4b86d9; } .t-map { --c: var(--f-wiki); min-height: 92px; }
-.t-today .sky { position: absolute; right: 12px; top: 14px; width: 132px; height: 74px; fill: none; stroke-width: 2.500; stroke-linecap: round; overflow: visible; } .t-today .sky .way { stroke: color-mix(in srgb, var(--c) 26%, transparent); } .t-today .sky .gone { stroke: var(--c); }
-.t-today .sky circle { fill: var(--c); } .t-today .sky .halo { opacity: .22; transform-box: fill-box; transform-origin: center; animation: halo 3.200s ease-in-out infinite; } @keyframes halo { 50% { transform: scale(1.350); opacity: .1; } }
-.t-today .day { font-family: var(--head); font-weight: 650; font-size: 46px; line-height: 1; letter-spacing: -.04em; margin-bottom: 6px; }
-.t-map .stars { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; } .t-map .stars path { fill: none; stroke: color-mix(in srgb, var(--c) 45%, transparent); stroke-width: 1; }
-@media (prefers-reduced-motion: no-preference) {
-  .tile:is(:hover, .on) .wave { animation: wave 1s ease-in-out infinite alternate; } .tile .wave:nth-of-type(2) { animation-delay: -.4s !important; } .tile .wave:nth-of-type(3) { animation-delay: -.7s !important; } @keyframes wave { from { transform: scaleY(.4); } to { transform: scaleY(1.300); } }
-  .tile:is(:hover, .on) .draw { animation: draw .7s var(--out); } .tile .draw { stroke-dasharray: 40; } @keyframes draw { from { stroke-dashoffset: 40; } }
-  .tile .fan { transition: transform .45s var(--spring); } .tile:is(:hover, .on) .fan.l { transform: rotate(-16deg) translateX(-4px); } .tile:is(:hover, .on) .fan.r { transform: rotate(10deg) translateX(3px); }
-  .t-map:is(:hover, .on) .stars circle { animation: twinkle 1.600s ease-in-out infinite alternate; } @keyframes twinkle { to { opacity: .35; } }
-}
+.flow { --row: 62px; position: relative; flex: none; padding: 16px 14px 8px 0; }
+.flow .goo { position: absolute; left: 0; top: 0; width: 92px; height: 100%; filter: url(#goo); pointer-events: none; }
+.flow .goo i { position: absolute; left: 46px; top: 47px; border-radius: 50%; }
+.flow .cell { width: 44px; height: 44px; margin: -22px; background: var(--p-cell); transform: translateY(calc(var(--i) * var(--row))) scale(var(--s, 1)); transition: transform .45s var(--spring); } .flow .cell.near { --s: 1.2; }
+.flow .drop { width: 62px; height: 62px; margin: -31px; background: linear-gradient(135deg, var(--p1), var(--p2)); transform: translateY(calc(var(--at) * var(--row))) scale(var(--s, 1)); transition: transform .55s cubic-bezier(.5,0,.15,1); }
+.flow .drop.b { width: 42px; height: 42px; margin: -21px; transition-duration: .8s; } .flow .drop.c { width: 26px; height: 26px; margin: -13px; transition-duration: 1.05s; }
+.flow.none .drop { --s: 0; }
+.flow .halo { position: absolute; left: 46px; top: 47px; width: 100px; height: 100px; margin: -50px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--p1) 60%, transparent), transparent); transform: translateY(calc(var(--at) * var(--row))); transition: transform .55s cubic-bezier(.5,0,.15,1), opacity .4s; opacity: .75; pointer-events: none; } .flow.none .halo { opacity: 0; }
+.flow a { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; height: var(--row); color: var(--text); text-decoration: none; border-radius: 18px; }
+.flow a svg.ic { justify-self: center; width: 21px; height: 21px; transition: transform .45s var(--spring), color .35s; } .flow a.on svg.ic { color: var(--p-on); transform: scale(1.28); }
+.flow a > span { display: grid; transform-origin: 0 50%; transition: transform .4s var(--out); } .flow a.on > span { transform: translateX(6px) scale(1.08); }
+.flow b { font-family: var(--head); font-weight: 650; font-size: 18px; line-height: 1.2; letter-spacing: -.01em; transition: color .35s; } .flow a.on b { color: var(--p-text); }
+.flow small { font-size: 13.5px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) { .flow a:not(.on):hover > span { transform: translateX(6px); } .flow a:not(.on):hover svg.ic { transform: scale(1.12); } } .flow a:active svg.ic { transform: scale(.9); }
 .side-label { padding: 12px 20px 6px; font-size: 14px; }
 .side-folders { padding: 0 10px 10px; }
 .folder > summary { padding: 6px 10px 6px 8px; border-radius: 14px; font-size: 15px; gap: 11px; } .folder > summary .chev { margin-left: auto; }
-.folder > summary .count { min-width: 30px; height: 30px; padding: 0 6px; border-radius: 10px; display: grid; place-items: center; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text); background: color-mix(in srgb, var(--fc) 24%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fc) 40%, transparent); transition: background-color .2s; }
-.folder[open] > summary .count { background: color-mix(in srgb, var(--fc) 45%, var(--panel)); } .folder .kids { margin-left: 22px; border-left-color: color-mix(in srgb, var(--fc, var(--accent)) 45%, transparent); }
+.folder > summary .count { min-width: 30px; height: 30px; padding: 0 6px; border-radius: 10px; display: grid; place-items: center; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text); background: color-mix(in srgb, var(--p1) 24%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--p1) 42%, transparent); transition: background-color .2s; }
+.folder[open] > summary .count { background: color-mix(in srgb, var(--p1) 50%, var(--panel)); } .folder .kids { margin-left: 22px; border-left-color: color-mix(in srgb, var(--p1) 45%, transparent); }
 .tools { position: sticky; bottom: 0; z-index: 2; margin-top: auto; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--border); }
 .tools a { display: grid; justify-items: center; gap: 4px; padding: 8px 0 6px; border-radius: 14px; font-size: 12px; color: var(--muted); text-decoration: none; transition: background-color .2s, color .2s, transform .2s var(--out); } .tools a:hover { background: var(--panel-2); color: var(--text); } .tools a:active { transform: scale(.94); }
 .tools a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; } .tools .ic { transition: transform .4s var(--spring); } .tools a:hover .ic { transform: translateY(-2px); }
@@ -626,11 +620,11 @@ aside.left { display: flex; flex-direction: column; }
   .dock { position: fixed; z-index: 30; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); width: min(400px, calc(100% - 24px)); display: grid; grid-template-columns: 1fr 1fr 64px 1fr 1fr; align-items: center;
     padding: 6px; border-radius: 26px; background: color-mix(in srgb, var(--panel-2) 96%, transparent);
     border: 1px solid var(--border); box-shadow: 0 10px 34px rgba(0,0,0,.28); transform: translateX(-50%); transition: transform .28s var(--out), opacity .2s; will-change: transform; }
-  .dock a { position: relative; display: grid; justify-items: center; gap: 2px; padding: 7px 0 6px; border-radius: 20px; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none; transition: color .2s, transform .25s var(--out); }
+  .dock a { position: relative; display: grid; justify-items: center; gap: 5px; padding: 6px 0 4px; border-radius: 20px; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none; transition: color .2s, transform .25s var(--out); }
   .dock a .ic { transition: transform .45s var(--spring); }
-  .dock a.on { color: var(--accent); } .dock a.on .ic { transform: translateY(-1px) scale(1.12); }
-  .dock .nav-pill { border-radius: 20px; }
-  .dock button { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; transition: transform .35s var(--spring); }
+  .dock a.on { color: var(--p-text); font-weight: 600; } .dock a.on .ic { color: var(--p-on); transform: translateY(-1px) scale(1.12); }
+  .dock .nav-pill { inset: 1px auto auto 50%; width: 50px; height: 28px; margin-left: -25px; border-radius: 14px; background: linear-gradient(135deg, var(--p1), var(--p2)); }
+  .dock button { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: 50%; background: linear-gradient(135deg, var(--p1), var(--p2)); color: var(--p-on); display: grid; place-items: center; transition: transform .35s var(--spring); }
   .dock button svg { width: 22px; height: 22px; }
   body:is([data-view="chat"], [data-view="graph"], .focus) .dock, body:has(#modal.open) .dock, body:has(aside.left.open) .dock,
   body:has(.content textarea:focus) .dock, body:has(.content input[type=text]:focus) .dock { transform: translate(-50%, 140%); opacity: 0; pointer-events: none; }
@@ -884,11 +878,11 @@ const ICON = {
 /* Pages open from memory straight away; the brain is asked at the same time and the page only changes if something did. */
 const PAGES = {}, PULLS = {}, SAVING = new Set(), QUICK = /^(note|new|tasks\/|study\/(grade|undo)|work\/(grade|use|add)|capture|journal|move|undelete)/;
 let pagesAge = 0;
-const LIVE_TILES = ["today", "study", "work"];     // the menu shows numbers from these
+const LIVE_COUNTS = ["today", "study", "work"];     // the menu shows numbers from these
 function pull(route) {
   if (PULLS[route]) return PULLS[route];
   const age = pagesAge, saved = Promise.race([Promise.allSettled([...SAVING]), new Promise(ok => setTimeout(ok, 3000))]),     // a tick still on its way counts too
-    mine = PULLS[route] = (SAVING.size ? saved.then(() => api("GET", route)) : api("GET", route)).then(data => { if (age === pagesAge) { PAGES[route] = { data, j: JSON.stringify(data) }; if (LIVE_TILES.includes(route)) paintTiles(); } return data; })
+    mine = PULLS[route] = (SAVING.size ? saved.then(() => api("GET", route)) : api("GET", route)).then(data => { if (age === pagesAge) { PAGES[route] = { data, j: JSON.stringify(data) }; if (LIVE_COUNTS.includes(route)) paintCounts(); } return data; })
     .finally(() => { if (PULLS[route] === mine) delete PULLS[route]; });
   return mine;
 }
@@ -1126,13 +1120,15 @@ function sideTree(notes, top, open) {  // a folder's notes, with its subfolders 
   };
   return draw(tree, top, 0, top);
 }
-const SIDE = { notes: null, groups: {} };
+const SIDE = { notes: null, groups: {}, at: 0 };
 function renderSidebar() {
   document.body.dataset.view = S.view;
   if (SIDE.notes !== S.notes || !$("#sideNav")) buildSidebar();
   const v = S.view === "studying" ? "study" : S.view, page = { home: "#" }[v] || "#" + v;
-  document.querySelectorAll(".tile, .tools a, #dock a").forEach(a => { const on = a.getAttribute("href") === page; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
-  paintTiles(); slidePill("#dock", v);
+  document.querySelectorAll("#sideNav a, .tools a, #dock a").forEach(a => { const on = a.getAttribute("href") === page; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+  const flow = $("#sideNav"), i = [...flow.querySelectorAll("a")].findIndex(a => a.classList.contains("on"));
+  flow.classList.toggle("none", i < 0); if (i >= 0) flow.style.setProperty("--at", SIDE.at = i);
+  paintCounts(); slidePill("#dock", v);
   $("#left .note-link.current")?.classList.remove("current");
   if (S.current) {
     const parts = S.current.path.split("/").slice(0, -1);
@@ -1144,38 +1140,31 @@ function fillFolder(d) {        // a folder's notes are only drawn once you open
   const f = d.dataset.f, kids = d.querySelector(".kids");
   if (d.classList.contains("folder") && !kids.childElementCount && SIDE.groups[f]) kids.innerHTML = sideTree(SIDE.groups[f], f, JSON.parse(store.get("brain.open") || "{}"));
 }
-function sideTiles(groups) {
-  const art = { chat: '<path class="fill" d="M31 16a13 12 0 0 1-18.500 10.700L4 29l2.200-7.500A12.500 12 0 1 1 31 16z"/><path class="wave" d="M12.500 13v6"/><path class="wave" d="M18 11v10"/><path class="wave" d="M23.500 13v6"/>',
-    tasks: '<circle class="fill" cx="17" cy="17" r="13.500"/><path class="draw" d="m11 17.500 4.500 4.500L23.500 13"/>',
-    study: '<rect class="fill fan l" x="5" y="7" width="16" height="22" rx="4"/><rect class="fill fan r" x="12" y="4" width="17" height="23" rx="4"/><path class="fan r" d="M17 12h7M17 17h4"/>',
-    work: '<rect class="fill" x="3" y="10" width="28" height="19" rx="5"/><path d="M12 10V7a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v3"/><path class="draw" d="M3 18h28"/>' };
-  const small = (h, k, name) => `<a class="tile t-${k}" href="${h}"><svg class="art" viewBox="0 0 34 34" aria-hidden="true">${art[k]}</svg><span class="num" id="num-${k}"></span><b>${name}</b><small id="sub-${k}">${k === "chat" ? "Ask your notes" : "\u00a0"}</small></a>`;
-  // the little map has a star per few notes, in the colours of your own folders
-  const all = Object.entries(groups).filter(([f]) => !AI_ONLY.includes(f)), total = all.reduce((n, [, x]) => n + x.length, 0) || 1, stars = [];
-  for (const [f, x] of all) for (let i = Math.max(1, Math.round(x.length / total * 22)); i--;) { const k = stars.length * 2.39996, r = 7 + Math.sqrt(stars.length) * 11.500; stars.push([188 + Math.cos(k) * r * 1.500, 46 + Math.sin(k) * r * .700, folderColor(f)]); }
-  return `<nav class="tiles" id="sideNav" aria-label="Pages">
-    <a class="tile wide t-today" href="#"><svg class="sky" viewBox="0 0 132 74" aria-hidden="true"><path class="way" d="M6 68a60 60 0 0 1 120 0"/><path class="gone" pathLength="100" d="M6 68a60 60 0 0 1 120 0"/><g><circle class="halo" r="13"/><circle r="6.500"/></g></svg><span class="day" id="tileDay"></span><b>Today</b><small id="sub-today">\u00a0</small></a>
-    ${small("#chat", "chat", "Chat")}${small("#tasks", "tasks", "Tasks")}${small("#study", "study", "Study")}${small("#work", "work", "Work")}
-    <a class="tile wide t-map" href="#graph"><svg class="stars" viewBox="0 0 276 92" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><path d="${stars.map((a, i) => i > 1 ? `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${stars[i >> 1][0].toFixed(1)} ${stars[i >> 1][1].toFixed(1)}` : "").join("")}"/>${stars.map(([x, y, c], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i % 5 ? 2.600 : 4}" fill="${c}" style="animation-delay:-${(i * .37 % 1.600).toFixed(2)}s"/>`).join("")}</svg><b>Map</b><small>${total} note${total === 1 ? "" : "s"}</small></a></nav>`;
+function sideFlow(groups) {
+  const total = Object.entries(groups).reduce((n, [f, x]) => n + (AI_ONLY.includes(f) ? 0 : x.length), 0);
+  const pages = [["#", ICON.today, "Today", "today"], ["#chat", ICON.chat, "Chat", "chat", "Ask your notes"], ["#tasks", ICON.tasks, "Tasks", "tasks"], ["#study", ICON.study, "Study", "study"], ["#work", ICON.work, "Work", "work"], ["#graph", ICON.graph, "Map", "map", `${total} note${total === 1 ? "" : "s"}`]];
+  return `<nav class="flow" id="sideNav" aria-label="Pages" style="--at:${SIDE.at}"><div class="halo"></div>
+    <div class="goo" aria-hidden="true">${pages.map((_, i) => `<i class="cell" style="--i:${i}"></i>`).join("")}<i class="drop c"></i><i class="drop b"></i><i class="drop"></i></div>
+    ${pages.map(([h, ic, name, id, sub]) => `<a href="${h}">${ic}<span><b>${name}</b><small id="sub-${id}">${sub || "\u00a0"}</small></span></a>`).join("")}
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="goo" color-interpolation-filters="sRGB" x="-20%" y="-5%" width="140%" height="110%"><feGaussianBlur stdDeviation="7"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -9"/></filter></svg></nav>`;
 }
-function paintTiles() {        // the numbers and the sun on the menu
+function paintCounts() {        // the live line under each page's name
   if (!$("#sideNav")) return;
-  const now = new Date(), part = (now.getHours() * 60 + now.getMinutes()) / 1440, a = Math.PI * (1 - part), put = (id, v) => { const el = $("#" + id), t = String(v); if (el.textContent !== t) { const had = el.textContent; el.textContent = t; if (had.trim() && el.className === "num") { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); } } };
-  const day = now.toLocaleDateString(undefined, { weekday: "long" }); put("tileDay", now.getDate());
-  $("#sideNav .gone").setAttribute("stroke-dasharray", `${(part * 100).toFixed(1)} 200`); $("#sideNav .sky g").setAttribute("transform", `translate(${(66 + Math.cos(a) * 60).toFixed(1)} ${(68 - Math.sin(a) * 60).toFixed(1)})`);
+  const put = (id, v) => { const el = $("#sub-" + id); if (el.textContent !== v) el.textContent = v; };
   const T = PAGES.today?.data?.tasks, st = PAGES.study?.data, w = PAGES.work?.data;
   if (T) {
-    const late = T.overdue.length, due = T.today.length;
-    put("sub-today", `${day} · ${late + due ? late + due + " to do" : "nothing due"}`);
-    put("num-tasks", T.open || ""); put("sub-tasks", late ? `${late} late` : due ? `${due} due today` : T.open ? "Nothing due" : "All done");
+    const late = T.overdue.length, n = late + T.today.length;
+    put("today", `${new Date().toLocaleDateString(undefined, { weekday: "long" })} · ${n ? n + " to do" : "nothing due"}`);
+    put("tasks", T.open ? `${T.open} open${late ? `, ${late} late` : ""}` : "All done");
   }
-  if (st) { const n = st.due + Math.min(st.new, 20); put("num-study", n || ""); put("sub-study", n ? `card${n === 1 ? "" : "s"} ready` : st.decks.length ? "All caught up" : "No cards yet"); }
-  if (w) { const n = w.due + w.new; put("num-work", n || ""); put("sub-work", n ? `spec${n === 1 ? "" : "s"} to learn` : w.specs.length ? "All learned" : "No specs yet"); }
+  if (st) { const n = st.due + Math.min(st.new, 20); put("study", n ? `${n} card${n === 1 ? "" : "s"} ready` : st.decks.length ? "All caught up" : "No cards yet"); }
+  if (w) { const n = w.due + w.new; put("work", n ? `${n} spec${n === 1 ? "" : "s"} to learn` : w.specs.length ? "All learned" : "No specs yet"); }
 }
-setInterval(() => { if (!document.hidden) paintTiles(); }, 60000);
-document.addEventListener("pointermove", e => {       // the light on a tile follows the mouse
-  const t = e.pointerType === "mouse" && e.target.closest?.(".tile"); if (!t) return;
-  const b = t.getBoundingClientRect(); t.style.setProperty("--mx", e.clientX - b.left + "px"); t.style.setProperty("--my", e.clientY - b.top + "px");
+setInterval(() => { if (!document.hidden) paintCounts(); }, 60000);
+document.addEventListener("pointerover", e => {       // the drop behind a button swells when you point at it
+  if (e.pointerType !== "mouse" || !$("#sideNav")) return;
+  const a = e.target.closest?.("#sideNav a"), i = a ? [...a.parentNode.querySelectorAll("a")].indexOf(a) : -1;
+  document.querySelectorAll("#sideNav .cell").forEach((c, k) => c.classList.toggle("near", k === i));
 }, { passive: true });
 function buildSidebar() {
   const groups = SIDE.groups = {}; SIDE.notes = S.notes;
@@ -1184,18 +1173,18 @@ function buildSidebar() {
   const open = JSON.parse(store.get("brain.open") || '{"inbox":true}');
   const v = S.view;
   const folder = f => `
-      <details class="folder" data-f="${esc(f)}" style="--fc:${folderColor(f)}" ${open[f] ? "open" : ""}>
+      <details class="folder" data-f="${esc(f)}" ${open[f] ? "open" : ""}>
         <summary><span class="count">${groups[f].length}</span><span class="nm">${esc(f === "(root)" ? "Other" : f)}</span>${ICON.chev}</summary>
         <div class="kids">${open[f] ? sideTree(groups[f], f, open) : ""}</div>
       </details>`;
   const layers = LAYERS.filter(f => groups[f] && !AI_ONLY.includes(f));
-  $("#left").innerHTML = `<button class="btn primary side-new" id="sideNew">${ICON.plus} New note</button>${sideTiles(groups)}
+  $("#left").innerHTML = `<button class="btn primary side-new" id="sideNew">${ICON.plus} New note</button>${sideFlow(groups)}
     ${layers.length ? `<div class="side-label">Library</div><div class="side-folders">${layers.map(folder).join("")}</div>` : ""}
     <div class="side-label">Folders</div>
     <div class="side-folders">${order.filter(f => groups[f]).map(folder).join("")}</div>
     <nav class="tools" aria-label="Tools and settings">${[["#review", ICON.review, "Review", "Week review"], ["#status", ICON.status, "Status", "Status and updates"], ["#connections", ICON.plug, "Connect", "Connections & APIs"],
       ["#import", ICON.importing, "Import", "Import files"], ["#deleted", ICON.bin, "Deleted", "Recently deleted"], ["#look", ICON.look, "Look", "Appearance"]].map(([h, ic, l, t]) => `<a href="${h}" title="${t}" aria-label="${t}">${ic}${l}</a>`).join("")}</nav>`;
-  LIVE_TILES.forEach(r => { if (!PAGES[r]) pull(r).catch(() => {}); });
+  LIVE_COUNTS.forEach(r => { if (!PAGES[r]) pull(r).catch(() => {}); });
   $("#dock").innerHTML = [["#", ICON.today, "Today", v === "home"], ["#tasks", ICON.tasks, "Tasks", v === "tasks"], null, ["#study", ICON.study, "Study", v === "study"], ["#chat", ICON.chat, "Chat", v === "chat"]]
     .map(x => x ? `<a href="${x[0]}" class="${x[3] ? "on" : ""}" ${x[3] ? 'aria-current="page"' : ""}>${x[1]}${x[2]}</a>` : `<button type="button" id="dockAdd" aria-label="Add a note, task or link">${ICON.plus}</button>`).join("");
   $("#dockAdd").onclick = () => capture(S.view === "tasks" ? "task" : "note");
@@ -1216,7 +1205,7 @@ function slidePill(nav, view) {
   const at = PILL[nav] = { x: on.offsetLeft, y: on.offsetTop, view };
   const pill = document.createElement("i"); pill.className = "nav-pill"; on.prepend(pill);
   if (was && was.view !== view && (at.x !== was.x || at.y !== was.y) && !matchMedia("(prefers-reduced-motion: reduce)").matches)
-    pill.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: "none" }], { duration: 300, easing: "cubic-bezier(.2,.8,.2,1)" });
+    pill.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: `translate(${(was.x - at.x) * .4}px, ${(was.y - at.y) * .4}px) scale(1.7, .75)`, offset: .45 }, { transform: "none" }], { duration: 380, easing: "cubic-bezier(.3,.6,.2,1)" });     // it stretches on the way, like a drop
 }
 
 async function loadNotes() {
