@@ -513,6 +513,8 @@ The NAS can keep an eye on web pages for you (🔌 Connections → **👁 Watche
 
 It checks every 3 hours to once a week (your choice) and tells you with a task due today on the Today page (and on your phone if reminders are on). **Check now** looks straight away. Only public websites can be watched, never anything on your home network.
 
+Some sites show a "verify you are human" check (often Cloudflare's) instead of the page. The brain doesn't try to get past it: the watch says **This site blocks automatic visits**, and the check never counts as a change. Use the site's own email alerts or its RSS feed for those.
+
 ## Arduino projects
 
 **New note → 🔌 Arduino project** makes a note in `projects/arduino/` with sections for the goal, parts (linked to your kit note), a wiring table, the code, steps (as tasks), what went wrong and how you fixed it, and flashcards. In Obsidian it's the **Arduino project** template.

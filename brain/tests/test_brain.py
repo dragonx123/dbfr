@@ -60,6 +60,8 @@ class FakeAI(BaseHTTPRequestHandler):
         if self.path.startswith("/read?"):    # the NAS browser (nas/browser.py)
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             BROWSE_LOG.append(q)
+            if q["url"][0] in BROWSER_PAGES:
+                return self._json(200, {"url": q["url"][0], "cut": False, "links": [], **BROWSER_PAGES[q["url"][0]]})
             if "blocked" in q["url"][0]:
                 return self._json(200, {"error": "That page tried to send me to an address on your home network, so I didn't open it."})
             return self._json(200, {"title": "Shiny app", "url": q["url"][0], "status": 200, "text": "Rendered by JavaScript.",
@@ -141,6 +143,12 @@ class FakeAI(BaseHTTPRequestHandler):
             return self._json(200, {"healthy": True})
         if self.path == "/v1/models":
             return self._json(200, {"data": [{"id": "fake-model"}]})
+        if self.path == "/robot-check":       # Cloudflare's answer to a visit it wants to check
+            self.send_response(403)
+            self.send_header("cf-mitigated", "challenge")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path == "/shop":
             html = SHOP["html"].encode()
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -297,6 +305,7 @@ SPEAK_LOG: list[dict] = []
 RERANK_LOG: list[dict] = []
 BROWSE_LOG: list[dict] = []
 LIVE_LOG: list = []
+BROWSER_PAGES = {}     # what the NAS browser sees at an address: {url: {"title", "text", "status"}}
 SHOP = {"html": ""}   # a shop page the watch tests change between checks
 NTFY_LOG: list[dict] = []
 ALERT_LOG: list[dict] = []
@@ -3650,6 +3659,80 @@ class TestSaveWatchVideoBackup(VaultTest):
         (self.vault / ".brain/watches.json").write_text(json.dumps(data))
         b.watch_scan()
         self.assertTrue(all(x["last_check"] > 0 for x in b.load_watches()))
+
+    CHECK = {"title": "Just a moment...", "status": 403,
+             "text": "shop.example.org\nVerify you are human by completing the action below.\n"
+                     "shop.example.org needs to review the security of your connection before proceeding.\nRay ID: 8f0c2d1e5a7b9c33"}
+
+    def test_a_robot_check_is_not_the_page(self):
+        b = load_brain(self.vault, BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL=AI_URL)
+        b.PAGE_PRIVATE_OK = True
+        self.addCleanup(BROWSER_PAGES.clear)
+        url = "https://shop.example.org/lens"
+        real = {"title": "50mm lens", "status": 200, "text": "Our price: £219.00\nOut of stock at the moment"}
+        BROWSER_PAGES[url] = real
+        c = b.add_watch(url, "change")
+        w = b.add_watch(url, "price", below="200")
+        self.assertEqual(w["last_value"], "price now 219")
+        BROWSER_PAGES[url] = self.CHECK
+        for x in (c, w):
+            r = b.check_watch(x["id"])
+            self.assertEqual(r["message"], "")                      # not "the page changed"
+            self.assertIn("blocks automatic visits", r["last_error"])
+        b.check_watch(c["id"])
+        self.assertIn("blocks automatic visits", b.check_watch(c["id"])["message"])   # says so once, the 3rd time
+        self.assertEqual(b.check_watch(c["id"])["message"], "")
+        BROWSER_PAGES[url] = {**real, "status": 403}                # let through after the check: the first answer was a 403
+        r = b.check_watch(c["id"])
+        self.assertEqual((r["message"], r["last_error"]), ("", ""))   # the page itself never changed
+        BROWSER_PAGES[url] = self.CHECK
+        self.assertIn("blocks automatic visits", b.read_page(url))
+
+    def test_a_watch_that_remembered_a_robot_check_starts_again(self):
+        b = load_brain(self.vault, BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL=AI_URL)
+        b.PAGE_PRIVATE_OK = True
+        self.addCleanup(BROWSER_PAGES.clear)
+        url = "https://shop.example.org/lens"
+        spotted, b.robot_check = b.robot_check, lambda *a: False     # how it was before 0.41.1
+        BROWSER_PAGES[url] = self.CHECK
+        c = b.add_watch(url, "change")
+        b.robot_check = spotted
+        BROWSER_PAGES[url] = {**self.CHECK, "text": self.CHECK["text"].replace("8f0c", "91aa")}   # a new Ray ID each time
+        b.check_watch(c["id"])
+        BROWSER_PAGES[url] = {"title": "50mm lens", "status": 200, "text": "Our price: £219.00\nshop.example.org"}
+        self.assertEqual(b.check_watch(c["id"])["message"], "")
+
+    def test_robot_checks_are_told_apart_from_real_pages(self):
+        b = self.brain
+        for title, text in (("Just a moment...", ""), ("Attention Required! | Cloudflare", "Sorry, you have been blocked"),
+                            ("shop.example.org", "Checking your browser before accessing shop.example.org."),
+                            ("shop.example.org", "Enable JavaScript and cookies to continue")):
+            self.assertTrue(b.robot_check(title, text), title)
+        for title, text in (("Just a moment: a poem", "A poem about waiting. " * 5), ("50mm lens", "In stock"), ("", ""),
+                            ("How Cloudflare works", "The page says “Verify you are human”. " + "Then it checks your browser. " * 80)):
+            self.assertFalse(b.robot_check(title, text), title)
+
+    def test_missing_pages_and_plain_reader_robot_checks(self):
+        b = load_brain(self.vault, BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL=AI_URL)
+        b.PAGE_PRIVATE_OK = True
+        self.addCleanup(BROWSER_PAGES.clear)
+        BROWSER_PAGES["https://shop.example.org/gone"] = {"title": "Oops", "status": 404, "text": "We can't find that page"}
+        self.assertIn("error 404", b.page_content("https://shop.example.org/gone")["error"])
+        plain = load_brain(self.vault)                               # no NAS browser
+        plain.PAGE_PRIVATE_OK = True
+        self.assertTrue(plain.page_content(AI_URL + "/robot-check").get("blocked"))
+        SHOP["html"] = "<html><title>Just a moment...</title><body>Enable JavaScript and cookies to continue</body></html>"
+        self.assertTrue(plain.page_content(AI_URL + "/shop").get("blocked"))
+        self.assertEqual(plain.fetch_page(AI_URL + "/shop"), {})      # nor the title of a saved link
+
+    def test_a_robot_check_is_not_kept_as_a_saved_copy(self):
+        b = load_brain(self.vault, BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL=AI_URL)
+        b.PAGE_PRIVATE_OK = True
+        self.addCleanup(BROWSER_PAGES.clear)
+        BROWSER_PAGES["https://shop.example.org/lens"] = self.CHECK
+        copy, full = b.saved_copy("https://shop.example.org/lens")
+        self.assertEqual(copy, "")
+        self.assertNotIn("text", full)
 
     def test_chat_tools_for_pages(self):
         b = load_brain(self.vault, BRAIN_SEARCH_URL=AI_URL)
