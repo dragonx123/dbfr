@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.41.0"
+VERSION = "0.41.1"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1679,6 +1679,25 @@ def _page_links(here: str, links) -> list[tuple[str, str]]:
     return out
 
 
+ROBOT_TITLE = re.compile(r"just a moment\W*$|attention required\W+cloudflare|ddos-guard$|(?:access|request) denied$|security check(?:point)?$"
+                         r"|verify(?:ing)? (?:that )?you(?:'|’)?(?: a)?re (?:a )?human", re.I)
+ROBOT_TEXT = re.compile(r"verify(?:ing)? (?:that )?you are (?:a )?human|checking your browser before|needs to review the security of your connection"
+                        r"|checking if the site connection is secure|enable javascript and cookies to continue"
+                        r"|performing security verification|you have been blocked|press (?:&|and) hold to confirm", re.I)
+ROBOT_ERROR = ("This site blocks automatic visits (it shows a “verify you are human” check), so I can't read it. "
+               "Try the site's own email alerts, or its RSS feed.")
+
+
+def robot_check(title: str, text: str) -> bool:
+    """True if this is a site's "are you human?" page (Cloudflare and the like), not the page itself.
+    Those pages are short, so a long article that only mentions one doesn't count."""
+    return len(text) < 1500 and bool(ROBOT_TITLE.match(title.strip()) or ROBOT_TEXT.search(text))
+
+
+def blocked_page(text: str = "") -> dict:
+    return {"error": ROBOT_ERROR, "blocked": True, "check": text}
+
+
 def browse_page(url: str, limit: int = 12000) -> dict | None:
     """Open the page in the real browser on the NAS (JavaScript runs). None if the browser isn't there."""
     if not BROWSER_URL:
@@ -1690,6 +1709,10 @@ def browse_page(url: str, limit: int = 12000) -> dict | None:
         return None                         # browser down or busy: fall back to the plain reader
     if d.get("error"):
         return {"error": d["error"]}
+    if robot_check(d.get("title") or "", (d.get("text") or "").strip()):
+        return blocked_page(d.get("text") or "")
+    if (d.get("status") or 0) in (404, 410, 500, 502, 504):   # a 403 or 503 can be a check that then let us through
+        return {"error": f"The page answered with error {d['status']}."}
     here = urllib.parse.urldefrag(d.get("url") or url)[0]
     return {"title": d.get("title") or "", "url": here, "text": (d.get("text") or "").strip(), "cut": bool(d.get("cut")),
             "links": _page_links(here, d.get("links"))}
@@ -1723,6 +1746,12 @@ def page_content(url: str, limit: int = 12000) -> dict:
             raw = r.read(3_000_000).decode(r.headers.get_content_charset() or "utf-8", errors="replace")
             final = r.geturl()
     except urllib.error.HTTPError as e:
+        try:
+            said = e.read(200_000).decode("utf-8", errors="replace")
+        except (OSError, ValueError):
+            said = ""
+        if (e.headers.get("cf-mitigated") or "").lower() == "challenge" or re.search(r"<title>\s*(just a moment|attention required)", said, re.I):
+            return blocked_page()
         return {"error": f"The page answered with error {e.code}."}
     except (urllib.error.URLError, OSError, ValueError) as e:
         return {"error": f"Couldn't open the page: {getattr(e, 'reason', e)}"}
@@ -1743,6 +1772,8 @@ def page_content(url: str, limit: int = 12000) -> dict:
         text = raw
     lines = [re.sub(r"[ \t\xa0]+", " ", ln).strip() for ln in text.splitlines()]
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if robot_check(title, text):
+        return blocked_page(text)
     return {"title": title, "url": final, "text": text[:limit], "cut": len(text) > limit, "links": []}
 
 
@@ -4653,7 +4684,10 @@ def fetch_page(url: str) -> dict:
     t = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
     body = re.sub(r"(?is)<(script|style|nav|header|footer|noscript|svg)[^>]*>.*?</\1>", " ", raw)
     text = re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"(?s)<[^>]+>", " ", body))).strip()
-    return {"title": meta("og:title") or (htmllib.unescape(re.sub(r"\s+", " ", t.group(1))).strip() if t else ""),
+    title = htmllib.unescape(re.sub(r"\s+", " ", t.group(1))).strip() if t else ""
+    if robot_check(title, text):
+        return {}
+    return {"title": meta("og:title") or title,
             "description": meta("og:description", "description"), "text": text[:6000]}
 
 
@@ -6409,6 +6443,14 @@ def check_watch(wid: str, alert: bool = True) -> dict:
     d = page_content(w["url"], 60000)
     w["last_check"] = time.time()
     message = ""
+    line_ids = lambda text: [hashlib.sha1(ln.encode()).hexdigest()[:12] for ln in
+                             (re.sub(r"\s+", " ", x).strip() for x in text.splitlines()) if len(ln) >= 12]
+    # before 0.41.1 a robot check was remembered as if it were the page: forget it and take a fresh first look
+    if ROBOT_TITLE.match(w.get("title") or ""):
+        w["title"], w["state"] = "", None
+    if d.get("blocked") and w["kind"] == "change" and w.get("state"):
+        if 2 * len(set(w["state"]) & set(line_ids(d["check"]))) >= len(w["state"]):
+            w["state"] = None
     if d.get("error") or not (d.get("text") or "").strip():
         w["last_error"] = d.get("error") or "the page had no readable text"
         w["fails"] = w.get("fails", 0) + 1
@@ -6425,7 +6467,7 @@ def check_watch(wid: str, alert: bool = True) -> dict:
             lines = [ln for ln in lines if len(ln) >= 12]
             seen = set(w.get("state") or [])
             new = [ln for ln in lines if hashlib.sha1(ln.encode()).hexdigest()[:12] not in seen]
-            w["state"] = [hashlib.sha1(ln.encode()).hexdigest()[:12] for ln in lines][:4000]
+            w["state"] = line_ids(text)[:4000]
             w["last_value"] = f"{len(lines)} lines"
             if not first and new:
                 message = "The page changed. New: " + " · ".join(x[:80] for x in new[:3]) + (f" (+{len(new) - 3} more)" if len(new) > 3 else "")
