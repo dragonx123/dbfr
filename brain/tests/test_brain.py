@@ -1576,6 +1576,65 @@ class TestServer(VaultTest):
         self.assertNotIn("sec.md", body)
         self.assertEqual(self.call("/api/notes", "agent-token")[0], 401)
 
+    def chat_events(self, body, leave_after=None):
+        """Read /api/chat like the web app does; hang up after `leave_after` events."""
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/chat", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", "Authorization": "Bearer owner-token"})
+        got = []
+        with urllib.request.urlopen(req, timeout=10) as r:
+            for line in r:
+                if line.startswith(b"data:"):
+                    got.append(json.loads(line[5:]))
+                    if len(got) == leave_after:
+                        break
+        return got
+
+    def test_a_dropped_chat_can_be_picked_up_again(self):
+        go, runs, closed = threading.Event(), [], threading.Event()
+
+        def slow(*a, **k):
+            runs.append(1)
+            try:
+                yield {"type": "text", "text": "one "}
+                yield {"type": "text", "text": "two "}
+                go.wait(10)
+                yield {"type": "text", "text": "three"}
+                yield {"type": "done"}
+            finally:
+                closed.set()
+        self.brain.chat_stream = slow
+        ask = {"messages": [{"role": "user", "content": "hi"}], "job": "job-1"}
+        first = self.chat_events(ask, leave_after=2)              # the phone loses its connection
+        self.assertEqual([e["n"] for e in first], [1, 2])
+        go.set()                                                  # the answer is finished while nobody is listening
+        rest = self.chat_events({"job": "job-1", "from": 2})
+        self.assertEqual([e.get("text") for e in first + rest if e["type"] == "text"], ["one ", "two ", "three"])
+        self.assertEqual(rest[-1]["type"], "end")
+        self.assertEqual(len(self.chat_events({**ask, "from": 0})), 5)      # asked again from the start: the same answer...
+        self.assertEqual(len(runs), 1)                            # ...the AI wasn't asked twice
+        self.assertEqual(self.call("/api/chat", "owner-token", {"job": "gone", "from": 3})[0], 410)   # Brain restarted in between
+        self.assertEqual(self.call("/api/chat", None, {"job": "job-1", "from": 0})[0], 401)
+
+    def test_stop_and_nobody_listening_end_a_chat(self):
+        def endless(*a, **k):
+            try:
+                while True:
+                    yield {"type": "text", "text": "x"}
+                    time.sleep(0.02)
+            finally:
+                ended.set()
+        self.brain.chat_stream = endless
+        ended = threading.Event()
+        self.chat_events({"messages": [], "job": "job-2"}, leave_after=1)
+        self.assertFalse(ended.wait(0.3))                         # keeps going for a phone that comes back
+        self.assertEqual(self.call("/api/chat/stop", "owner-token", {"job": "job-2"})[0], 200)
+        self.assertTrue(ended.wait(3))
+        ended.clear()
+        self.brain.CHAT_JOB_WAIT = 0.2
+        self.chat_events({"messages": [], "job": "job-3"}, leave_after=1)
+        self.assertTrue(ended.wait(3))                            # nobody came back
+        self.assertEqual(self.call("/api/chat/stop", None, {"job": "job-3"})[0], 401)
+
     def test_auth(self):
         self.assertEqual(self.call("/api/notes")[0], 401)
         self.assertEqual(self.call("/api/notes", "wrong")[0], 401)
