@@ -742,6 +742,7 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
   .chat-status:has(.pill.up) .pill.down { display: none; }      /* the list next to it says which ones are off */
   .chat-top .model-sel { flex: 1 1 88px; min-width: 88px !important; }
 }
+@media (max-width: 600px) { .study-more .btn { padding: 8px 6px; gap: 5px; font-size: 14px; min-width: 0 !important; } .study-more .btn svg { flex: none; } }
 .chat-empty { margin-top: 0; position: relative; padding-top: min(46vh, 380px); }
 .chat-empty .brain3d { height: min(48vh, 400px); }
 .chat-empty h2 { font-size: 34px; margin: 0 0 6px; } .chat-empty p { margin: 0 auto; max-width: 44ch; }
@@ -1088,7 +1089,7 @@ function shell() {
   <div class="scrim" id="scrim"></div>
   <div class="modal-bg" id="modal"></div>`;
   $("#searchForm").onsubmit = e => { e.preventDefault(); const v = $("#searchBox").value.trim(); if (v) go("#search=" + encodeURIComponent(v)); };
-  $("#captureBtn").onclick = () => capture();
+  $("#captureBtn").onclick = () => S.view === "work" ? addSpec() : capture();
   $("#newBtn").onclick = () => newNote();
   $("#menuBtn").onclick = () => { $("#left").classList.toggle("open"); $("#scrim").classList.toggle("open"); };
   $("#scrim").onclick = closeDrawer;
@@ -1204,7 +1205,7 @@ function buildSidebar() {
   LIVE_COUNTS.forEach(r => { if (!PAGES[r]) pull(r).catch(() => {}); });
   $("#dock").innerHTML = [["#", ICON.today, "Today", v === "home"], ["#tasks", ICON.tasks, "Tasks", v === "tasks"], null, ["#study", ICON.study, "Study", v === "study"], ["#chat", ICON.chat, "Chat", v === "chat"]]
     .map(x => x ? `<a href="${x[0]}" class="${x[3] ? "on" : ""}" ${x[3] ? 'aria-current="page"' : ""}>${x[1]}${x[2]}</a>` : `<button type="button" id="dockAdd" aria-label="Add a note, task or link">${ICON.plus}</button>`).join("");
-  $("#dockAdd").onclick = () => capture(S.view === "tasks" ? "task" : "note");
+  $("#dockAdd").onclick = () => S.view === "work" ? addSpec() : capture(S.view === "tasks" ? "task" : "note");
   $("#sideNew").onclick = () => { closeDrawer(); newNote(); };
   $("#left a[href='#look']").onclick = e => { e.preventDefault(); closeDrawer(); showLook(); };
   if (!SIDE.wired) { SIDE.wired = true; document.addEventListener("toggle", e => {
@@ -1633,7 +1634,8 @@ function closeModal() { const m = $("#modal"); if (m.contains(document.activeEle
 
 function capture(kind = "note", opts = {}) {
   if (kind === "voice") return recordVoice();
-  const kinds = { note: "Note → inbox", link: "🔗 Link", task: "Task", memory: "Memory for AI", journal: "Journal entry", ...(S.info.voice ? { voice: "🎙 Voice" } : {}) };
+  if (kind === "work") return addSpec();      // its own form: only a name and the spec
+  const kinds = { note: "Note → inbox", link: "🔗 Link", task: "Task", memory: "Memory for AI", journal: "Journal entry", work: "💼 Work", ...(S.info.voice ? { voice: "🎙 Voice" } : {}) };
   modal(`<h3>Quick capture</h3>
     <div class="seg">${Object.entries(kinds).map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-k="${k}">${l}</button>`).join("")}</div>
     ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
