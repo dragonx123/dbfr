@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.41.1"
+VERSION = "0.41.2"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -2724,6 +2724,68 @@ def keep_alive(events, every: float | None = None):
             yield ev
     finally:
         stop.set()
+
+
+CHAT_JOB_WAIT = 300     # seconds an answer keeps going with nobody listening (a phone that lost its connection)
+CHAT_JOB_KEEP = 600     # seconds a finished answer can still be picked up
+_chat_jobs: dict[str, "ChatJob"] = {}
+_chat_jobs_lock = threading.Lock()
+
+
+class ChatJob:
+    """One answer being written, kept apart from the connection that asked for it. A phone that drops off
+    can come back and read on from the last event it got."""
+
+    def __init__(self, events):
+        self.events, self.over, self.stopped, self.seen = [], False, False, time.time()
+        self.more = threading.Condition()
+        threading.Thread(target=self._run, args=(events,), daemon=True).start()
+
+    def _add(self, ev: dict) -> None:
+        with self.more:
+            self.events.append({**ev, "n": len(self.events) + 1})
+            self.more.notify_all()
+
+    def _run(self, events) -> None:
+        try:
+            for ev in events:
+                self._add(ev)
+                if self.stopped or time.time() - self.seen > CHAT_JOB_WAIT:
+                    break
+        except Exception as e:
+            self._add({"type": "error", "message": str(e)})
+        finally:
+            events.close()
+            self._add({"type": "end"})
+            self.over, self.seen = True, time.time()
+
+    def read(self, start: int):
+        """The events after number `start`, and None whenever it's quiet for a while (see keep_alive)."""
+        while True:
+            self.seen = time.time()
+            with self.more:
+                if len(self.events) <= start:
+                    self.more.wait(KEEP_ALIVE_EVERY)
+                new = self.events[start:]
+            if not new:
+                yield None
+            for ev in new:
+                yield ev
+                start += 1
+                self.seen = time.time()
+                if ev["type"] == "end":
+                    return
+
+
+def chat_job(jid: str, start: int, make) -> ChatJob | None:
+    """The answer with this id. A new one is started with make(); None if it's gone (Brain restarted)."""
+    with _chat_jobs_lock:
+        for k in [k for k, j in _chat_jobs.items() if j.over and time.time() - j.seen > CHAT_JOB_KEEP]:
+            del _chat_jobs[k]
+        job = _chat_jobs.get(jid)
+        if not job and start == 0:
+            job = _chat_jobs[jid] = ChatJob(make())
+        return job
 
 
 # 🌪️ "any weather alerts?", "will there be tornadoes tonight?": small models don't reliably pick the tool,
@@ -7624,6 +7686,22 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 body = self._body()
             except (ValueError, json.JSONDecodeError):
                 return self._send(400, {"error": "bad JSON"})
+            try:
+                start = max(0, int(body.get("from") or 0))
+            except (TypeError, ValueError):
+                start = 0
+            msgs, want, web, teach = body.get("messages", []), body.get("backend", "auto"), bool(body.get("web")), bool(body.get("teach"))
+            more, cid, pins, work = bool(body.get("continue")), str(body.get("id") or ""), body.get("pins"), bool(body.get("work"))
+            team = body.get("team") and not more and not teach
+            make = lambda: (team_stream(msgs, want, web, cid, pins, work) if team else
+                            chat_stream(msgs, want, web, teach, more, cid, pins, work))
+            if body.get("job"):      # the web app: this answer survives a lost connection
+                job = chat_job(str(body["job"])[:64], start, make)
+                if not job:
+                    return self._send(410, {"error": "Brain restarted while it was answering. Ask again."})
+                events = job.read(start)
+            else:                    # other apps: hanging up stops the answer
+                events = keep_alive(make())
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self._security_headers()
@@ -7631,11 +7709,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             self._cors()
             self.end_headers()
             try:
-                msgs, want, web, teach = body.get("messages", []), body.get("backend", "auto"), bool(body.get("web")), bool(body.get("teach"))
-                more, cid, pins, work = bool(body.get("continue")), str(body.get("id") or ""), body.get("pins"), bool(body.get("work"))
-                team = body.get("team") and not more and not teach
-                for ev in keep_alive(team_stream(msgs, want, web, cid, pins, work) if team else
-                                     chat_stream(msgs, want, web, teach, more, cid, pins, work)):
+                for ev in events:
                     self.wfile.write(b": still working\n\n" if ev is None else f"data: {json.dumps(ev)}\n\n".encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
@@ -7646,6 +7720,17 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 except OSError:
                     pass
             self.close_connection = True
+
+        def _chat_stop(self):
+            if not self._authed():
+                return
+            try:
+                job = _chat_jobs.get(str(self._body().get("job")))
+            except (ValueError, json.JSONDecodeError, AttributeError):
+                return self._send(400, {"error": "bad JSON"})
+            if job:
+                job.stopped = True
+            self._send(200, {"ok": bool(job)})
 
         def _speak(self):
             if not self._authed():
@@ -7662,6 +7747,8 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             path = urlsplit(self.path).path
             if path == "/api/chat":
                 return self._chat()
+            if path == "/api/chat/stop":
+                return self._chat_stop()
             if path == "/api/speak":
                 return self._speak()
             if path.startswith("/api/"):

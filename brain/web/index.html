@@ -732,6 +732,17 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 .composer textarea { border-radius: 20px; padding: 12px 18px; min-height: 48px; border-color: transparent; transition: border-color .2s, box-shadow .3s; } .composer .btn { height: 48px !important; min-width: 48px; justify-content: center; border-radius: 14px; }
 .composer textarea:focus { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 14%, transparent); }
 .msg.user .bubble { border-radius: 20px 20px 6px 20px; padding: 11px 17px; }
+@media (max-width: 600px) {     /* the message gets its own line, the buttons sit under it */
+  .composer { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
+  .composer-inner { flex-wrap: wrap; gap: 4px; padding: 6px; border-radius: 28px; background: var(--panel-2); transition: box-shadow .3s; }
+  .composer-inner:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
+  .composer textarea { order: -1; flex: 1 0 100%; background: none; padding: 10px 12px 6px; min-height: 44px; } .composer textarea:focus { box-shadow: none; }
+  .composer .btn { height: 44px !important; min-width: 44px; padding: 0 10px; } .composer .btn:not(.primary):not(.on) { background: none; border-color: transparent; }
+  .composer #sendBtn { margin-left: auto; border-radius: 99px; }
+  .chat-status:has(.pill.up) .pill.down { display: none; }      /* the list next to it says which ones are off */
+  .chat-top .model-sel { flex: 1 1 88px; min-width: 88px !important; }
+}
+@media (max-width: 600px) { .study-more .btn { padding: 8px 6px; gap: 5px; font-size: 14px; min-width: 0 !important; } .study-more .btn svg { flex: none; } }
 .chat-empty { margin-top: 0; position: relative; padding-top: min(46vh, 380px); }
 .chat-empty .brain3d { height: min(48vh, 400px); }
 .chat-empty h2 { font-size: 34px; margin: 0 0 6px; } .chat-empty p { margin: 0 auto; max-width: 44ch; }
@@ -751,11 +762,9 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 .agent b { font-weight: 600; } .agent .sub { color: var(--muted); font-size: 14px; line-height: 1.400; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .agent .said { font-size: 15px; padding: 8px 0 6px; color: var(--muted); max-height: 320px; overflow-y: auto; }
 .modes { display: grid; gap: 8px; } .mode.btn { display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: center; text-align: left; padding: 14px; white-space: normal; height: auto; } .mode .mi { font-size: 22px; text-align: center; } .mode small { display: block; margin-top: 3px; color: var(--muted); font-size: 14px; line-height: 1.400; font-weight: 400; }
-.neurons { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 15px; } .neurons svg { width: 74px; height: 40px; overflow: visible; }
-.neurons path { fill: none; stroke: var(--border); stroke-width: 1.5; } .neurons .run { stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 7 100; animation: run 1.5s linear infinite; }
-.neurons circle { fill: var(--accent); transform-box: fill-box; transform-origin: center; animation: fire 1.5s ease-in-out infinite; }
-@keyframes run { from { stroke-dashoffset: 7; } to { stroke-dashoffset: -100; } }
-@keyframes fire { 0%, 100% { transform: scale(.7); opacity: .45; } 18% { transform: scale(1.35); opacity: 1; } }
+.thinking { display: flex; align-items: center; gap: 12px; min-height: 28px; color: var(--muted); font-size: 15px; } .thinking .secs { font-size: 13px; font-variant-numeric: tabular-nums; }
+.beads { display: inline-flex; gap: 6px; } .beads i { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--p1), var(--p2)); animation: bead 1.5s ease-in-out infinite; }
+@keyframes bead { 0%, 60%, 100% { transform: none; opacity: .4; } 25% { transform: translateY(-6px) scale(1.15); opacity: 1; } } @keyframes glow { 0%, 60%, 100% { opacity: .25; } 25% { opacity: 1; } }
 
 /* study and work: how much of it is in memory */
 .gauge-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 28px; align-items: center; margin-bottom: 14px; } .gauge-head .study-line { margin: 6px 0 0; font-size: 16px; }
@@ -790,7 +799,8 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
   .btn:not(.small), .note-bar select, .chat-status select, .hero-form, .ask button { min-height: 44px !important; min-width: 44px !important; justify-content: center; }
   .btn.small { position: relative; } .btn.small::after { content: ""; position: absolute; inset: -10px -6px; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .beads i { animation: glow 1.5s ease-in-out infinite !important; } }   /* fades in place: without it, "busy" would look like "stuck" */
 </style>
 <script>
 /* Appearance, applied before the page draws: theme (system / light / dark / black) and accent colour. */
@@ -1079,7 +1089,7 @@ function shell() {
   <div class="scrim" id="scrim"></div>
   <div class="modal-bg" id="modal"></div>`;
   $("#searchForm").onsubmit = e => { e.preventDefault(); const v = $("#searchBox").value.trim(); if (v) go("#search=" + encodeURIComponent(v)); };
-  $("#captureBtn").onclick = () => capture();
+  $("#captureBtn").onclick = () => S.view === "work" ? addSpec() : capture();
   $("#newBtn").onclick = () => newNote();
   $("#menuBtn").onclick = () => { $("#left").classList.toggle("open"); $("#scrim").classList.toggle("open"); };
   $("#scrim").onclick = closeDrawer;
@@ -1195,7 +1205,7 @@ function buildSidebar() {
   LIVE_COUNTS.forEach(r => { if (!PAGES[r]) pull(r).catch(() => {}); });
   $("#dock").innerHTML = [["#", ICON.today, "Today", v === "home"], ["#tasks", ICON.tasks, "Tasks", v === "tasks"], null, ["#study", ICON.study, "Study", v === "study"], ["#chat", ICON.chat, "Chat", v === "chat"]]
     .map(x => x ? `<a href="${x[0]}" class="${x[3] ? "on" : ""}" ${x[3] ? 'aria-current="page"' : ""}>${x[1]}${x[2]}</a>` : `<button type="button" id="dockAdd" aria-label="Add a note, task or link">${ICON.plus}</button>`).join("");
-  $("#dockAdd").onclick = () => capture(S.view === "tasks" ? "task" : "note");
+  $("#dockAdd").onclick = () => S.view === "work" ? addSpec() : capture(S.view === "tasks" ? "task" : "note");
   $("#sideNew").onclick = () => { closeDrawer(); newNote(); };
   $("#left a[href='#look']").onclick = e => { e.preventDefault(); closeDrawer(); showLook(); };
   if (!SIDE.wired) { SIDE.wired = true; document.addEventListener("toggle", e => {
@@ -1624,7 +1634,8 @@ function closeModal() { const m = $("#modal"); if (m.contains(document.activeEle
 
 function capture(kind = "note", opts = {}) {
   if (kind === "voice") return recordVoice();
-  const kinds = { note: "Note → inbox", link: "🔗 Link", task: "Task", memory: "Memory for AI", journal: "Journal entry", ...(S.info.voice ? { voice: "🎙 Voice" } : {}) };
+  if (kind === "work") return addSpec();      // its own form: only a name and the spec
+  const kinds = { note: "Note → inbox", link: "🔗 Link", task: "Task", memory: "Memory for AI", journal: "Journal entry", work: "💼 Work", ...(S.info.voice ? { voice: "🎙 Voice" } : {}) };
   modal(`<h3>Quick capture</h3>
     <div class="seg">${Object.entries(kinds).map(([k, l]) => `<button class="btn ${k === kind ? "active" : ""}" data-k="${k}">${l}</button>`).join("")}</div>
     ${kind === "note" ? `<input class="field" id="capTitle" placeholder="Title (optional)">` : ""}
@@ -4645,7 +4656,14 @@ async function liveLoop() {
   }
 }
 
-const NEURONS = `<div class="neurons" role="status"><svg viewBox="0 0 74 40" aria-hidden="true">${["M6 22 24 8", "M24 8 40 26", "M40 26 56 10", "M56 10 69 27", "M6 22 40 26"].map((d, i) => `<path d="${d}"/><path class="run" d="${d}" style="animation-delay:${i * .28}s"/>`).join("")}${[[6, 22], [24, 8], [40, 26], [56, 10], [69, 27]].map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="3.6" style="animation-delay:${i * .28}s"/>`).join("")}</svg>Thinking</div>`;
+// Dots that keep their rhythm when the message is drawn again, and a clock, so you can see it's still busy.
+const THINK_BEAT = 1500;
+function thinking(m) {
+  const ms = Date.now() - (m.began || Date.now());
+  return `<div class="thinking" role="status"><span class="beads" aria-hidden="true">${[0, 1, 2].map(i => `<i style="animation-delay:${i * 180 - ms % THINK_BEAT - THINK_BEAT}ms"></i>`).join("")}</span>${m.lost ? "Reconnecting" : "Thinking"}<span class="secs" data-began="${m.began || ""}" aria-hidden="true">${secsText(ms)}</span></div>`;
+}
+const secsText = ms => ms < 3000 ? "" : ms < 60000 ? Math.floor(ms / 1000) + " s" : Math.floor(ms / 60000) + " min " + Math.floor(ms / 1000) % 60 + " s";
+setInterval(() => document.querySelectorAll(".secs").forEach(e => { if (+e.dataset.began) e.textContent = secsText(Date.now() - e.dataset.began); }), 1000);
 function renderMsg(m, live, i) {
   if (m.role === "user") return `<div class="msg user"><div class="bubble">${m.images?.length ? `<div class="pics">${m.images.map(u => `<img src="${u}" alt="">`).join("")}</div>` : m.picCount ? `<div class="pics">🖼 ${m.picCount} picture${m.picCount > 1 ? "s" : ""}</div>` : ""}${esc(m.content)}</div>${!CHAT.busy && i === CHAT.messages.length - 2 ? `<div class="msg-acts"><button data-act="edit" title="Edit this message and ask again">✏️ Edit</button></div>` : ""}</div>`;
   const { think, answer } = splitThink(m.content || "");
@@ -4654,7 +4672,7 @@ function renderMsg(m, live, i) {
     ${m.via ? `<div class="via">${esc(m.via)}</div>` : ""}
     ${teamBox(m)}${(m.tools || []).map(t => `<div class="toolline">${t}</div>`).join("")}
     ${th ? `<details class="think"><summary>Thinking…</summary><div>${esc(th)}</div></details>` : ""}
-    ${live && !answer ? (m.team?.length ? "" : NEURONS) : `<div class="md ${live ? "cursor" : ""}">${md(answer)}</div>`}
+    ${live && !answer ? (m.team?.length && !m.lost ? "" : thinking(m)) : `<div class="md ${live ? "cursor" : ""}">${md(answer)}</div>${live && m.lost ? thinking(m) : ""}`}
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ""}
     ${m.sources?.length ? `<div class="srcs">${m.sources.map(s => `<a href="${noteHref(s.path)}" title="${esc(s.path)}">📄 ${esc(s.title)}</a>`).join("")}</div>` : ""}
     ${S.info?.speak && !live && answer ? `<button class="speak${SPEAK.i === i ? " on" : ""}" data-i="${i}" title="${SPEAK.i === i ? "Stop reading" : "Read aloud"}">${SPEAK.i === i ? "⏹ Stop" : "🔊"}</button>` : ""}
@@ -4926,8 +4944,12 @@ async function askAI(more) {
   if (more) {   // the last word may be half a word: drop it, the AI writes it again
     more.content = more.content.replace(/(\s)\S{1,40}$/, "$1"); more.cut = false; more.error = ""; lead = true;
   } else { ai = { role: "assistant", content: "", think: "", tools: [], did: [], sources: [] }; CHAT.messages.push(ai); }
+  ai.began = Date.now(); ai.lost = false;
   CHAT.busy = true; updateSendBtn(); renderMsgs();
-  CHAT.abort = new AbortController();
+  const stop = CHAT.abort = new AbortController();
+  // Brain keeps writing if this connection drops. Every event has a number, so we can ask for the rest.
+  const job = [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, "0")).join("");
+  let got = 0, over = false, tries = 0, lostAt = 0;
   let pending = false;
   let whole = false;        // does the message itself change, or only what the team is doing?
   const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; if (whole || !ai.team || !paintTeam(ai)) renderMsgs(); whole = false; }); } };
@@ -4938,20 +4960,30 @@ async function askAI(more) {
     // only the newest message carries its pictures; older turns are text
     const sent = more ? CHAT.messages.slice() : CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const r = await fetch("api/chat", { method: "POST", headers, body: JSON.stringify({ messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, team: CHAT.team && !more, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work }), signal: CHAT.abort.signal });
+    const ask = JSON.stringify({ job, messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, team: CHAT.team && !more, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work });
+    while (!over) {
+    const link = new AbortController(), cut = () => link.abort(); let quiet;
+    const alive = () => { clearTimeout(quiet); quiet = setTimeout(cut, 30000); };    // Brain says something every 10 s, so this link is dead
+    stop.signal.addEventListener("abort", cut);
+    try {
+    alive();
+    const r = await fetch("api/chat", { method: "POST", headers, body: got ? JSON.stringify({ job, from: got }) : ask, signal: link.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
-    if (!r.ok || !r.body) throw new Error("Server error " + r.status);
+    if (!r.ok || !r.body) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || "Server error " + r.status), { final: true });
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = "";
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      alive(); tries = 0; if (ai.lost) { ai.lost = false; whole = true; paint(); }
       buf += dec.decode(value, { stream: true });
       let i;
       while ((i = buf.indexOf("\n\n")) >= 0) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
         if (!line.startsWith("data:")) continue;
         let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+        if (ev.n) got = ev.n;
+        if (ev.type === "end") { over = true; continue; }
         if (!["agent", "agent_text", "plan"].includes(ev.type) && !ev.agent) whole = true;
         if (ev.type === "agent") Object.assign(member(ev), { state: ev.state, note: ev.note || "", doing: "" });
         else if (ev.type === "agent_text") member(ev).text += ev.text;
@@ -4983,11 +5015,27 @@ async function askAI(more) {
         paint();
       }
     }
+    if (!over) throw new Error("the answer was cut off");
+    } catch (e) {
+      if (stop.signal.aborted || e.final) throw e;
+      if (!tries++) lostAt = Date.now();
+      if (tries > 10 && Date.now() - lostAt > 120000) throw e;
+      ai.lost = true; whole = true; paint();
+      await new Promise(go => {       // a moment later, or as soon as the phone is back
+        const t = setTimeout(next, Math.min(8000, 500 * 2 ** (tries - 1))), back = () => { if (!document.hidden) next(); };
+        function next() { clearTimeout(t); removeEventListener("online", next); document.removeEventListener("visibilitychange", back); stop.signal.removeEventListener("abort", next); go(); }
+        addEventListener("online", next); document.addEventListener("visibilitychange", back); stop.signal.addEventListener("abort", next);
+      });
+      if (stop.signal.aborted) throw e;
+    } finally { clearTimeout(quiet); stop.signal.removeEventListener("abort", cut); }
+    }
   } catch (e) {
-    if (e.name === "AbortError") ai.error = ai.content ? "" : "Stopped.";
-    else ai.error = "Connection problem: " + e.message;
+    if (stop.signal.aborted) {
+      ai.error = ai.content ? "" : "Stopped.";
+      api("POST", "chat/stop", { job }).catch(() => {});
+    } else ai.error = e.final ? e.message : "Lost the connection to your Brain. Check Wi-Fi, mobile data and Tailscale, then try again.";
   } finally {
-    CHAT.busy = false; CHAT.abort = null;
+    CHAT.busy = false; CHAT.abort = null; delete ai.began; delete ai.lost;
     for (const a of ai.team || []) if (a.state === "working" || a.state === "waiting") Object.assign(a, { state: "failed", note: "Stopped" });
     if (!ai.content && !ai.error) ai.error = "No answer came back.";
     saveChatLocal(); updateSendBtn(); renderMsgs(); refreshChatStatus();  // shows Wake PC if it fell back
