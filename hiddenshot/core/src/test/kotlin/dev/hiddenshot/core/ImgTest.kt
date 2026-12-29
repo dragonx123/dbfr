@@ -1,0 +1,48 @@
+package dev.hiddenshot.core
+
+import java.nio.ByteBuffer
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ImgTest {
+    private fun tiny(vararg v: Int, w: Int, h: Int) =
+        Img(w, h, FloatArray(v.size) { v[it].toFloat() }, FloatArray(v.size), FloatArray(v.size))
+
+    @Test fun `a quarter turn clockwise puts the left column on top`() {
+        val t = tiny(1, 2, 3, 4, 5, 6, w = 3, h = 2).turned(1)
+        assertEquals(2, t.w)
+        assertEquals(listOf(4f, 1f, 5f, 2f, 6f, 3f), t.y.toList())
+    }
+
+    @Test fun `turning the picture and the box keeps the same spot inside`() {
+        val img = Pictures.ball(0.2f, 0.7f, 0.05f)
+        val box = Box(0.1f, 0.62f, 0.3f, 0.78f)
+        for (q in 0..3) {
+            val t = img.turned(q); val b = box.turned(q)
+            val red = t.cr[(b.cy * t.h).toInt() * t.w + (b.cx * t.w).toInt()]
+            assertEquals("turned $q", true, red > 50)
+            val back = b.turned(-q)
+            assertEquals(box.l, back.l, 1e-5f); assertEquals(box.b, back.b, 1e-5f)
+        }
+    }
+
+    @Test fun `camera frames with padded rows and mixed colour planes are read correctly`() {
+        // 4x2 picture, rows padded to 6 bytes, colour as VUVU.
+        val y = ByteBuffer.wrap(byteArrayOf(10, 10, 100, 100, 0, 0, 10, 10, 100, 100, 0, 0))
+        val vu = byteArrayOf(-28, 100, -128, -128, 0, 0)
+        val v = ByteBuffer.wrap(vu)
+        val u = ByteBuffer.wrap(vu, 1, 5).slice()
+        val img = Img.fromYuv(y, 6, u, v, 6, 2, 4, 2, 0)
+        assertEquals(listOf(10f, 100f), img.y.toList())
+        assertEquals(listOf(100f, 0f), img.cr.toList())
+        assertEquals(listOf(-28f, 0f), img.cb.toList())
+        assertEquals(1, Img.fromYuv(y, 6, u, v, 6, 2, 4, 2, 1).w)
+    }
+
+    @Test fun `colours survive the trip there and back`() {
+        val px = intArrayOf(0xff3366cc.toInt(), 0xffee8811.toInt())
+        val back = Img.fromArgb(px, 2, 1).toArgb()
+        for (i in px.indices) for (s in listOf(0, 8, 16))
+            assertEquals((px[i] shr s and 255).toFloat(), (back[i] shr s and 255).toFloat(), 2f)
+    }
+}
