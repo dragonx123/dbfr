@@ -13,6 +13,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import dev.hiddenshot.core.Box
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
@@ -31,6 +32,23 @@ class FrameView(context: Context) : View(context) {
     private var slide = 1f
     private var mover: ValueAnimator? = null
     private var holding = true
+    private var breath = 0f
+    private var breathing: ValueAnimator? = null
+    /** While looking for a shot: four corners that slowly go in and out. */
+    var searching = false
+        set(v) {
+            if (field == v) return
+            field = v
+            breathing?.cancel()
+            breathing = if (!v) null else ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 1100
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                addUpdateListener { breath = it.animatedValue as Float; invalidate() }
+                start()
+            }
+            invalidate()
+        }
     private val area = RectF()
     private val r = RectF()
     private val shade = Paint().apply { color = 0x99000000.toInt() }
@@ -51,14 +69,16 @@ class FrameView(context: Context) : View(context) {
             from = box?.let { mix(from ?: it, it, slide) } ?: Box(-0.1f, -0.1f, 1.1f, 1.1f)
             slide = 0f
             mover = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 280
+                duration = 700
                 interpolator = DecelerateInterpolator(1.8f)
                 addUpdateListener { slide = it.animatedValue as Float; invalidate() }
                 start()
             }
         }
         if (to == null) { mover?.cancel(); from = null; slide = 1f }
-        box = to
+        val was = box
+        // A tremble of a pixel or two is evened out. A real move is followed at once.
+        box = if (glide || to == null || was == null) to else mix(was, to, ((abs(to.cx - was.cx) + abs(to.cy - was.cy) + abs(to.w - was.w)) / 0.02f).coerceIn(0.25f, 1f))
         holding = hold
         invalidate()
     }
@@ -80,6 +100,12 @@ class FrameView(context: Context) : View(context) {
             area.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
             c.drawBitmap(it, null, area, smooth)
         }
+        if (searching && photo == null && box == null) {
+            val m = 0.1f + 0.08f * breath
+            r.set(area.width() * m, area.height() * m, area.width() * (1 - m), area.height() * (1 - m))
+            line.color = Color.WHITE
+            corners(c, 0.7f)
+        }
         val target = box ?: return
         val b = if (slide < 1f) mix(from ?: target, target, slide) else target
         r.set(area.left + b.l * area.width(), area.top + b.t * area.height(), area.left + b.r * area.width(), area.top + b.b * area.height())
@@ -95,7 +121,14 @@ class FrameView(context: Context) : View(context) {
         line.strokeWidth = 1f * d
         line.alpha = 130
         c.drawRect(r, line)
-        line.alpha = 255
+        corners(c, 1f)
+        if (photo == null) guide(c)
+        c.restore()
+    }
+
+    /** The corners of [r], in the colour of [line]. */
+    private fun corners(c: Canvas, strength: Float) {
+        line.alpha = (255 * strength).toInt()
         line.strokeWidth = 3.5f * d
         val arm = min(26 * d, min(r.width(), r.height()) / 3)
         path.rewind()
@@ -103,8 +136,7 @@ class FrameView(context: Context) : View(context) {
             path.moveTo(x, y + sy * arm); path.lineTo(x, y); path.lineTo(x + sx * arm, y)
         }
         c.drawPath(path, line)
-        if (photo == null) guide(c)
-        c.restore()
+        line.alpha = 255
     }
 
     /** Which way to move: a dot in the middle of the screen, joined to the middle of the frame. */

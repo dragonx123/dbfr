@@ -23,11 +23,14 @@ enum class Kind(val title: String, val why: String) {
 }
 
 /** One hidden shot: where it is in the picture, and why it works. */
-data class Idea(val kind: Kind, val box: Box, val score: Float)
+data class Idea(val kind: Kind, val box: Box, val score: Float, val what: String? = null) {
+    /** Like "Close-up: plant". */
+    val title get() = if (what == null) kind.title else "${kind.title}: $what"
+}
 
 /**
- * Finds good smaller pictures inside a picture. No network and no trained model: it measures what stands
- * out (contrast in light and colour), then tries many crops around it and scores each one's composition.
+ * Finds good smaller pictures inside a picture, without a network. It measures what stands out (contrast in light
+ * and colour), takes in what the app recognised there, then tries many crops and scores each one's composition.
  */
 object Finder {
     private const val SIDE = 160
@@ -59,10 +62,12 @@ object Finder {
     private const val CHANCE = 1.5f
 
     /** The best ideas, best first, all clearly different from each other. Empty when nothing stands out. */
-    fun find(img: Img, faces: List<Box> = emptyList(), avoid: List<Box> = emptyList(), limit: Int = 8): List<Idea> {
+    fun find(img: Img, faces: List<Box> = emptyList(), avoid: List<Box> = emptyList(), limit: Int = 8, seen: List<Seen> = emptyList()): List<Idea> {
         val k = min(1f, SIDE.toFloat() / max(img.w, img.h))
         val small = img.shrunk(max(8, (img.w * k).toInt()), max(8, (img.h * k).toInt()))
         val scene = Scene(small, faces, if (img.w > small.w * 1.5f) img else small)
+        val known = Known(seen, faces)
+        val heads = faces + known.heads
         val all = ArrayList<Idea>()
         val sky = if (scene.flat) null else Woods.skyline(scene)?.takeIf { Woods.outside(scene, it) }
         val whole = (sky?.let { Woods.standing(scene, it) } ?: emptyList()) + (if (scene.flat) emptyList() else blooms(scene))
@@ -72,7 +77,10 @@ object Finder {
         val dishes = plates.map { it.box(scene).clipped() to it.fit }.map { (b, fit) ->
             Subject((b.l * scene.w).toInt(), (b.t * scene.h).toInt(), (b.r * scene.w).toInt(), (b.b * scene.h).toInt(), b.cx * scene.w, b.cy * scene.h, min(1f, 0.5f + 0.7f * fit), false, true)
         }
-        (subjects(scene, faces) + whole + objects + company(scene, faces) + dishes).forEach { crops(scene, it, all) }
+        val named = if (scene.flat) emptyList() else known.subjects().map { (b, worth) ->
+            Subject((b.l * scene.w).toInt(), (b.t * scene.h).toInt(), (b.r * scene.w).toInt(), (b.b * scene.h).toInt(), b.cx * scene.w, b.cy * scene.h, min(1f, 0.5f + 0.5f * worth), false, true)
+        }
+        (subjects(scene, heads) + whole + objects + company(scene, heads) + dishes + named).forEach { crops(scene, it, all) }
         val solid = things.map { Box(it.x0.toFloat() / scene.w, it.y0.toFloat() / scene.h, it.x1.toFloat() / scene.w, it.y1.toFloat() / scene.h) to it.score }
         if (!scene.flat) {
             Woods.uprights(scene, all)
@@ -96,13 +104,13 @@ object Finder {
         fun low(b: Box) = if (open == null) 0f else
             OUT * (1f - open.mean((b.l * scene.w).toInt(), (b.t * scene.h).toInt(), (b.r * scene.w).toInt(), (b.b * scene.h).toInt()) / 0.08f).coerceIn(0f, 1f)
         fun fit(b: Box) = scenic * (layers.mix(b) / max(0.1f, layers.all) - 0.85f).coerceIn(-0.6f, 0.15f) - low(b) -
-            SLICE * edgeCut(scene, b.l * scene.w, b.t * scene.h, b.w * scene.w, b.h * scene.h) + objects(solid, b) - EDGE * gaps.cut(b) - people(faces, b) + WIDE * crowd * min(1f, b.area / 0.4f) -
+            SLICE * edgeCut(scene, b.l * scene.w, b.t * scene.h, b.w * scene.w, b.h * scene.h) + objects(solid, b) - EDGE * gaps.cut(b) - people(heads, b) + known.fit(b) + WIDE * crowd * min(1f, b.area / 0.4f) -
             (if (sky == null) BLUR * scene.blur(b) else 0f)
         val (close, others) = fair.partition { it.kind == Kind.DETAIL }
         val main = settled(others.map { it.copy(score = it.score + fit(it.box) - if (it.kind == Kind.UPRIGHTS) WIDE * crowd else 0f) }, ::fit)
         // A detail cuts through things on purpose. It's a nice second idea, after one that shows the whole.
         val top = (main.maxOfOrNull { it.score } ?: 1f) - 0.03f
-        return pick(main + close.map { it.copy(score = min(top, it.score - people(faces, it.box))) }, avoid, limit)
+        return pick(main + close.map { it.copy(score = min(top, it.score - people(heads, it.box))) }, avoid, limit).map { it.copy(what = known.subject(it.box)) }
     }
 
     /** Cutting a flower or a free-standing tree in half is worst, and leaving it out is a bit of a waste. */

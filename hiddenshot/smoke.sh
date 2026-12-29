@@ -39,22 +39,29 @@ sees "Find a shot" || fail "no Find a shot button"
 tap "Take a photo"; sleep 5; shot whole; alive whole
 [ "$(saved)" = 1 ] || fail "the whole photo wasn't saved"
 
-tap "Find a shot"; sleep 5; shot found; alive found
+tap "Find a shot"; sleep 1; shot looking; sleep 9; shot found; alive found
 sees "Another idea" || fail "no shot found in the emulator's room"
 # The camera isn't moving, so no frame may move away either. An idea is often the television, which plays a
-# scrolling checkerboard: that tugs the frame by up to 2% (30 pixels), but once made it slip right off.
+# scrolling checkerboard. It used to tug the frame along.
 for idea in one two three; do
-  tap "Another idea"; sleep 3; shot "another-$idea"; a=$(corners); alive another
+  # It may take a new careful look first.
+  tap "Another idea"; sleep 7; shot "another-$idea"; a=$(corners); alive another
   sleep 10; shot "still-there-$idea"; b=$(corners)
   echo "Frame $idea: $a, 10 seconds later $b"
   [ -n "$a" ] && [ -n "$b" ] || fail "can't see the frame"
   set -- $a $b
-  for d in $(($1 - $5)) $(($2 - $6)) $(($3 - $7)) $(($4 - $8)); do [ "${d#-}" -le 40 ] || fail "the frame slipped"; done
+  for d in $(($1 - $5)) $(($2 - $6)) $(($3 - $7)) $(($4 - $8)); do [ "${d#-}" -le 12 ] || fail "the frame slipped"; done
 done
+adb logcat -d -s HiddenShot | grep "Things:" || fail "the recognition model didn't run"
 tap "Golden Hour"; sleep 1; shot recipe; alive recipe
 tap "Take what"; sleep 5; shot taken; alive taken
 [ "$(saved)" = 2 ] || fail "the framed photo wasn't saved"
 tap "Clear"; sleep 1
+
+# Opening a photo in the middle of a search must not leave the search button stuck.
+tap "Find a shot"; tap "Photos"; sleep 5; tap "(Photo taken|HiddenShot_|Media taken)"; sleep 6
+tap "Back"; sleep 4
+screen | grep -E 'text="Find a shot"' | grep -q 'enabled="true"' || fail "Find a shot is stuck"
 
 # Leaving and coming back must bring the live picture back.
 adb shell input keyevent HOME; sleep 2
@@ -77,9 +84,10 @@ if [ -f crowd.jpg ]; then
   sleep 3
   adb shell content query --uri content://media/external/images/media --projection _display_name:date_modified | tail -5
   tap "Photos"; sleep 5; shot crowd-picker
-  tap "(Photo taken|crowd|Media taken)"; sleep 7; shot crowd; alive crowd
+  tap "(Photo taken|crowd|Media taken)"; sleep 14; shot crowd; alive crowd
   seen=$(adb logcat -d -s HiddenShot | sed -n 's/.*Faces: \([0-9]*\).*/\1/p' | tail -1); echo "Faces seen: ${seen:-none}, of 4"
-  adb logcat -d -s HiddenShot | tail -1
+  adb logcat -d -s HiddenShot | grep -v beginning | cut -c1-200
+  adb logcat -d -s HiddenShot | grep "Things:" | tail -1 | grep -q person || fail "the people weren't recognised"
   [ "${seen:-0}" -ge 3 ] && [ "$seen" -le 4 ] || fail "the faces weren't found"
 fi
 

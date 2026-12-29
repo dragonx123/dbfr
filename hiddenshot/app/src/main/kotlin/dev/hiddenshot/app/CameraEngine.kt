@@ -21,6 +21,7 @@ import android.util.Size
 import android.view.Surface
 import dev.hiddenshot.core.Img
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * The back camera: a live picture for the screen, a small copy of every frame for analysis, and full-size
@@ -157,11 +158,16 @@ class CameraEngine(context: Context, private val listener: Listener) {
     private var grey = ByteArray(0)
     private var greyWidth = 1
 
-    /** The last frame at full size, in grey and turned like the small ones. Camera thread only. */
-    fun sharp(): Img? {
-        if (grey.isEmpty()) return null
+    /** The last frame at full size, turned like the [small] one that came with it. Camera thread only. */
+    fun sharp(small: Img): Img {
+        if (grey.isEmpty()) return small
         val none = FloatArray(grey.size)
-        return Img(greyWidth, grey.size / greyWidth, FloatArray(grey.size) { (grey[it].toInt() and 255).toFloat() }, none, none).turned(turn / 90)
+        val big = Img(greyWidth, grey.size / greyWidth, FloatArray(grey.size) { (grey[it].toInt() and 255).toFloat() }, none, none).turned(turn / 90)
+        // The camera only gives colour at half size.
+        fun colour(from: FloatArray) = FloatArray(big.w * big.h) {
+            from[min(it / big.w / 2, small.h - 1) * small.w + min(it % big.w / 2, small.w - 1)]
+        }
+        return Img(big.w, big.h, big.y, colour(small.cb), colour(small.cr))
     }
 
     private fun onSmallFrame(reader: ImageReader) {

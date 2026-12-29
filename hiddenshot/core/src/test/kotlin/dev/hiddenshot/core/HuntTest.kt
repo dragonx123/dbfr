@@ -9,6 +9,17 @@ import org.junit.Test
 class HuntTest {
     private val world = Pictures.World(2)
 
+    /** A whole search in front of a view that doesn't move. */
+    private fun Hunt.find(img: Img, turn: Int): Aim? {
+        look()
+        var time = 0L
+        while (watch(img, time) != Steady.Step.DONE) time += 33_000_000L
+        val q = question(turn)!!
+        return answer(q, q.ideas())
+    }
+
+    private fun Hunt.another(img: Img, turn: Int) = next() ?: find(img, turn)
+
     @Test fun `find, follow, then cut the same place out of the photo`() {
         val hunt = Hunt()
         val first = hunt.find(world.view(450f, 450f), 0)!!.box
@@ -50,6 +61,53 @@ class HuntTest {
             val b = Hunt().find(img, turn)!!.box
             assertTrue("turn $turn: $b", b.l < 0.24f && b.r > 0.36f && b.t < 0.55f && b.b > 0.65f)
         }
+    }
+
+    @Test fun `the frame lands on the shot, even when the phone moves while it's being worked out`() {
+        val hunt = Hunt()
+        val img = world.view(450f, 450f)
+        hunt.look()
+        var time = 0L
+        while (hunt.watch(img, time) != Steady.Step.DONE) time += 33_000_000L
+        val q = hunt.question(0)!!
+        for (i in 1..20) hunt.watch(world.view(450f + 2 * i, 450f - i), time + i * 33_000_000L)
+        val ideas = q.ideas()
+        val got = hunt.answer(q, ideas)!!
+        assertTrue(got.holding)
+        val want = world.seen(ideas[0].box, 450f, 450f, 490f, 430f, 1f)
+        assertTrue("want $want, got ${got.box}", want.iou(got.box) > 0.95f)
+    }
+
+    @Test fun `a search that was stopped puts no frame on the screen`() {
+        val hunt = Hunt()
+        val img = world.view(450f, 450f)
+        hunt.look()
+        var time = 0L
+        while (hunt.watch(img, time) != Steady.Step.DONE) time += 33_000_000L
+        val q = hunt.question(0)!!
+        hunt.stop()
+        assertTrue(!hunt.expects(q))
+        assertNull(hunt.answer(q, q.ideas()))
+    }
+
+    @Test fun `it waits for the phone to be still, and keeps a sharp picture`() {
+        val sharp = world.view(450f, 450f)
+        val shaken = Img(sharp.w, sharp.h, FloatArray(sharp.w * sharp.h) { i ->
+            (-5..5).map { sharp.y[i / sharp.w * sharp.w + (i % sharp.w + it).coerceIn(0, sharp.w - 1)] }.average().toFloat()
+        }, sharp.cb, sharp.cr)
+        val s = Steady()
+        val steps = ArrayList<Steady.Step>()
+        for (i in 0 until 90) {
+            val step = s.add(if (i < 10) shaken else sharp, i * 33_000_000L)
+            steps += step
+            if (step == Steady.Step.DONE) break
+        }
+        assertTrue("$steps", steps.lastIndexOf(Steady.Step.BEST) in 10..12)
+        assertTrue("about a second, not ${steps.size} pictures", steps.size in 30..45)
+        // It never waits for ever: a view that keeps moving a little is taken as it is.
+        val shaky = Steady()
+        val end = (0 until 200).first { shaky.add(world.view(450f + 6 * (it % 2), 450f), it * 33_000_000L) == Steady.Step.DONE }
+        assertTrue("$end", end < 90)
     }
 
     @Test fun `a blank wall finds nothing`() {

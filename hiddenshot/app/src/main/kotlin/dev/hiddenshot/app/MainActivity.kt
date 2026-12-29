@@ -42,6 +42,8 @@ import dev.hiddenshot.core.Idea
 import dev.hiddenshot.core.Img
 import dev.hiddenshot.core.Lut
 import dev.hiddenshot.core.Recipe
+import dev.hiddenshot.core.Spotter
+import dev.hiddenshot.core.Steady
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.min
@@ -62,6 +64,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
     private lateinit var shutter: Shutter
     private lateinit var allow: LinearLayout
     private lateinit var tilt: OrientationEventListener
+    private val eyes by lazy { Eyes(applicationContext) }
 
     private var recipe = Recipe.ALL[0]
     private var texture: SurfaceTexture? = null
@@ -74,7 +77,9 @@ class MainActivity : Activity(), CameraEngine.Listener {
     private var note: Runnable? = null
 
     // Camera thread only.
-    private val hunt = Hunt { Stills.faces(camera.sharp()?.turned(held) ?: it) }
+    private val hunt = Hunt()
+    /** The best picture of the search so far, at full size. */
+    private var closer: Img? = null
     private var latest: Img? = null
     private var stripAt = 0L
     private var pending: Shot? = null
@@ -82,6 +87,8 @@ class MainActivity : Activity(), CameraEngine.Listener {
 
     // The live frame, as the screen last knew it.
     private var aim: Aim? = null
+    /** A search is going on. */
+    private var looking = false
 
     /** A photo from the phone, open for finding shots in. */
     private class Opened(val uri: Uri, val plain: Bitmap, val small: Img, val taken: Long) {
@@ -102,6 +109,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         camera = CameraEngine(this, this)
+        eyes.wake()
         recipe = Recipe.ALL.firstOrNull { it.id == getPreferences(MODE_PRIVATE).getString("recipe", null) } ?: recipe
 
         live = LiveView(this).apply { onTexture = { texture = it; openCamera() } }
@@ -245,13 +253,13 @@ class MainActivity : Activity(), CameraEngine.Listener {
         shutter.contentDescription = when { o != null -> "Save"; framed -> "Take what's in the frame"; else -> "Take a photo" }
         shutter.isEnabled = !busy && (o != null || hasCamera())
         shutter.invalidate()
-        rightButton.isEnabled = o != null || hasCamera()
+        rightButton.isEnabled = o != null || hasCamera() && !looking
         rightButton.alpha = if (rightButton.isEnabled) 1f else 0.4f
-        if (note != null) return
+        if (note != null || looking && o == null) return
         val idea = if (o != null) o.idea else a?.idea
         when {
             idea != null -> {
-                say(idea.kind.title, if (o != null) idea.kind.why
+                say(idea.title, if (o != null) idea.kind.why
                 else Guide.say(a!!.box.turned(held), a.holding))
             }
             o != null -> say("Your photo", "Pick a recipe, or let the app look for a shot in it.")
@@ -305,22 +313,57 @@ class MainActivity : Activity(), CameraEngine.Listener {
         val o = opened
         if (o != null) return nextInPhoto(o)
         val again = aim != null
+        if (looking) return
         clearNote()
-        say("Looking for a shot", "Hold still for a moment.")
         camera.handler.post {
-            val img = latest ?: return@post
-            val found = if (again) hunt.another(img, held) else hunt.find(img, held)
+            val ready = if (again) hunt.next() else null
+            if (ready != null) return@post found(ready)
+            hunt.look()
             ui.post {
                 if (opened != null) return@post
-                clearNote()
-                aim = found
-                frame.show(found?.box, found?.holding ?: true, true)
-                live.box = found?.box ?: Box.FULL
-                if (found == null) tell("Nothing stands out here", "Try another angle, or get closer to something.")
-                else rightButton.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                looking = true
+                frame.searching = true
+                say("Looking around", "Hold still while I take a careful look.")
                 refresh()
             }
         }
+    }
+
+    /** Camera thread. Waits for a steady, sharp picture, then works out the ideas while the camera goes on. */
+    private fun search(img: Img, time: Long) {
+        when (hunt.watch(img, time)) {
+            Steady.Step.BEST -> closer = camera.sharp(img)
+            Steady.Step.DONE -> {
+                val turn = held
+                val q = hunt.question(turn) ?: return
+                val big = closer?.turned(turn) ?: q.img
+                closer = null
+                ui.post { if (looking) say("Choosing the frame", "Checking what's in the view.") }
+                thinking.execute {
+                    val ideas = try { val look = eyes.see(big); q.ideas(Stills.faces(big), look.things(3)) } catch (e: Throwable) { Log.w("HiddenShot", "search", e); emptyList() }
+                    camera.handler.post { if (hunt.expects(q)) found(hunt.answer(q, ideas)) }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    /** Camera thread. */
+    private fun found(it: Aim?) = ui.post {
+        stopLooking()
+        if (opened != null) return@post
+        clearNote()
+        aim = it
+        frame.show(it?.box, it?.holding ?: true, true)
+        live.box = it?.box ?: Box.FULL
+        if (it == null) tell("Nothing stands out here", "Try another angle, or get closer to something.")
+        else rightButton.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        refresh()
+    }.let {}
+
+    private fun stopLooking() {
+        looking = false
+        frame.searching = false
     }
 
     private fun clearNote() {
@@ -331,7 +374,8 @@ class MainActivity : Activity(), CameraEngine.Listener {
     }
 
     private fun dropFrame() {
-        camera.handler.post { hunt.stop() }
+        camera.handler.post { hunt.stop(); closer = null }
+        stopLooking()
         aim = null
         live.box = Box.FULL
         frame.show(null, true, false)
@@ -423,6 +467,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
 
     override fun onFrame(img: Img, time: Long) {
         latest = img
+        search(img, time)
         val now = hunt.follow(img, time)
         if (now != null) ui.post {
             // A frame that was cleared, or replaced by a new idea, in the meantime stays as it is.
@@ -489,7 +534,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
     }
 
     override fun onProblem(text: String) {
-        ui.post { if (resumed && opened == null) tell(text, "Close other camera apps, then open Hidden Shot again.") }
+        ui.post { stopLooking(); if (resumed && opened == null) tell(text, "Close other camera apps, then open Hidden Shot again.") }
     }
 
     private fun view(uri: Uri) = try {
@@ -528,7 +573,8 @@ class MainActivity : Activity(), CameraEngine.Listener {
                     if (isDestroyed) return@post
                     camera.close()
                     aim = null
-                    camera.handler.post { hunt.stop() }
+                    camera.handler.post { hunt.stop(); closer = null }
+                    stopLooking()
                     opened = o
                     allow.visibility = View.GONE
                     frame.show(null, true, false)
@@ -576,7 +622,8 @@ class MainActivity : Activity(), CameraEngine.Listener {
             return showIdea(o)
         }
         work.execute {
-            val found = Finder.find(o.small, Stills.faces(Stills.small(o.plain, 1024)))
+            val look = eyes.see(Stills.small(o.plain, Spotter.SIDE))
+            val found = Finder.find(o.small, Stills.faces(Stills.small(o.plain, 1024)), seen = look.things(10))
             ui.post {
                 if (opened !== o) return@post
                 o.ideas = found
@@ -626,5 +673,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
         const val SOFT = 0xffb4b9bf.toInt()
         /** Lives as long as the app, so closing the screen doesn't stop a photo from being saved. */
         val work = Executors.newSingleThreadExecutor()
+        /** Looking for shots, so that a photo being saved doesn't hold it up. */
+        val thinking = Executors.newSingleThreadExecutor()
     }
 }

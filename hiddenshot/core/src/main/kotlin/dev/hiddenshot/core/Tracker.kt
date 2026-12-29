@@ -182,7 +182,38 @@ class Tracker private constructor() {
             // An earlier guess is the calmer one, so a later one has to be clearly better.
             if (m > top + (if (pick == null) 0f else 0.02f)) { top = m; pick = f }
         }
-        return pick
+        // Something moving inside the frame, like a playing television, drags it along. When most of the picture lines
+        // up better the way it was, it's that thing that moved and not the phone.
+        val f = pick ?: return null
+        return if (calmer(cur, guesses.first(), f.pose)) Found(guesses.first(), f.inView) else f
+    }
+
+    /** Does more of the picture line up with [still] than with [moved]? Every patch has one vote, however loud it is. */
+    private fun calmer(cur: Array<Level>, still: Pose, moved: Pose): Boolean {
+        val k = key[1]; val c = cur[1]
+        var votes = 0
+        for (top in 2 until k.h - BLOCK step BLOCK) for (left in 2 until k.w - BLOCK step BLOCK) {
+            // How far off each way is, leaving out a change in overall brightness.
+            fun off(p: Pose): Float {
+                val d = FloatArray(BLOCK * BLOCK / 4)
+                var n = 0
+                for (y in top until top + BLOCK step 2) for (x in left until left + BLOCK step 2) {
+                    val px = x + 0.5f; val py = y + 0.5f
+                    val u = p.x(px * 2, py * 2) / 2; val v = p.y(px * 2, py * 2) / 2
+                    if (u < 0 || v < 0 || u > c.w || v > c.h) return -1f
+                    d[n++] = k.v[y * k.w + x] - c.at(u, v)
+                }
+                val mean = d.sum() / n
+                var sum = 0f
+                for (e in d) sum += abs(e - mean)
+                return sum / n
+            }
+            val a = off(still); val b = off(moved)
+            if (a < 0 || b < 0) continue
+            // A plain patch looks the same both ways and doesn't vote.
+            if (a < b - 0.4f && a < b * 0.8f) votes++ else if (b < a - 0.4f && b < a * 0.8f) votes--
+        }
+        return votes > 0
     }
 
     /** How alike the reference picture and the new one are when laid over each other this way, up to 1. */
@@ -371,6 +402,7 @@ class Tracker private constructor() {
         private const val COARSE = (1 shl (LEVELS - 1)).toFloat()
         private const val PATCH = 9
         private const val EDGE = 6
+        private const val BLOCK = 8
         private const val POINTS = 60
         private const val MIN_POINTS = 7
         private val SIZES = floatArrayOf(1f, 1.2f, 0.83f, 1.45f, 0.69f)

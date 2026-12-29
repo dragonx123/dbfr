@@ -74,7 +74,7 @@ class TrackerTest {
     }
 
     /** A plain room with a checkerboard television, and squares jumping about on it. */
-    private fun television(world: Pictures.World, i: Int, dx: Float = 0f, blank: Boolean = false): Img {
+    private fun television(world: Pictures.World, i: Int, dx: Float = 0f, blank: Boolean = false, scroll: Float = 0f): Img {
         val room = world.view(450f + dx, 450f, 1f, 0f, 0.12f, 120f, 0.8f)
         val r = java.util.Random(i.toLong())
         val jumps = List(5) { 132 + r.nextInt(70) to 95 + r.nextInt(55) }
@@ -87,12 +87,24 @@ class TrackerTest {
                 val u = (sx - 130) / 82f; val v = (sy - top) / tall
                 sum += if (u < 0 || u >= 1 || v < 0 || v >= 1) room.y[y * 240 + x]
                 else if (jumps.any { (jx, jy) -> sx.toInt() in jx..jx + 12 && y in jy..jy + 18 }) 70f
-                else if (((u * u * 0.25f + u * 0.75f) * 16).toInt() + (v * 11).toInt() and 1 == 0) 135f else 12f
+                else if (((u * u * 0.25f + u * 0.75f) * 16 + scroll).toInt() + (v * 11).toInt() and 1 == 0) 135f else 12f
             }
             room.y[y * 240 + x] = sum / 9 + r.nextGaussian().toFloat()
         }
         if (blank) for (k in room.y.indices) room.y[k] = 8f + r.nextInt(3)
         return room
+    }
+
+    @Test fun `a picture moving on a television doesn't drag the frame along`() {
+        val tv = Box(0.6f, 0.34f, 0.8f, 0.5f)
+        for (seed in 1L..3L) {
+            val world = Pictures.World(seed)
+            val t = Tracker(television(world, 0), tv)
+            for (i in 1..50) {
+                t.track(television(world, i, scroll = i * 0.2f))
+                near(tv, t.box, 0.002f, "seed $seed picture $i")
+            }
+        }
     }
 
     @Test fun `a repeating pattern doesn't make the frame slip`() {

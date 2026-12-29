@@ -155,6 +155,28 @@ class FinderTest {
         assertTrue(outside(Pictures.plateOnTop()) != true)
     }
 
+    @Test fun `a recognised thing beats a louder patch that isn't one`() {
+        // Something dull but recognised on the left, a red ball on the right.
+        val img = Pictures.ball(0.8f, 0.7f, 0.1f, 400, 300)
+        val plant = Seen("potted plant", Box(0.12f, 0.2f, 0.32f, 0.6f), 0.9f)
+        assertTrue(Finder.find(img).first().box.overlap(plant.box) < 0.5f * plant.box.area)
+        val best = Finder.find(img, seen = listOf(plant)).first()
+        assertTrue("$best", best.box.overlap(plant.box) > 0.97f * plant.box.area)
+        assertEquals("plant", best.what)
+        assertTrue(best.title.endsWith(": plant"))
+        // Hardly sure of it: no reason to go there.
+        assertEquals(Finder.find(img), Finder.find(img, seen = listOf(plant.copy(sure = 0.36f))))
+    }
+
+    @Test fun `a frame doesn't cut a person off at the neck, also when no face was found`() {
+        val person = Seen("person", Box(0.4f, 0f, 0.62f, 0.95f), 0.9f)
+        val cup = Seen("cup", Box(0.5f, 0.6f, 0.6f, 0.72f), 0.9f)
+        for (idea in Finder.find(Pictures.ball(0.55f, 0.66f, 0.05f, 400, 300), seen = listOf(person, cup)).take(1)) {
+            val head = Box(0.44f, 0f, 0.58f, 0.13f)
+            assertTrue("$idea", idea.box.overlap(head) > 0.9f * head.area || idea.box.overlap(person.box) < 0.08f * idea.box.area)
+        }
+    }
+
     @Test fun `in a dim room, the unlit part is never the best shot`() {
         val best = Finder.find(Pictures.dimRoom()).first().box
         assertTrue("$best", best.t > 0.35f)
