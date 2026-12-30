@@ -45,7 +45,9 @@ class Tracker private constructor() {
     /** From the first picture to [key], and from [key] to the latest picture. */
     private var base = Pose.SAME
     private var pose = Pose.SAME
-    private var home = Box.FULL
+    /** The frame's place in the first picture. */
+    var home = Box.FULL
+        private set
 
     /** False while the scene can't be recognised (moved too fast, or something is in the way). */
     var holding = false
@@ -63,7 +65,7 @@ class Tracker private constructor() {
     }
 
     fun copy(): Tracker = Tracker().also {
-        it.key = key; it.last = last; it.px = px; it.py = py
+        it.key = key; it.last = last; it.px = px; it.py = py; it.patches = patches
         it.base = base; it.pose = pose; it.home = home; it.holding = holding
     }
 
@@ -72,6 +74,18 @@ class Tracker private constructor() {
         home = boxInFirst
         choose(place(base))
         if (px.size < MIN_POINTS) holding = false
+    }
+
+    /** Follows another box, given as a place in the latest picture. */
+    fun aimHere(box: Box) {
+        val w = key[0].w.toFloat(); val h = key[0].h.toFloat()
+        val p = base.then(pose)
+        // Back through the pose, to the first picture.
+        val x = box.cx * w - p.tx; val y = box.cy * h - p.ty
+        val s = p.a * p.a + p.b * p.b
+        val cx = (p.a * x + p.b * y) / s / w; val cy = (p.a * y - p.b * x) / s / h
+        val hw = box.w / p.scale / 2; val hh = box.h / p.scale / 2
+        aim(Box(cx - hw, cy - hh, cx + hw, cy + hh))
     }
 
     /** Where a box from the first picture is now. */
@@ -85,12 +99,20 @@ class Tracker private constructor() {
         return Box(cx - hw, cy - hh, cx + hw, cy + hh)
     }
 
-    /** Looks for the scene in the next picture (same size as the first). True if it was found. */
-    fun track(img: Img): Boolean {
+    /**
+     * Looks for the scene in the next picture (same size as the first). True if it was found. [zoom] is how much the
+     * camera zoomed since the last picture, as far as anyone knows.
+     */
+    fun track(img: Img, zoom: Float = 1f): Boolean {
         val cur = pyramid(img)
+        val before = pose
+        if (zoom != 1f) pose = pose.then(Pose(zoom, 0f, (1 - zoom) * img.w / 2, (1 - zoom) * img.h / 2))
         val shift = coarse(last.last(), cur.last(), 1f, 0.45f)
         val moved = pose.then(Pose(1f, 0f, shift.x * COARSE, shift.y * COARSE))
-        var found = if (holding) best(cur, listOf(pose, moved)) else null
+        // With no shift, both guesses are the same one.
+        val guesses = if (shift.x == 0f && shift.y == 0f) listOf(pose) else listOf(pose, moved)
+        // The zoom may show only in a later picture.
+        var found = if (holding) best(cur, if (zoom == 1f) guesses else guesses + before) else null
         if (found == null) found = search(cur)
         last = cur
         holding = found != null
@@ -103,12 +125,12 @@ class Tracker private constructor() {
         // A new reference picture before the old one looks too different to match.
         val stale = pose.scale !in 0.8f..1.25f || abs(pose.turn) > 0.26f || found.inView < 0.6f
         if (stale && box.visible() > 0.6f) {
-            val oldKey = key; val oldBase = base; val oldPose = pose; val ox = px; val oy = py
+            val oldKey = key; val oldBase = base; val oldPose = pose; val ox = px; val oy = py; val op = patches
             base = base.then(pose)
             pose = Pose.SAME
             key = cur
             choose(box)
-            if (px.size < MIN_POINTS * 2) { key = oldKey; base = oldBase; pose = oldPose; px = ox; py = oy }
+            if (px.size < MIN_POINTS * 2) { key = oldKey; base = oldBase; pose = oldPose; px = ox; py = oy; patches = op }
         }
         return true
     }
@@ -154,6 +176,7 @@ class Tracker private constructor() {
         val all = close + wide
         px = FloatArray(all.size) { all[it][1] }
         py = FloatArray(all.size) { all[it][2] }
+        patches = arrayOfNulls(all.size * key.size)
     }
 
     /** How well a spot can be pinned down in both directions (the smaller eigenvalue of its gradients). */
@@ -244,7 +267,7 @@ class Tracker private constructor() {
             val gx = guess.x(px[i], py[i]); val gy = guess.y(px[i], py[i])
             if (gx < 0 || gy < 0 || gx > w || gy > h) continue
             expected++
-            if (follow(cur, px[i], py[i], guess, gx, gy, out)) {
+            if (follow(cur, i, guess, gx, gy, out)) {
                 fx[n] = px[i]; fy[n] = py[i]; qx[n] = out[0]; qy[n] = out[1]
                 n++
             }
@@ -291,33 +314,48 @@ class Tracker private constructor() {
         return Pose(a, b, ux - a * mx + b * my, uy - b * mx - a * my)
     }
 
-    private val tv = FloatArray(PATCH * PATCH)
-    private val tx = FloatArray(PATCH * PATCH)
-    private val ty = FloatArray(PATCH * PATCH)
+    /** One patch of the reference picture at one size, with how its brightness slopes. */
+    private class Patch(val v: FloatArray, val sx: FloatArray, val sy: FloatArray, val mean: Float, val spread: Float,
+                        val xx: Float, val yy: Float, val xy: Float)
+    /** They only change with the reference picture, so they're worked out once and kept. */
+    private var patches = arrayOfNulls<Patch>(0)
     private val cv = FloatArray(PATCH * PATCH)
 
+    private fun patch(point: Int, l: Int): Patch {
+        patches[point * key.size + l]?.let { return it }
+        val f = 1f / (1 shl l)
+        val k = key[l]
+        val r = PATCH / 2
+        val cx = px[point] * f; val cy = py[point] * f
+        val tv = FloatArray(PATCH * PATCH); val tx = FloatArray(PATCH * PATCH); val ty = FloatArray(PATCH * PATCH)
+        var mean = 0f
+        var xx = 0f; var yy = 0f; var xy = 0f
+        for (j in 0 until PATCH) for (i in 0 until PATCH) {
+            val u = cx + i - r; val v = cy + j - r
+            val n = j * PATCH + i
+            tv[n] = k.at(u, v)
+            tx[n] = (k.at(u + 1, v) - k.at(u - 1, v)) / 2
+            ty[n] = (k.at(u, v + 1) - k.at(u, v - 1)) / 2
+            mean += tv[n]; xx += tx[n] * tx[n]; yy += ty[n] * ty[n]; xy += tx[n] * ty[n]
+        }
+        mean /= tv.size
+        var spread = 0f
+        for (v in tv) spread += (v - mean) * (v - mean)
+        return Patch(tv, tx, ty, mean, spread, xx, yy, xy).also { patches[point * key.size + l] = it }
+    }
+
     /** Slides one patch, coarse to fine, until it lines up. Ignores overall brightness and contrast. */
-    private fun follow(cur: Array<Level>, x: Float, y: Float, g: Pose, gx: Float, gy: Float, out: FloatArray): Boolean {
+    private fun follow(cur: Array<Level>, point: Int, g: Pose, gx: Float, gy: Float, out: FloatArray): Boolean {
         var qx = gx; var qy = gy
         val r = PATCH / 2
         var ncc = 0f
         for (l in key.indices.reversed()) {
             val f = 1f / (1 shl l)
-            val k = key[l]; val c = cur[l]
-            val cx = x * f; val cy = y * f
-            var mean = 0f
-            var xx = 0f; var yy = 0f; var xy = 0f
-            for (j in 0 until PATCH) for (i in 0 until PATCH) {
-                val u = cx + i - r; val v = cy + j - r
-                val n = j * PATCH + i
-                tv[n] = k.at(u, v)
-                tx[n] = (k.at(u + 1, v) - k.at(u - 1, v)) / 2
-                ty[n] = (k.at(u, v + 1) - k.at(u, v - 1)) / 2
-                mean += tv[n]; xx += tx[n] * tx[n]; yy += ty[n] * ty[n]; xy += tx[n] * ty[n]
-            }
-            mean /= tv.size
-            var spread = 0f
-            for (v in tv) spread += (v - mean) * (v - mean)
+            val c = cur[l]
+            val t = patch(point, l)
+            val tv = t.v; val tx = t.sx; val ty = t.sy
+            val mean = t.mean; val spread = t.spread
+            val xx = t.xx; val yy = t.yy; val xy = t.xy
             val det = xx * yy - xy * xy
             if (det < 1f || spread < 1f) { if (l == 0) return false else continue }
             var ux = qx * f; var uy = qy * f

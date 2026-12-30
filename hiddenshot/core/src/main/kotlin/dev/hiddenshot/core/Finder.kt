@@ -20,12 +20,16 @@ enum class Kind(val title: String, val why: String) {
     FRAME("Natural frame", "What's around the gap leads the eye into it."),
     SKYLINE("Against the sky", "The uneven edge against the sky is the picture."),
     DETAIL("Detail", "Go in close, to where the colours and textures meet."),
+    YOURS("Your frame", "Drag a corner, a side, or the middle."),
 }
 
 /** One hidden shot: where it is in the picture, and why it works. */
 data class Idea(val kind: Kind, val box: Box, val score: Float, val what: String? = null) {
     /** Like "Close-up: plant". */
     val title get() = if (what == null) kind.title else "${kind.title}: $what"
+
+    /** The frame after someone moved it to [box] by hand. */
+    fun yours(box: Box) = Idea(Kind.YOURS, box, score)
 }
 
 /**

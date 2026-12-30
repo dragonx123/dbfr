@@ -45,4 +45,14 @@ class ImgTest {
         for (i in px.indices) for (s in listOf(0, 8, 16))
             assertEquals((px[i] shr s and 255).toFloat(), (back[i] shr s and 255).toFloat(), 2f)
     }
+
+    @Test fun `how near a frame comes to a corner of the picture`() {
+        // On a picture of 300 x 400: right in the corner, a bit off it, along one side only, and in the middle.
+        assertEquals(0f, Box(0f, 0f, 0.5f, 0.5f).toCorner(300f, 400f), 0.01f)
+        assertEquals(3f + 8f, Box(0.4f, 0.4f, 0.99f, 0.98f).toCorner(300f, 400f), 0.01f)
+        assertEquals(100f, Box(0f, 0.25f, 1f, 0.75f).toCorner(300f, 400f), 0.01f)
+        assertEquals(75f + 100f, Box(0.25f, 0.25f, 0.75f, 0.75f).toCorner(300f, 400f), 0.01f)
+        // Half outside the picture: its corner is as far from the picture's as it is.
+        assertEquals(30f, Box(-0.1f, 0f, 0.5f, 0.5f).toCorner(300f, 400f), 0.01f)
+    }
 }

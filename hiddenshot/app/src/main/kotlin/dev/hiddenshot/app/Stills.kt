@@ -1,11 +1,14 @@
 package dev.hiddenshot.app
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.PointF
 import android.media.ExifInterface
 import android.media.FaceDetector
@@ -13,8 +16,10 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Size
 import dev.hiddenshot.core.Box
 import dev.hiddenshot.core.Img
+import dev.hiddenshot.core.Level
 import dev.hiddenshot.core.Lut
 import dev.hiddenshot.core.Recipe
 import java.io.IOException
@@ -28,6 +33,12 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+/** How an opened photo was turned, in quarters to the right, and tilted, in tenths of a degree. */
+data class Shape(val turn: Int = 0, val tilt: Int = 0) {
+    val degrees get() = tilt / 10f
+    companion object { val NONE = Shape() }
+}
 
 /** Everything that happens to a finished picture: open, cut, develop, save. */
 object Stills {
@@ -88,15 +99,33 @@ object Stills {
         return out
     }
 
-    /** Applies a recipe to the bitmap itself, in strips, on several threads. */
-    fun develop(b: Bitmap, lut: Lut) {
+    /**
+     * Only what's inside [box] of a photo that was turned and straightened. A new picture; [b] stays as it is.
+     * The screen and the saved photo both come from here, so they show the same.
+     */
+    fun shape(b: Bitmap, shape: Shape, box: Box = Box.FULL): Bitmap {
+        val side = shape.turn % 2 != 0
+        val w = (if (side) b.height else b.width).toFloat(); val h = (if (side) b.width else b.height).toFloat()
+        val out = Bitmap.createBitmap((box.w * w).roundToInt().coerceAtLeast(1), (box.h * h).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val zoom = Level.zoom(w, h, shape.degrees)
+        Canvas(out).apply {
+            translate(w / 2 - box.l * w, h / 2 - box.t * h)
+            rotate(90f * shape.turn + shape.degrees)
+            scale(zoom, zoom)
+            drawBitmap(b, -b.width / 2f, -b.height / 2f, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        return out
+    }
+
+    /** Applies a look to the bitmap itself, in strips, on several threads. Its dark corners go around [frame]. */
+    fun develop(b: Bitmap, lut: Lut, frame: Box = Box.FULL) {
         val strip = max(16, min(128, b.height / cores))
         (0 until b.height step strip).map { y ->
             pool.submit(Callable {
                 val rows = min(strip, b.height - y)
                 val px = IntArray(b.width * rows)
                 b.getPixels(px, 0, b.width, 0, y, b.width, rows)
-                lut.develop(px, b.width, b.height, y, rows)
+                lut.develop(px, b.width, b.height, y, rows, frame)
                 b.setPixels(px, 0, b.width, 0, y, b.width, rows)
             })
         }.forEach { it.get() }
@@ -137,6 +166,20 @@ object Stills {
             throw e
         }
     }
+
+    /** The newest shot this app has saved, small, or null. An app may look at its own pictures without asking. */
+    fun last(context: Context): Bitmap? = try {
+        val all = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        context.contentResolver.query(
+            all, arrayOf(MediaStore.Images.Media._ID), "${MediaStore.Images.Media.RELATIVE_PATH} = ?",
+            arrayOf(Environment.DIRECTORY_PICTURES + "/Hidden Shot/"),
+            "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC",
+        )?.use { if (it.moveToFirst()) it.getLong(0) else null }
+            ?.let { context.contentResolver.loadThumbnail(ContentUris.withAppendedId(all, it), Size(168, 168), null) }
+    } catch (e: Exception) {
+        // Deleted at this very moment, for one.
+        null
+    }.also { Log.i("HiddenShot", "Last shot: ${if (it == null) "none" else "shown"}") }
 
     /**
      * How sure the detector has to be. Its numbers run from 0.5 to about 0.53. On 260 public photos of restaurants, about

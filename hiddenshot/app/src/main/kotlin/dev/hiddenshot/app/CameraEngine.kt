@@ -11,6 +11,8 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
@@ -20,6 +22,8 @@ import android.util.Log
 import android.util.Size
 import android.view.Surface
 import dev.hiddenshot.core.Img
+import dev.hiddenshot.core.Once
+import dev.hiddenshot.core.Zoom
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -38,6 +42,9 @@ class CameraEngine(context: Context, private val listener: Listener) {
 
     private val thread = HandlerThread("camera").apply { start() }
     val handler = Handler(thread.looper)
+    /** Only hears that there's a new picture, so that it can pass over the ones that [thread] has no time for. */
+    private val ear = HandlerThread("pictures").apply { start() }
+    private val picture = Once({ handler.post(it) }) { frames?.let(::onSmallFrame) }
     private val manager = context.getSystemService(CameraManager::class.java)!!
 
     private var id: String? = null
@@ -51,8 +58,10 @@ class CameraEngine(context: Context, private val listener: Listener) {
     private var shooting = false
     private var turn = 0
     private var active = Rect()
-    private var maxZoom = 1f
-    private var zoom = 1f
+    /** What the fingers want, and what every picture has. */
+    val zoom = Zoom()
+    /** What the camera was last asked for. */
+    private var asked = 1f
     private var steadyFocus = false
 
     /** Opens the camera. [displayTurn] is the screen's own rotation in degrees. */
@@ -64,7 +73,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
 
     fun close() = handler.post { wanted++; shut() }
 
-    fun quit() { close(); thread.quitSafely() }
+    fun quit() { close(); thread.quitSafely(); ear.quitSafely() }
 
     @SuppressLint("MissingPermission") // MainActivity asks before calling open().
     private fun start(texture: SurfaceTexture, displayTurn: Int, run: Int) {
@@ -74,8 +83,9 @@ class CameraEngine(context: Context, private val listener: Listener) {
         id = cam
         turn = Math.floorMod((about[CameraCharacteristics.SENSOR_ORIENTATION] ?: 90) - displayTurn, 360)
         active = about[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE] ?: Rect(0, 0, 4000, 3000)
-        maxZoom = (about[CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM] ?: 1f).coerceAtMost(8f)
-        zoom = 1f
+        zoom.reset((about[CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM] ?: 1f).coerceAtMost(8f))
+        asked = 1f
+        Log.i(TAG, "Camera: zooms up to ${about[CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM]}")
         steadyFocus = about[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]
             ?.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true
         val map = about[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP] ?: return listener.onProblem("The camera isn't answering")
@@ -90,7 +100,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
         texture.setDefaultBufferSize(live.width, live.height)
         val shown = Surface(texture).also { screen = it }
         frames = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 3).apply {
-            setOnImageAvailableListener({ r -> onSmallFrame(r) }, handler)
+            setOnImageAvailableListener({ picture.ask() }, Handler(ear.looper))
         }
         photos = ImageReader.newInstance(big.width, big.height, ImageFormat.JPEG, 2).apply {
             setOnImageAvailableListener({ r ->
@@ -130,7 +140,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
                     request = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                         addTarget(shown)
                         addTarget(frames!!.surface)
-                        settle(this)
+                        settle(this, asked)
                     }
                     repeatFrames()
                 }
@@ -140,7 +150,8 @@ class CameraEngine(context: Context, private val listener: Listener) {
             }))
     }
 
-    private fun settle(b: CaptureRequest.Builder) {
+    private fun settle(b: CaptureRequest.Builder, zoom: Float) {
+        b.setTag(zoom)
         if (steadyFocus) b[CaptureRequest.CONTROL_AF_MODE] = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
         val w = (active.width() / zoom).toInt()
         val h = (active.height() / zoom).toInt()
@@ -152,7 +163,30 @@ class CameraEngine(context: Context, private val listener: Listener) {
 
     private fun repeatFrames() {
         val r = request ?: return
-        try { session?.setRepeatingRequest(r.build(), null, handler) } catch (e: Exception) { Log.w(TAG, "preview", e) }
+        // Straight from the camera, without waiting for this thread: the screen has to know before the picture gets there.
+        try { session?.setSingleRepeatingRequest(r.build(), { it.run() }, tell) } catch (e: Exception) { Log.w(TAG, "preview", e) }
+    }
+
+    /** Says which zoom each picture has. */
+    private val tell = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, time: Long, number: Long) =
+            zoom.took(time, r.tag as Float)
+
+        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            // Some cameras round it to what they can do.
+            val time = result[CaptureResult.SENSOR_TIMESTAMP] ?: return
+            val crop = result[CaptureResult.SCALER_CROP_REGION] ?: return
+            val wanted = r[CaptureRequest.SCALER_CROP_REGION] ?: return
+            if (crop.width() > 0 && abs(crop.width() - wanted.width()) > 4) zoom.took(time, active.width().toFloat() / crop.width())
+        }
+    }
+
+    /** The camera goes a step further towards what the fingers want. Once per picture. */
+    private fun step() {
+        val next = zoom.ask(asked)
+        if (next == asked) return
+        asked = next
+        request?.let { settle(it, next); repeatFrames() }
     }
 
     private var grey = ByteArray(0)
@@ -171,6 +205,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
     }
 
     private fun onSmallFrame(reader: ImageReader) {
+        step()
         reader.acquireLatestImage()?.use { im ->
             val (y, u, v) = im.planes
             val img = Img.fromYuv(y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride,
@@ -183,15 +218,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
         }
     }
 
-    fun zoomBy(factor: Float) = handler.post {
-        val next = (zoom * factor).coerceIn(1f, maxZoom)
-        if (next != zoom) {
-            zoom = next
-            request?.let { settle(it); repeatFrames() }
-        }
-    }
-
-    /** Takes a photo. The answer always comes through [Listener.onPhoto]. */
+    /** Takes a photo, with the zoom that the fingers asked for. The answer always comes through [Listener.onPhoto]. */
     fun shoot() = handler.post {
         val d = device
         val s = session
@@ -201,7 +228,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
         try {
             val r = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(out.surface)
-                settle(this)
+                settle(this, zoom.want)
                 this[CaptureRequest.JPEG_ORIENTATION] = turn
                 this[CaptureRequest.JPEG_QUALITY] = 97.toByte()
             }

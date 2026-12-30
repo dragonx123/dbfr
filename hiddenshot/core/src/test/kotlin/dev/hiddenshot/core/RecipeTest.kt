@@ -38,6 +38,26 @@ class RecipeTest {
         }
     }
 
+    @Test fun `eight films come after the thirteen recipes`() {
+        assertEquals(13, Recipe.ALL.indexOfFirst { it.film })
+        assertEquals(
+            listOf("Dark", "Drama", "Editorial", "Fresh", "Low Light", "Sepia", "Sky", "Warm"),
+            Recipe.ALL.filter { it.film }.map { it.name },
+        )
+    }
+
+    /** What the recipe makes of an even grey: red, green, blue. */
+    private fun grey(name: String, v: Float = 0.5f) =
+        FloatArray(3).also { o -> Recipe.ALL.first { it.name == name }.develop(v, v, v, o) }
+
+    @Test fun `films lean the way their names say`() {
+        val warm = grey("Warm"); assertTrue(warm[0] > warm[2] + 0.2f)
+        val cool = grey("Low Light"); assertTrue(cool[2] > cool[0] && cool[1] < 0.5f)
+        val brown = grey("Sepia"); assertTrue(brown[0] > brown[1] && brown[1] > brown[2])
+        assertTrue(grey("Dark")[1] < 0.42f)
+        val drama = grey("Drama", 0.08f); assertTrue("green shadows", drama[1] > drama[0] && drama[1] > drama[2])
+    }
+
     @Test fun `black and white has no colour`() {
         for (p in apply(Recipe.ALL.first { it.id == "mono" }, colours, 32)) {
             assertEquals(p and 255, p shr 8 and 255)
@@ -57,5 +77,38 @@ class RecipeTest {
         var s = 0f
         for (y in 0 until 100) for (x in 0 until 100) s += Lut.noise(x, y)
         assertEquals(0f, s / 10000, 0.03f)
+    }
+
+    @Test fun `at no strength every look is the plain picture`() {
+        for (r in Recipe.ALL) {
+            val out = colours.copyOf().also { Lut(r).at(0f).develop(it, 32, 16, 0, 16) }
+            for (i in out.indices) for (s in listOf(0, 8, 16)) assertEquals(r.name, (colours[i] shr s and 255).toFloat(), (out[i] shr s and 255).toFloat(), 1f)
+        }
+    }
+
+    @Test fun `full strength is the look itself, and half of it lies halfway`() {
+        val r = Recipe.ALL.first { it.id == "warm" }
+        val full = Lut(r)
+        assertArrayEquals(full.strip, full.at(1f).strip)
+        val half = colours.copyOf().also { full.at(0.5f).develop(it, 32, 16, 0, 16) }
+        val whole = apply(r, colours, 32)
+        for (i in half.indices) for (s in listOf(0, 8, 16)) {
+            val want = ((colours[i] shr s and 255) + (whole[i] shr s and 255)) / 2f
+            assertEquals(want, (half[i] shr s and 255).toFloat(), 1.5f)
+        }
+    }
+
+    @Test fun `dark corners get weaker too`() {
+        val r = Recipe.ALL.first { it.id == "dark" }
+        assertEquals(r.vignette, Lut(r).vignette, 0f)
+        assertEquals(r.vignette * 0.4f, Lut(r).at(0.4f).vignette, 0.0001f)
+    }
+
+    @Test fun `dark corners follow the frame, so a cut photo looks like it did in the frame`() {
+        val lut = Lut(Recipe.ALL.first { it.id == "dark" })
+        val px = IntArray(80 * 60) { (0xff shl 24) or 0xb0a090 }
+        val whole = px.copyOf().also { lut.develop(it, 80, 60, 0, 60, Box(0.25f, 0.5f, 0.75f, 1f)) }
+        val cut = IntArray(40 * 30) { (0xff shl 24) or 0xb0a090 }.also { lut.develop(it, 40, 30, 0, 30) }
+        for (y in 0 until 30) for (x in 0 until 40) assertEquals("$x,$y", cut[y * 40 + x], whole[(y + 30) * 80 + x + 20])
     }
 }

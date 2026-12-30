@@ -1,6 +1,7 @@
 package dev.hiddenshot.core
 
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -18,6 +19,12 @@ data class Box(val l: Float, val t: Float, val r: Float, val b: Float) {
     /** How much of this box is inside the picture, 0 to 1. */
     fun visible(): Float = if (area <= 0f) 0f else overlap(FULL) / area
     fun clipped() = Box(l.coerceIn(0f, 1f), t.coerceIn(0f, 1f), r.coerceIn(0f, 1f), b.coerceIn(0f, 1f))
+
+    /** The same box when the whole picture is enlarged around its middle. */
+    fun enlarged(k: Float) = Box(0.5f + (l - 0.5f) * k, 0.5f + (t - 0.5f) * k, 0.5f + (r - 0.5f) * k, 0.5f + (b - 0.5f) * k)
+
+    /** How far its nearest corner is from that corner of a [w] x [h] picture, across and down together. */
+    fun toCorner(w: Float, h: Float) = minOf(abs(l), abs(1 - r)) * w + minOf(abs(t), abs(1 - b)) * h
 
     /** The same box after the picture is turned clockwise by [quarters] x 90 degrees. */
     fun turned(quarters: Int): Box {

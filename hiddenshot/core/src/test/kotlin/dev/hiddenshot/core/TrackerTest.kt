@@ -60,6 +60,33 @@ class TrackerTest {
         near(world.seen(Box(0.35f, 0.35f, 0.65f, 0.65f), 450f, 450f, 450f, 450f, 1.35f), t.box, 0.015f, "zoomed")
     }
 
+    @Test fun `a big zoom is followed when it's told about it`() {
+        for (seed in 1L..4L) for (k in listOf(1.9f, 0.5f)) {
+            val world = Pictures.World(seed)
+            val b = Box(0.4f, 0.4f, 0.6f, 0.6f)
+            val t = Tracker(world.view(450f, 450f), b)
+            assertTrue("seed $seed, $k", t.track(world.view(454f, 447f, k), k))
+            near(world.seen(b, 450f, 450f, 454f, 447f, k), t.box, 0.02f, "seed $seed, $k")
+        }
+    }
+
+    @Test fun `being told of a zoom that isn't there yet does no harm`() {
+        for (seed in 1L..4L) {
+            val world = Pictures.World(seed)
+            val t = Tracker(world.view(450f, 450f), start)
+            assertTrue(t.track(world.view(452f, 449f), 1.12f))
+            near(world.seen(start, 450f, 450f, 452f, 449f, 1f), t.box, 0.015f, "too early")
+            assertTrue(t.track(world.view(454f, 448f, 1.12f)))
+            near(world.seen(start, 450f, 450f, 454f, 448f, 1.12f), t.box, 0.015f, "too late")
+        }
+    }
+
+    @Test fun `a frame that lost the scene still grows with it`() {
+        val t = Tracker(Pictures.World(6).view(450f, 450f), Box(0.4f, 0.4f, 0.6f, 0.6f))
+        assertFalse(t.track(Pictures.World(77).view(300f, 500f), 1.5f))
+        assertEquals(0.3f, t.box.w, 0.01f)
+    }
+
     @Test fun `a blank wall gives nothing to hold on to`() = assertFalse(Tracker(Pictures.plain(), start).holding)
 
     @Test fun `aiming at another box keeps the scene`() {

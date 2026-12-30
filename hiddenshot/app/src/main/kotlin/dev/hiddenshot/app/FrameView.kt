@@ -7,24 +7,42 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import dev.hiddenshot.core.Box
-import kotlin.math.abs
+import dev.hiddenshot.core.Grip
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-/** Draws the frame over the live picture, or over a photo in photo mode. */
+/**
+ * Draws the frame over a photo in photo mode. Over the live picture it only draws the arrow that points to the frame:
+ * the frame itself is drawn by [LiveView], together with the picture.
+ */
 class FrameView(context: Context) : View(context) {
-    var onZoom: (Float) -> Unit = {}
+    /** Two fingers moved apart by this much, again and again. Null once they're off. */
+    var onZoom: (Float?) -> Unit = {}
+    /** The frame as someone drags it, again and again. Null once it's let go, and stays where it was last. */
+    var onDrag: (Box?) -> Unit = {}
+    /** Where the frame is on the live picture, which isn't drawn here. */
+    var onLive: () -> Box? = { null }
+    /** Whether the frame has come right into a corner of the picture. */
+    var onCorner: (Boolean) -> Unit = {}
+    /** The open photo without its film and its edits. Shown while a finger rests on the picture. */
+    var plain: Bitmap? = null
+    /** Lines to hold the photo's own lines against, for straightening. */
+    var grid = false
+        set(v) { if (field != v) { field = v; invalidate() } }
     /** A photo to show under the frame. Null shows the live picture behind this view. */
     var photo: Bitmap? = null
-        set(v) { field = v; setBackgroundColor(if (v != null) Color.BLACK else Color.TRANSPARENT); invalidate() }
+        set(v) { field = v; setBackgroundColor(if (v != null) Colours.BACK else Color.TRANSPARENT); invalidate() }
 
     private val d = resources.displayMetrics.density
     private var box: Box? = null
@@ -32,38 +50,59 @@ class FrameView(context: Context) : View(context) {
     private var slide = 1f
     private var mover: ValueAnimator? = null
     private var holding = true
-    private var breath = 0f
-    private var breathing: ValueAnimator? = null
-    /** While looking for a shot: four corners that slowly go in and out. */
-    var searching = false
-        set(v) {
-            if (field == v) return
-            field = v
-            breathing?.cancel()
-            breathing = if (!v) null else ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 1100
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.REVERSE
-                addUpdateListener { breath = it.animatedValue as Float; invalidate() }
-                start()
-            }
-            invalidate()
-        }
     private val area = RectF()
     private val r = RectF()
-    private val shade = Paint().apply { color = 0x99000000.toInt() }
+    private val shade = Paint().apply { color = 0x7506080c }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
+    /** The corners of the frame, with a soft shadow, so that they show on a bright sky too. */
+    private val arms = Paint(line).apply { strokeWidth = 3 * d; setShadowLayer(4 * d, 0f, 0f, 0x80000000.toInt()) }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
     private val path = Path()
+    private val near = 24 * d
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var grip: Grip? = null
+    /** The frame, and the finger, when it came down. */
+    private var start = Box.FULL
+    private var downX = 0f
+    private var downY = 0f
+    private var dragging = false
+    private var comparing = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private val compare = Runnable { comparing = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+    /** The sides of the frame that Android was asked to leave alone, in steps of 16 pixels. */
+    private var kept = emptyList<Int>()
+
+    /** Only for a double tap that turns into a drag. For two fingers it starts late, and then with a jump. */
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScale(g: ScaleGestureDetector): Boolean { onZoom(g.scaleFactor); return true }
+        override fun onScale(g: ScaleGestureDetector): Boolean { if (span == 0f) zoomBy(g.scaleFactor); return true }
     })
+    /** How far apart two fingers are. 0 without them. */
+    private var span = 0f
+    private var zooming = false
+
+    private fun zoomBy(factor: Float) { zooming = true; onZoom(factor) }
+
+    private fun zoom(e: MotionEvent) {
+        pinch.onTouchEvent(e)
+        val gone = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
+        val on = (0 until e.pointerCount).filter { it != gone }
+        val over = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+        // Fingers that all but touch would zoom wildly.
+        val now = if (over || on.size < 2) 0f else max(hypot(e.getX(on[0]) - e.getX(on[1]), e.getY(on[0]) - e.getY(on[1])), 40 * d)
+        if (e.actionMasked == MotionEvent.ACTION_MOVE && span > 0f && now != span) zoomBy(now / span)
+        // The camera gets ready before they move.
+        if (span == 0f && now > 0f) zoomBy(1f)
+        val lifted = over || span > 0f && now == 0f
+        span = now
+        if (lifted && zooming) { zooming = false; onZoom(null) }
+    }
 
     /** Shows the frame at [to]. [glide] slides it there from where it was, for a new idea. */
     fun show(to: Box?, hold: Boolean, glide: Boolean) {
+        if (to == null) { grip = null; dragging = false } else if (dragging) return
         if (glide && to != null) {
             mover?.cancel()
             from = box?.let { mix(from ?: it, it, slide) } ?: Box(-0.1f, -0.1f, 1.1f, 1.1f)
@@ -76,9 +115,7 @@ class FrameView(context: Context) : View(context) {
             }
         }
         if (to == null) { mover?.cancel(); from = null; slide = 1f }
-        val was = box
-        // A tremble of a pixel or two is evened out. A real move is followed at once.
-        box = if (glide || to == null || was == null) to else mix(was, to, ((abs(to.cx - was.cx) + abs(to.cy - was.cy) + abs(to.w - was.w)) / 0.02f).coerceIn(0.25f, 1f))
+        box = to
         holding = hold
         invalidate()
     }
@@ -87,56 +124,129 @@ class FrameView(context: Context) : View(context) {
         Box(a.l + (b.l - a.l) * t, a.t + (b.t - a.t) * t, a.r + (b.r - a.r) * t, a.b + (b.b - a.b) * t)
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (photo != null) return false
-        pinch.onTouchEvent(e)
+        if (photo == null) zoom(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                fit()
+                downX = e.x; downY = e.y
+                val b = if (photo == null) onLive() else box
+                grip = b?.let { Grip.on(it, (e.x - area.left) / area.width(), (e.y - area.top) / area.height(), near / area.width(), near / area.height()) }
+                start = b ?: Box.FULL
+                if (plain != null) postDelayed(compare, ViewConfiguration.getLongPressTimeout().toLong())
+            }
+            MotionEvent.ACTION_MOVE -> move(e)
+            // Two fingers zoom. What the first one did so far stays.
+            MotionEvent.ACTION_POINTER_DOWN -> letGo()
+            MotionEvent.ACTION_UP -> { move(e); letGo() }
+            MotionEvent.ACTION_CANCEL -> letGo()
+        }
         return true
     }
 
-    override fun onDraw(c: Canvas) {
+    private fun move(e: MotionEvent) {
+        if (!dragging) {
+            if (hypot(e.x - downX, e.y - downY) < slop) return
+            removeCallbacks(compare)
+            comparing = false
+            if (grip == null) return
+            dragging = true
+            mover?.cancel()
+            slide = 1f
+        }
+        val to = grip?.drag(start, (e.x - downX) / area.width(), (e.y - downY) / area.height()) ?: return
+        box = to
+        invalidate()
+        onDrag(to)
+    }
+
+    /** The end of a drag, also when something else needs the frame to be in its place. */
+    fun letGo() {
+        removeCallbacks(compare)
+        comparing = false
+        grip = null
+        if (dragging) { dragging = false; onDrag(null) }
+    }
+
+    /** Where the photo is in this view. */
+    private fun fit() {
         area.set(0f, 0f, width.toFloat(), height.toFloat())
         photo?.let {
             val k = min(width.toFloat() / it.width, height.toFloat() / it.height)
             val w = it.width * k; val h = it.height * k
             area.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
-            c.drawBitmap(it, null, area, smooth)
         }
-        if (searching && photo == null && box == null) {
-            val m = 0.1f + 0.08f * breath
-            r.set(area.width() * m, area.height() * m, area.width() * (1 - m), area.height() * (1 - m))
-            line.color = Color.WHITE
-            corners(c, 0.7f)
+    }
+
+    private var inCorner = false
+
+    private fun corner(shown: Boolean) {
+        val far = if (shown) Box(r.left / width, r.top / height, r.right / width, r.bottom / height).toCorner(width.toFloat(), height.toFloat()) else width.toFloat()
+        // Not back and forth when it's just at the limit.
+        val now = far < (if (inCorner) 20 else 14) * d
+        if (now == inCorner) return
+        inCorner = now
+        // Not in the middle of drawing.
+        post { onCorner(now) }
+    }
+
+    /** A drag that starts at the edge of the screen is for the frame, and not Android's swipe to go back. */
+    private fun keepSides(shown: Boolean) {
+        val reach = 40 * d
+        val at = if (!shown) emptyList() else listOf(r.left, r.right).filter { it < reach || it > width - reach }
+            .flatMap { x -> listOf(r.top, r.centerY(), r.bottom).flatMap { listOf(x.toInt() / 16, it.toInt() / 16) } }
+        if (at == kept) return
+        kept = at
+        // Android honours 200 dp on each side.
+        systemGestureExclusionRects = at.chunked(2).map { (x, y) ->
+            Rect(x * 16 - reach.toInt(), y * 16 - (32 * d).toInt(), x * 16 + reach.toInt(), y * 16 + (32 * d).toInt())
         }
-        val target = box ?: return
+    }
+
+    override fun onDraw(c: Canvas) {
+        fit()
+        photo?.let { c.drawBitmap(plain?.takeIf { comparing } ?: it, null, area, smooth) }
+        if (grid && photo != null) {
+            line.color = 0x66ffffff
+            line.strokeWidth = 1f * d
+            for (i in 1..5) {
+                c.drawLine(area.left, area.top + area.height() * i / 6, area.right, area.top + area.height() * i / 6, line)
+                c.drawLine(area.left + area.width() * i / 6, area.top, area.left + area.width() * i / 6, area.bottom, line)
+            }
+        }
+        val target = box ?: run { keepSides(false); corner(false); return }
         val b = if (slide < 1f) mix(from ?: target, target, slide) else target
         r.set(area.left + b.l * area.width(), area.top + b.t * area.height(), area.left + b.r * area.width(), area.top + b.b * area.height())
+        keepSides(true)
+        corner(true)
 
         c.save()
         c.clipRect(area)
+        if (photo == null) {
+            guide(c)
+            c.restore()
+            return
+        }
         c.save()
-        c.clipOutRect(r)
+        // As round as its corners, but never rounder than a small frame can be.
+        val arm = min(30 * d, min(r.width(), r.height()) / 3)
+        val round = min(ROUND * d, arm / 2)
+        path.rewind()
+        path.addRoundRect(r, round, round, Path.Direction.CW)
+        c.clipOutPath(path)
         c.drawRect(area, shade)
         c.restore()
 
-        line.color = if (holding) ACCENT else 0xffb8bcc2.toInt()
-        line.strokeWidth = 1f * d
-        line.alpha = 130
-        c.drawRect(r, line)
-        corners(c, 1f)
-        if (photo == null) guide(c)
-        c.restore()
-    }
-
-    /** The corners of [r], in the colour of [line]. */
-    private fun corners(c: Canvas, strength: Float) {
-        line.alpha = (255 * strength).toInt()
-        line.strokeWidth = 3.5f * d
-        val arm = min(26 * d, min(r.width(), r.height()) / 3)
+        arms.color = if (holding) Colours.ACCENT else Colours.LOST
         path.rewind()
         for ((x, sx) in listOf(r.left to 1f, r.right to -1f)) for ((y, sy) in listOf(r.top to 1f, r.bottom to -1f)) {
-            path.moveTo(x, y + sy * arm); path.lineTo(x, y); path.lineTo(x + sx * arm, y)
+            path.moveTo(x, y + sy * arm)
+            path.lineTo(x, y + sy * round)
+            path.arcTo(min(x, x + sx * 2 * round), min(y, y + sy * 2 * round), max(x, x + sx * 2 * round), max(y, y + sy * 2 * round),
+                if (sx > 0) 180f else 0f, sx * sy * 90f, false)
+            path.lineTo(x + sx * arm, y)
         }
-        c.drawPath(path, line)
-        line.alpha = 255
+        c.drawPath(path, arms)
+        c.restore()
     }
 
     /** Which way to move: a dot in the middle of the screen, joined to the middle of the frame. */
@@ -148,7 +258,7 @@ class FrameView(context: Context) : View(context) {
         val far = hypot(tx - mx, ty - my)
         fill.color = Color.WHITE
         if (far < max(area.width(), area.height()) * 0.05f) {
-            fill.color = if (holding) ACCENT else Color.WHITE
+            fill.color = if (holding) Colours.ACCENT else Color.WHITE
             c.drawCircle(mx, my, 5 * d, fill)
             return
         }
@@ -165,5 +275,8 @@ class FrameView(context: Context) : View(context) {
         c.restore()
     }
 
-    companion object { const val ACCENT = 0xffffc44d.toInt() }
+    companion object {
+        /** How round the frame's corners are, in dp. Only on the screen: a photo has square ones. */
+        const val ROUND = 14f
+    }
 }

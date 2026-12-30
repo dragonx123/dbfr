@@ -3,9 +3,12 @@
 A camera for Android that finds the good picture inside the picture.
 
 - **Finds shots for you**, in what the camera sees or in a photo you already have.
-- **The frame stays on the scene** while you move towards it. The photo is only what's inside the frame.
+- **The frame stays on the scene** while you move towards it. It's drawn together with each camera picture, so it doesn't trail
+  behind. The photo is only what's inside the frame.
 - **Another idea** when you don't like the first one.
-- **13 recipes** (colour looks), shown on your own picture before you pick.
+- **Put the frame right with your finger** when it's nearly there.
+- **21 looks**: 13 recipes and 8 films, shown on your own picture before you pick, each as strong as you like.
+- **Edits photos** you already have: light, contrast, warmth, colour, shadows, corners, straighten and turn.
 - **Knows everyday things** (people, chairs, plants, cups, screens) and tries to keep them whole.
 - **No internet.** The app doesn't ask for internet access, so your pictures can't leave the phone.
 
@@ -32,24 +35,44 @@ Needs Android 10 or newer.
 
 | Button | What it does |
 |---|---|
-| **Find a shot** | Takes a careful look for a second or two, then puts a frame on a shot. Hold still |
-| **Another idea** | Moves the frame to a different shot |
-| The round button | Yellow: takes what's in the frame. White: takes the whole view |
+| **Find a shot** | Puts a frame on a shot. The app scans quietly while you point it, so it's usually there at once |
+| **Another** | Moves the frame to a different shot |
+| The round button | With a violet ring: takes what's in the frame. With a white one: takes the whole view |
 | **Clear** | Removes the frame |
-| **Photos** | Opens a photo you already have, and looks for shots in it |
+| **Photos** | Opens a photo you already have, and looks for shots in it. It shows your last shot |
+| The button with three circles | Opens the films and recipes, on your own picture. Tap the picture to close |
+| The button with sliders | Only on an opened photo: the editing tools |
 
-- **Pinch** to zoom. The frame follows.
+- **Drag the frame** to correct it: a corner or a side changes its size, the middle moves it. Let go, and it sticks to the scene.
+- **How strong a look is**: open the films and recipes, and use the slider under the picture. 100 is all of it, 0 is none. Each look
+  remembers its own.
+- **Hold a finger on an opened photo** to see it without its look and edits.
+- **Pinch** to zoom. The picture stays right behind your fingers, and the frame follows.
 - **Step closer** if you can: a frame that fills the screen gives a bigger, sharper photo.
-- Photos are saved in **Pictures/Hidden Shot**. A photo you opened is never changed; you get a new one.
+- Photos are saved in **Pictures/Hidden Shot**. A photo you opened is never changed: Save makes a new one, with your edits.
 
 ## The recipes
 
 Natural, Golden Hour, Soft Portrait, Slide Film, Faded Holiday, Street Chrome, Neon Night, Cinema, Forest,
 Cold Morning, Classic Mono, Red Filter Mono, Old Album.
 
+## The films
+
+| Film | Look |
+|---|---|
+| Dark | Low-key, deep shadows |
+| Drama | Hard contrast, green shadows |
+| Editorial | Rich and golden, for portraits |
+| Fresh | Clean and airy, a hint of mint |
+| Low Light | Cool and dim, for the night |
+| Sepia | Clean vintage brown |
+| Sky | Blue skies, warm ground |
+| Warm | Glowing orange tones |
+
 ## How it finds a shot
 
-It takes its time: it waits until the phone is steady, for at most two and a half seconds, and uses the sharpest picture it saw.
+It scans quietly while you point the camera, before you tap. It waits until the phone is steady, uses the sharpest picture it saw,
+and scans again when the view changes, or after 10 seconds. If you tap before it's done, the button is dim until the frame is there.
 
 Then a small recognition model inside the app names the things it knows and marks where they are. A frame scores higher when it
 holds one of them whole, or several that stand together, and lower when it cuts one. It works out where a person's head must be, even
@@ -87,10 +110,10 @@ the COCO photos, under the Apache 2.0 licence (`app/src/main/assets/things-licen
   shape and contrast only.
 - Someone far off, half hidden or in the dark can be missed, and then still be cut.
 - In a wide view it favours variety (sky, land and water together). A quiet shot of one thing, like only clouds or only
-  waves, now comes later: tap **Another idea**.
-- Dense leaves, crowded rooms and full tables have no clear subject. Expect to tap **Another idea** more often there.
+  waves, now comes later: tap **Another**.
+- Dense leaves, crowded rooms and full tables have no clear subject. Expect to tap **Another** more often there.
 - Food that fills the whole photo can't be shown whole, because a frame is always smaller than the view. Step back a little.
-- A big object of several colours can still be cut. Step back a little, or tap **Another idea**.
+- A big object of several colours can still be cut. Step back a little, or tap **Another**.
 - A frame around something that moves (a playing TV, a waving flag) can be nudged a little when you move the phone too.
 - If you swing the phone away quickly the frame turns grey. Point back at the shot and it picks up again.
 

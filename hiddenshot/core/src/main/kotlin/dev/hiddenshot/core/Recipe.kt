@@ -21,12 +21,16 @@ class Recipe(
     private val fade: Float = 0f,
     private val shadows: Triple<Float, Float, Float> = NONE,
     private val highlights: Triple<Float, Float, Float> = NONE,
+    /** Colours the tones between, and leaves black and white alone. */
+    private val mids: Triple<Float, Float, Float> = NONE,
     /** Turns greens towards olive (above 0) or teal (below 0). */
     private val greens: Float = 0f,
     /** Black and white: how much red, green and blue light count. */
     private val mono: Triple<Float, Float, Float>? = null,
     val grain: Float = 0f,
     val vignette: Float = 0f,
+    /** One of the films, which have their own list in the app. */
+    val film: Boolean = false,
 ) {
     fun develop(r0: Float, g0: Float, b0: Float, out: FloatArray) {
         val gain = 2f.pow(light)
@@ -53,9 +57,10 @@ class Recipe(
         val l = (LR * r + LG * g + LB * b).coerceIn(0f, 1f)
         val dark = (1 - l) * (1 - l)
         val bright = l * l
-        out[0] = lift(r + shadows.first * dark + highlights.first * bright)
-        out[1] = lift(g + shadows.second * dark + highlights.second * bright)
-        out[2] = lift(b + shadows.third * dark + highlights.third * bright)
+        val mid = 4 * l * (1 - l)
+        out[0] = lift(r + shadows.first * dark + highlights.first * bright + mids.first * mid)
+        out[1] = lift(g + shadows.second * dark + highlights.second * bright + mids.second * mid)
+        out[2] = lift(b + shadows.third * dark + highlights.third * bright + mids.third * mid)
     }
 
     /** An S-curve for contrast that never clips: it bends the tones between black and white. */
@@ -108,38 +113,78 @@ class Recipe(
             Recipe("sepia", "Old Album", "Brown tones and dark corners.",
                 contrast = -0.08f, mono = Triple(0.35f, 0.55f, 0.1f), fade = 0.05f,
                 shadows = Triple(0.06f, 0.02f, -0.02f), highlights = Triple(0.03f, 0f, -0.1f), grain = 0.4f, vignette = 0.3f),
+            Recipe("dark", "Dark", "Low-key, deep shadows.",
+                light = -0.32f, contrast = 0.35f, colour = 0.05f, warmth = 0.35f, shadows = Triple(-0.03f, -0.03f, -0.03f),
+                mids = Triple(-0.025f, -0.06f, -0.08f), vignette = 0.25f, film = true),
+            Recipe("drama", "Drama", "Hard contrast, green shadows.",
+                light = -0.08f, contrast = 0.85f, colour = 0.1f, warmth = 0.3f, shadows = Triple(-0.045f, 0.06f, -0.01f),
+                highlights = Triple(0.03f, 0.01f, -0.06f), vignette = 0.18f, film = true),
+            Recipe("editorial", "Editorial", "Rich and golden, for portraits.",
+                light = 0.08f, contrast = 0.3f, colour = 0.02f, warmth = 0.42f, tint = 0.08f,
+                highlights = Triple(0.02f, 0.01f, -0.03f), mids = Triple(0.03f, 0.01f, -0.05f), film = true),
+            Recipe("fresh", "Fresh", "Clean and airy, a hint of mint.",
+                light = 0.28f, contrast = 0.1f, colour = -0.1f, fade = 0.03f, shadows = Triple(0.05f, -0.01f, 0.05f),
+                highlights = Triple(-0.1f, 0f, -0.025f), mids = Triple(0.05f, 0.005f, -0.02f), film = true),
+            Recipe("lowlight", "Low Light", "Cool and dim, for the night.",
+                light = -0.15f, contrast = 0.15f, colour = -0.25f, warmth = -0.12f, shadows = Triple(-0.02f, 0f, 0.03f),
+                highlights = Triple(-0.1f, -0.05f, 0f), mids = Triple(-0.035f, -0.035f, -0.035f), vignette = 0.1f, film = true),
+            Recipe("vintage", "Sepia", "Clean vintage brown.",
+                light = 0.14f, contrast = 0.35f, mono = Triple(0.4f, 0.5f, 0.1f), mids = Triple(0.085f, 0f, -0.105f), film = true),
+            Recipe("sky", "Sky", "Blue skies, warm ground.",
+                light = 0.12f, contrast = 0.4f, colour = 0.22f, warmth = 0.02f, tint = 0.08f, shadows = Triple(0.04f, -0.015f, 0f),
+                highlights = Triple(-0.12f, 0.03f, 0.02f), mids = Triple(0.045f, 0f, -0.02f), film = true),
+            Recipe("warm", "Warm", "Glowing orange tones.",
+                light = 0.1f, contrast = 0.35f, colour = 0.15f, warmth = 0.45f, tint = 0.15f,
+                highlights = Triple(0f, 0f, 0.05f), mids = Triple(0.07f, 0f, -0.09f), film = true),
         )
     }
 }
 
-/** A recipe worked out in advance for a grid of colours, so it's quick for video and for full-size photos. */
-class Lut(private val recipe: Recipe) {
+/** A look worked out in advance for a grid of colours, so it's quick for video and for full-size photos. */
+class Lut private constructor(private val v: FloatArray, private val grain: Float, val vignette: Float) {
+    constructor(recipe: Recipe) : this(grid(recipe::develop), recipe.grain, recipe.vignette)
+
     /** [SIZE] squares of [SIZE] x [SIZE], side by side: red across, green down, blue picks the square. */
     val strip = IntArray(SIZE * SIZE * SIZE)
-    private val v = FloatArray(SIZE * SIZE * SIZE * 3)
 
     init {
-        val o = FloatArray(3)
-        val m = (SIZE - 1).toFloat()
         for (b in 0 until SIZE) for (g in 0 until SIZE) for (r in 0 until SIZE) {
-            recipe.develop(r / m, g / m, b / m, o)
-            val i = (b * SIZE + g) * SIZE + r
-            for (c in 0..2) v[i * 3 + c] = o[c] * 255f
-            strip[g * SIZE * SIZE + b * SIZE + r] = (0xff shl 24) or
-                ((o[0] * 255 + 0.5f).toInt() shl 16) or ((o[1] * 255 + 0.5f).toInt() shl 8) or (o[2] * 255 + 0.5f).toInt()
+            val i = ((b * SIZE + g) * SIZE + r) * 3
+            strip[g * SIZE * SIZE + b * SIZE + r] = (0xff shl 24) or (clamp(v[i]) shl 16) or (clamp(v[i + 1]) shl 8) or clamp(v[i + 2])
         }
+    }
+
+    /** The same look, weaker: 1 is all of it, 0 is the plain picture. */
+    fun at(strength: Float): Lut {
+        if (strength >= 1f) return this
+        val k = strength.coerceAtLeast(0f)
+        val plain = grid { r, g, b, o -> o[0] = r; o[1] = g; o[2] = b }
+        return Lut(FloatArray(v.size) { plain[it] + (v[it] - plain[it]) * k }, grain * k, vignette * k)
+    }
+
+    /** This look with someone's own edits on top. */
+    fun with(edit: Edit): Lut {
+        if (edit == Edit.NONE) return this
+        val o = FloatArray(3)
+        val to = FloatArray(v.size)
+        for (i in v.indices step 3) {
+            edit.develop(v[i] / 255f, v[i + 1] / 255f, v[i + 2] / 255f, o)
+            for (c in 0..2) to[i + c] = o[c] * 255f
+        }
+        return Lut(to, grain, vignette + edit.corners / 200f)
     }
 
     /**
      * Develops rows of a photo in place. [px] holds full rows of a [w] x [h] picture, starting at row [y0].
      * Every row depends only on its own position, so the work can be split up freely.
+     * Dark corners go around [frame], as they will in the photo that's cut out of it.
      */
-    fun develop(px: IntArray, w: Int, h: Int, y0: Int, rows: Int) {
+    fun develop(px: IntArray, w: Int, h: Int, y0: Int, rows: Int, frame: Box = Box.FULL) {
         val k = (SIZE - 1) / 255f
-        val grain = recipe.grain * 26f
+        val grain = grain * 26f
         val clump = max(1, min(w, h) / 1100)
         for (y in y0 until y0 + rows) {
-            val ny = (y + 0.5f) / h * 2 - 1
+            val ny = ((y + 0.5f) / h - frame.t) / frame.h * 2 - 1
             for (x in 0 until w) {
                 val at = (y - y0) * w + x
                 val p = px[at]
@@ -148,9 +193,9 @@ class Lut(private val recipe: Recipe) {
                 val dr = fr - ir; val dg = fg - ig; val db = fb - ib
                 val i = ((ib * SIZE + ig) * SIZE + ir) * 3
                 var shade = 1f
-                if (recipe.vignette > 0f) {
-                    val nx = (x + 0.5f) / w * 2 - 1
-                    shade = shade(nx, ny, recipe.vignette)
+                if (vignette > 0f) {
+                    val nx = ((x + 0.5f) / w - frame.l) / frame.w * 2 - 1
+                    shade = shade(nx, ny, vignette)
                 }
                 val r = mix(i, dr, dg, db) * shade
                 val g = mix(i + 1, dr, dg, db) * shade
@@ -179,6 +224,18 @@ class Lut(private val recipe: Recipe) {
 
     companion object {
         const val SIZE = 32
+
+        /** What [develop] makes of every colour on the grid, 0 to 255. */
+        private fun grid(develop: (Float, Float, Float, FloatArray) -> Unit): FloatArray {
+            val v = FloatArray(SIZE * SIZE * SIZE * 3)
+            val o = FloatArray(3)
+            val m = (SIZE - 1).toFloat()
+            for (b in 0 until SIZE) for (g in 0 until SIZE) for (r in 0 until SIZE) {
+                develop(r / m, g / m, b / m, o)
+                for (c in 0..2) v[((b * SIZE + g) * SIZE + r) * 3 + c] = o[c] * 255f
+            }
+            return v
+        }
 
         /** Darkening towards the corners. The preview's shader uses the same sum. */
         fun shade(nx: Float, ny: Float, amount: Float): Float {

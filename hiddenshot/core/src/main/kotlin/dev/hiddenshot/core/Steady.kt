@@ -3,20 +3,26 @@ package dev.hiddenshot.core
 import kotlin.math.abs
 
 /**
- * Waits for a good moment: the phone has just been tapped, so it shakes, and one picture taken right then is often
- * blurred. This watches for a second or so and points out the sharpest picture of the view it ends on.
+ * Waits for a good moment: a phone in the hand shakes, and one picture taken at random is often blurred. This watches
+ * for a second or so and points out the sharpest picture of the view it ends on. In a [hurry] it settles for what it
+ * has after a while. Otherwise it waits until the phone is still, however long that takes.
  */
-class Steady {
+class Steady(private var hurry: Boolean = true) {
     enum class Step { WAIT, BEST, DONE }
 
     private var start = -1L
+    private var hurried = -1L
     private var before: FloatArray? = null
     private var top = 0f
     private var still = 0
 
+    /** Someone is waiting now. */
+    fun hurry() { hurry = true }
+
     /** [time] is in nanoseconds. BEST: keep this picture. DONE: use the last one kept. */
     fun add(img: Img, time: Long): Step {
         if (start < 0) start = time
+        if (hurry && hurried < 0) hurried = time
         val now = img.shrunk(img.w / 8, img.h / 8).y
         val was = before
         before = now
@@ -28,7 +34,8 @@ class Steady {
         still = if (was != null && moved < CALM) still + 1 else 0
         if (moved > AWAY) top = 0f // another view: what was kept is no longer what the camera sees
         val spent = time - start
-        if (top > 0f && (spent > LEAST && still >= 5 || spent > MOST)) return Step.DONE
+        if (top > 0f && (spent > LEAST && still >= 5 || hurry && time - hurried > MOST)) return Step.DONE
+        if (!hurry && still == 0) return Step.WAIT
         val value = sharp(img) / (1f + moved / CALM)
         if (value <= top) return Step.WAIT
         top = value

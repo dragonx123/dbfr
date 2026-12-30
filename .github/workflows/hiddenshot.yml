@@ -74,6 +74,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [camera, photo, zoom]
     permissions:
       contents: read
     steps:
@@ -94,7 +98,7 @@ jobs:
           yes | "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-snapshot -no-boot-anim \
-            -gpu swiftshader_indirect -camera-back virtualscene > emulator.log 2>&1 &
+            -gpu swiftshader_indirect -camera-back ${{ matrix.part == 'zoom' && 'emulated' || 'virtualscene' }} > emulator.log 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           timeout 240 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' ||
             { cat emulator.log; exit 1; }
@@ -106,7 +110,7 @@ jobs:
           curl -fsSL -o face.png https://raw.githubusercontent.com/scikit-image/scikit-image/v0.22.0/skimage/data/astronaut.png
           echo "88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5  face.png" | sha256sum -c
           montage face.png face.png face.png face.png -tile 4x1 -geometry 480x480+16+500 -background '#8a7a68' crowd.jpg
-          hiddenshot/smoke.sh HiddenShot.apk
+          hiddenshot/smoke.sh HiddenShot.apk ${{ matrix.part }}
 
       - name: Screenshots, small, in the log
         if: always()
@@ -116,7 +120,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: HiddenShot-screens
+          name: HiddenShot-screens-${{ matrix.part }}
           path: |
             shots
             emulator.log
