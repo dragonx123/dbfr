@@ -62,8 +62,9 @@ object Stills {
     private fun again(from: ContentResolver, uri: Uri, maxPixels: Double, why: Exception): Bitmap {
         for (wait in longArrayOf(0, 300, 900, 1800)) {
             Thread.sleep(wait)
+            val said = from.openFileDescriptor(uri, "r")?.use { it.statSize }
             val all = from.openInputStream(uri)?.use { it.readBytes() } ?: throw why
-            Log.w("HiddenShot", "Photo: only a part came through, once more after $wait ms, with ${all.size} bytes")
+            Log.w("HiddenShot", "Photo: only a part came through, once more after $wait ms, with ${all.size} of $said bytes")
             try { return open(ImageDecoder.createSource(ByteBuffer.wrap(all)), maxPixels) } catch (e: ImageDecoder.DecodeException) { }
         }
         throw why

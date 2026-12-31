@@ -128,11 +128,13 @@ newest() { adb shell "ls -t '/sdcard/Pictures/Hidden Shot/'*.jpg | head -1" | tr
 # Every saved photo has to be there down to the two bytes that end one.
 complete() {
   local all; all=$(adb shell 'cd "/sdcard/Pictures/Hidden Shot" && for f in *.jpg; do echo "$f $(stat -c %s "$f") $(tail -c 2 "$f" | xxd -p)"; done' </dev/null | tr -d '\r')
-  echo "$(echo "$all" | grep -c 'ffd9$') of $(echo "$all" | grep -c jpg) photos are whole"
+  echo "$all"; echo "$(echo "$all" | grep -c 'ffd9$') of $(echo "$all" | grep -c jpg) photos are whole"
   echo "$all" | grep jpg | grep -v 'ffd9$' && fail "a photo isn't whole"
   return 0
 }
-saved() { adb shell "ls '/sdcard/Pictures/Hidden Shot' 2>/dev/null" | grep -c jpg; }
+# From Android's list, and not from the folder: looking at a photo there while it's being written makes Android remember it as
+# half as long, and then it's cut off for whoever opens it next.
+saved() { adb shell "content query --uri content://media/external/images/media --projection _display_name:is_pending --where \"relative_path='Pictures/Hidden Shot/'\"" </dev/null | grep -c 'jpg.*is_pending=0'; }
 # Two fingers on a line through the middle of the picture, going from this far apart to that far. Leaves the zoom in Z.
 pinch() {
   local dev; dev=$(adb shell getevent -pl | tr -d '\r' | grep -B1 'multi_touch_1"' | sed -n 's/.*: \(\/dev.*\)/\1/p')
