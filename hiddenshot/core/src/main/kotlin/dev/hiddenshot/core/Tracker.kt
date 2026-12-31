@@ -132,6 +132,8 @@ class Tracker private constructor() {
             if (px.size >= MIN_POINTS) found = best(cur, if (zoom == 1f) near else near + Pose.SAME)
             if (found == null) was.restore()
         }
+        // Something plain has few corners, but it still has edges.
+        if (found == null && holding) found = lay(cur, if (zoom == 1f) guesses else guesses + before)
         if (found == null) found = search(cur)
         last = cur
         holding = found != null
@@ -298,6 +300,86 @@ class Tracker private constructor() {
         return if (va < n || vb < n) 0f else (ab - a * b / n) / sqrt(va * vb)
     }
 
+    /** Lays the whole reference picture over the new one, from the best of the [guesses]. Null when it doesn't fit well anywhere. */
+    private fun lay(cur: Array<Level>, guesses: List<Pose>, least: Float = 0.85f): Found? {
+        var top = least
+        var pick: Pose? = null
+        for (g in guesses) {
+            var p = g
+            for (l in 2 downTo 1) p = slide(key[l], cur[l], 1f / (1 shl l), p) ?: return null
+            if (p.scale !in 0.4f..2.5f) continue
+            val m = agreement(cur, p)
+            if (m > top + (if (pick == null) 0f else 0.01f)) { top = m; pick = p }
+        }
+        return pick?.let { Found(it, 1f, 1f) }
+    }
+
+    /**
+     * Moves, turns and sizes [k] until its edges are on those of [c], starting from [guess]. Both are [f] times as large as
+     * the picture. What the edges don't tell, such as how far along a straight one it is, stays as guessed.
+     */
+    private fun slide(k: Level, c: Level, f: Float, guess: Pose): Pose? {
+        var p = guess
+        val at = place(base)
+        val mx = k.w / 2f; val my = k.h / 2f
+        val all = (k.w / 2 - 1) * (k.h / 2 - 1)
+        val here = FloatArray(all); val there = FloatArray(all); val spot = IntArray(all)
+        for (round in 0 until 14) {
+            var n = 0
+            var a = 0f; var b = 0f; var aa = 0f; var bb = 0f
+            for (y in 1 until k.h - 1 step 2) for (x in 1 until k.w - 1 step 2) {
+                val u = p.x((x + 0.5f) / f, (y + 0.5f) / f) * f; val v = p.y((x + 0.5f) / f, (y + 0.5f) / f) * f
+                if (u < 1 || v < 1 || u > c.w - 1 || v > c.h - 1) continue
+                val s = k.v[y * k.w + x]; val t = c.at(u, v)
+                here[n] = s; there[n] = t; spot[n] = y * k.w + x
+                a += s; b += t; aa += s * s; bb += t * t
+                n++
+            }
+            if (n < 100) return null
+            val va = aa - a * a / n; val vb = bb - b * b / n
+            if (va < n || vb < n) return null
+            val gain = sqrt(va / vb).coerceIn(0.5f, 2f)
+            // How each spot's brightness changes with the size, the turn, and a move to the right and down.
+            val m = Array(4) { DoubleArray(5) }
+            val j = FloatArray(4)
+            for (i in 0 until n) {
+                val q = spot[i]; val x = q % k.w; val y = q / k.w
+                val gx = (k.v[q + 1] - k.v[q - 1]) / 2; val gy = (k.v[q + k.w] - k.v[q - k.w]) / 2
+                val e = (there[i] - b / n) * gain - (here[i] - a / n)
+                val rx = (x + 0.5f - mx) / mx; val ry = (y + 0.5f - my) / mx
+                j[0] = gx * rx + gy * ry; j[1] = gy * rx - gx * ry; j[2] = gx; j[3] = gy
+                val near = x + 0.5f in at.l * k.w..at.r * k.w && y + 0.5f in at.t * k.h..at.b * k.h
+                // Whatever looks very different has moved by itself, or something is in front of it.
+                val weight = (if (near) 1f else 0.4f) / (1 + e * e / 400)
+                for (r in 0..3) {
+                    for (o in 0..3) m[r][o] += (weight * j[r] * j[o]).toDouble()
+                    m[r][4] += (weight * j[r] * e).toDouble()
+                }
+            }
+            for (r in 0..3) m[r][r] += 2.0 * n
+            val d = solve(m)
+            // The step is one in the reference picture, so it's undone there.
+            val size = 1 + d[0] / mx; val turn = d[1] / mx
+            val step = Pose(size, turn, (mx - size * mx + turn * my + d[2]) / f, (my - turn * mx - size * my + d[3]) / f)
+            p = p.after(step)
+            if (abs(d[0]) + abs(d[1]) + abs(d[2]) + abs(d[3]) < 0.02f) break
+        }
+        return p
+    }
+
+    /** Four equations with four unknowns. */
+    private fun solve(m: Array<DoubleArray>): FloatArray {
+        for (c in 0..3) {
+            val best = (c..3).maxBy { abs(m[it][c]) }
+            val t = m[c]; m[c] = m[best]; m[best] = t
+            for (r in 0..3) if (r != c) {
+                val k = m[r][c] / m[c][c]
+                for (o in c..4) m[r][o] -= k * m[c][o]
+            }
+        }
+        return FloatArray(4) { (m[it][4] / m[it][it]).toFloat() }
+    }
+
     private fun solve(cur: Array<Level>, guess: Pose): Found? {
         val w = cur[0].w; val h = cur[0].h
         val fx = FloatArray(px.size); val fy = FloatArray(px.size)
@@ -444,7 +526,9 @@ class Tracker private constructor() {
     private fun search(cur: Array<Level>): Found? {
         val tries = SIZES.map { it to coarse(key.last(), cur.last(), it, 0.35f) }.sortedByDescending { it.second.match }
             .take(3).filter { it.second.match > 0.5f }
-        return best(cur, listOf(pose) + tries.map { (size, s) -> Pose(size, 0f, s.x * COARSE, s.y * COARSE) }, 0.6f)
+        val guesses = listOf(pose) + tries.map { (size, s) -> Pose(size, 0f, s.x * COARSE, s.y * COARSE) }
+        // Without knowing where it was a moment ago, it has to be sure.
+        return best(cur, guesses, 0.6f) ?: lay(cur, guesses, 0.92f)
     }
 
     /** The shift that best lays the tiny picture [from], scaled by [size], over [to]. */

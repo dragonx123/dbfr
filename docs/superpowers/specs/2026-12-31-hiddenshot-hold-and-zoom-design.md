@@ -10,7 +10,9 @@ near slides past what's far, and soon less than a third of the spots fit. The te
 - When the first picture doesn't fit and the phone has really moved, the last picture stands in for it: that was a moment ago.
 - A picture that fits badly after a real move is replaced by a new one before it's too late.
 - In a blurred picture, rougher shapes will do.
-- None of this happens while the phone is about still. Then it's something in the scene that moves, like a television, and the frame stays.
+- Something plain has too few small corners to go by, most of all from nearby. Then the whole picture is laid over the new one by its
+  edges. That also finds the shot again when the camera reports its zoom late.
+- The stand-in and the new picture aren't used while the phone is about still. Then it's something in the scene that moves, like a television, and the frame stays.
 - After a real jerk it may still take a few pictures to find the shot. Up to 0.7 seconds of that isn't called lost, as before.
 
 ## Zooming in
