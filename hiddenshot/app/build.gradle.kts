@@ -6,7 +6,7 @@ plugins {
 }
 
 val buildNumber = (findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
-val appVersion = "2.6"
+val appVersion = "2.7"
 val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { file(it).exists() }
 val keystorePass = System.getenv("ANDROID_KEYSTORE_PASS")
 

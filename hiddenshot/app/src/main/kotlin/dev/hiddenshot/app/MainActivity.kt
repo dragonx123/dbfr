@@ -39,6 +39,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.hiddenshot.core.Aim
+import dev.hiddenshot.core.Approach
 import dev.hiddenshot.core.Box
 import dev.hiddenshot.core.Choices
 import dev.hiddenshot.core.Cutter
@@ -159,6 +160,8 @@ class MainActivity : Activity(), CameraEngine.Listener {
     /** It takes the photo by itself. */
     private var auto = false
     private val plumb = Plumb()
+    /** Zooms in on the frame when someone touches it. */
+    private val approach = Approach()
     /** The front camera is on. */
     private var front = false
     /** The self-timer, in seconds, and how many there are to go. */
@@ -233,11 +236,17 @@ class MainActivity : Activity(), CameraEngine.Listener {
             onShoot = { if (auto && aim != null && inRing && opened == null && left == 0) { Log.i("HiddenShot", "Shoots by itself"); shoot(false) } }
         }
         frame = FrameView(this).apply {
-            onZoom = { if (it == null) camera.zoom.rest() else { camera.zoom.by(it); live.zoomed() } }
+            onZoom = { if (it == null) camera.zoom.rest() else { approach.stop(); camera.zoom.by(it); live.zoomed() } }
             onLive = { if (aim == null) null else live.drawn }
             onDrag = ::dragged
             onCorner = { corners.tight = it }
-            onTap = { x, y -> if (opened == null) lookAt(x, y) else if (choices != null && !strip.isOpen) { shelf.tapped(); refresh() } }
+            onTap = { x, y, inside ->
+                when {
+                    inside -> touched(x, y)
+                    opened == null -> lookAt(x, y)
+                    choices != null && !strip.isOpen -> { shelf.tapped(); refresh() }
+                }
+            }
             contentDescription = "The picture"
         }
         allow = LinearLayout(this).apply {
@@ -515,7 +524,8 @@ class MainActivity : Activity(), CameraEngine.Listener {
         when {
             idea != null -> {
                 pill.say(idea.title, if (o != null && strip.isOpen) COMPARE else if (o != null || finger != null) idea.kind.why
-                else Guide.say(a!!.box.turned(held), a.holding, inRing, plumb.crooked, live.waiting, front, rings < LEARNED))
+                else Guide.say(a!!.box.turned(held), a.holding, inRing, plumb.crooked, live.waiting, front, rings < LEARNED,
+                    zooms = camera.zoom.most > 1.5f && !approach.going, nearing = camera.zoom.most > 1.5f && approach.going))
             }
             o != null -> pill.say("Your photo", if (strip.isOpen) COMPARE else "Pick a film, edit it, or find a shot in it.")
             // Only until someone has found the button.
@@ -601,6 +611,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
             o.idea = key
             return showIdea(o)
         }
+        approach.leave()
         camera.handler.post { hunt.pick(key)?.let(::found) }
     }
 
@@ -646,12 +657,33 @@ class MainActivity : Activity(), CameraEngine.Listener {
         }.also { ui.postDelayed(it, 3500) }
     }
 
-    /** Someone tapped the live picture: what's there should be sharp, and have the right light. */
-    private fun lookAt(x: Float, y: Float) {
+    /** Someone tapped the frame: that gets closer to it, or back again. */
+    private fun touched(x: Float, y: Float) {
+        val out = if (opened != null) frame.closeUp else approach.near
+        if (out) farther()
+        else if (opened != null) {
+            // The other shots would be in the way.
+            shelf.dragged()
+            frame.approach(true)
+        } else {
+            if (camera.zoom.most > 1f && aim?.holding == true) approach.start(camera.zoom.want)
+            lookAt(x, y, approach.going)
+        }
+        if (out || opened != null || approach.going) Log.i("HiddenShot", "Closer: ${if (out) "out" else "in"}")
+        refresh()
+    }
+
+    private fun farther() { if (opened != null) frame.approach(false) else approach.leave() }
+
+    /**
+     * Someone tapped the live picture: what's there should be sharp, and have the right light. When it's [nearing], the place
+     * moves on the screen, and gets no circle.
+     */
+    private fun lookAt(x: Float, y: Float, nearing: Boolean = false) {
         if (!hasCamera()) return
         // They've seen the other shots, and want to see the picture now. Another brings them back.
         shelf.dragged()
-        frame.mark(x, y)
+        if (!nearing) frame.mark(x, y)
         lighter = 0
         keepLight()
         refresh()
@@ -740,6 +772,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
         if (looking) return
         looking = true
         clearNote()
+        approach.leave()
         camera.handler.post {
             val ready = if (hunt.aim != null) hunt.next() else hunt.take(held)
             if (ready != null) return@post found(ready)
@@ -861,7 +894,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
         val a = aim
         if (a == null) { finger = null; live.finger = null; return }
         if (to != null) {
-            if (last == null) clearNote()
+            if (last == null) { clearNote(); approach.pause() }
             live.finger = to
             aim = Aim(a.idea.yours(to), to, true)
             return refresh()
@@ -904,6 +937,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
 
     private fun dropFrame() {
         val now = ++cleared
+        approach.leave()
         camera.handler.post { seenTo = now; forget() }
         looking = false
         aim = null
@@ -1015,6 +1049,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
         val t = texture ?: return
         if (!resumed || !hasCamera() || opened != null) return
         live.displayTurn = displayTurn()
+        approach.stop()
         camera.handler.post { spot = null }
         lighter = 0
         lightUntil = 0
@@ -1092,6 +1127,12 @@ class MainActivity : Activity(), CameraEngine.Listener {
             }
         }
         followSpot(img, time, now?.holding == true, grown)
+        // Not while a photo is about to be taken: that one waits for the zoom.
+        if (!busy) {
+            val z = camera.zoom
+            val to = approach.step(now?.takeIf { it.holding }?.box, had, z.want, z.most, time)
+            if (to != z.want) { z.to(to); live.zoomed() }
+        }
         due?.let { if (camera.zoom.close(time)) it.run() }
         search(img, time, grown)
         if (drawer.isOpen && time - previewAt > 900_000_000L) {
@@ -1275,7 +1316,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
                     if (old !== frame.plain) old?.recycle()
                     frame.plain = plain
                     // The frame turns at the very moment the photo does.
-                    if (o.shown != shape) { o.shown = shape; frame.show(o.idea?.box, true, false) }
+                    if (o.shown != shape) { o.shown = shape; frame.approach(false); frame.show(o.idea?.box, true, false) }
                 }
             } catch (e: Throwable) { Log.w("HiddenShot", "develop", e) }
         }
@@ -1393,6 +1434,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
             left > 0 -> stopCounting()
             drawer.isOpen -> drawer.close()
             strip.isOpen -> strip.close()
+            if (opened != null) frame.closeUp else aim != null && approach.near -> { farther(); refresh() }
             opened != null -> leavePhoto()
             aim != null -> dropFrame()
             else -> @Suppress("DEPRECATION") super.onBackPressed()

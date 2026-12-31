@@ -37,6 +37,7 @@ class HowTo(context: Context, private val onCover: (Boolean) -> Unit, private va
         step(page, 3, "Shoot", "The ring closes with a light buzz. Press the round button. Only what's inside the frame is saved.")
         page.addView(words("Good to know", 19f, Color.WHITE, true).apply { isAccessibilityHeading = true; setPadding(0, dp(28), 0, dp(4)) })
         more(page, R.drawable.ic_find, "Not the one?", "Tap Another, or one of the small pictures. They're all the shots it found.")
+        more(page, R.drawable.ic_near, "Closer?", "Tap inside the frame: it zooms in until the frame fills the screen. Tap it again to go back.")
         more(page, R.drawable.ic_drag, "Nearly right?", "Drag the frame: its middle moves it, a side or a corner changes its size.")
         more(page, R.drawable.ic_light, "Too dark, or not sharp?", "Tap that place in the picture. The slider under it makes the picture lighter or darker.")
         more(page, R.drawable.ic_straighten, "Two lines beside the ring?", "The phone is crooked. Bring the lines together.")

@@ -15,6 +15,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import dev.hiddenshot.core.Box
 import dev.hiddenshot.core.Grip
 import kotlin.math.hypot
@@ -32,8 +33,8 @@ class FrameView(context: Context) : View(context) {
     var onDrag: (Box?) -> Unit = {}
     /** Where the frame is on the live picture, which isn't drawn here. */
     var onLive: () -> Box? = { null }
-    /** A tap on the picture, and where: 0 to 1, from the left and from the top. */
-    var onTap: (Float, Float) -> Unit = { _, _ -> }
+    /** A tap on the picture, and where: 0 to 1, from the left and from the top. True when that's inside the frame. */
+    var onTap: (Float, Float, Boolean) -> Unit = { _, _, _ -> }
     /** Whether the frame has come right into a corner of the picture. */
     var onCorner: (Boolean) -> Unit = {}
     /** The open photo without its film and its edits. Shown while a finger rests on the picture. */
@@ -43,7 +44,7 @@ class FrameView(context: Context) : View(context) {
         set(v) { if (field != v) { field = v; invalidate() } }
     /** A photo to show under the frame. Null shows the live picture behind this view. */
     var photo: Bitmap? = null
-        set(v) { field = v; setBackgroundColor(if (v != null) Colours.BACK else Color.TRANSPARENT); invalidate() }
+        set(v) { field = v; if (v == null) { nearer?.cancel(); nearness = 0f; subject = null; closeUp = false }; setBackgroundColor(if (v != null) Colours.BACK else Color.TRANSPARENT); invalidate() }
 
     private val d = resources.displayMetrics.density
     private var box: Box? = null
@@ -69,6 +70,8 @@ class FrameView(context: Context) : View(context) {
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
+    /** It came down inside the frame. */
+    private var inside = false
     /** Only one finger so far, and it hasn't moved. */
     private var tapping = false
     private var comparing = false
@@ -105,6 +108,7 @@ class FrameView(context: Context) : View(context) {
     /** Shows the frame at [to]. [glide] slides it there from where it was, for a new idea. */
     fun show(to: Box?, hold: Boolean, glide: Boolean) {
         if (to == null) { grip = null; dragging = false } else if (dragging) return
+        if (glide || to == null) approach(false)
         if (glide && to != null) {
             mover?.cancel()
             from = box?.let { mix(from ?: it, it, slide) } ?: Box(-0.1f, -0.1f, 1.1f, 1.1f)
@@ -135,6 +139,8 @@ class FrameView(context: Context) : View(context) {
                 val b = if (photo == null) onLive() else box
                 grip = b?.let { Grip.on(it, (e.x - area.left) / area.width(), (e.y - area.top) / area.height(), near / area.width(), near / area.height()) }
                 start = b ?: Box.FULL
+                val x = (e.x - area.left) / area.width(); val y = (e.y - area.top) / area.height()
+                inside = b != null && x > b.l && x < b.r && y > b.t && y < b.b
                 if (plain != null) postDelayed(compare, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> move(e)
@@ -143,7 +149,7 @@ class FrameView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 move(e)
                 letGo()
-                if (tapping && e.eventTime - e.downTime < ViewConfiguration.getLongPressTimeout()) onTap((e.x / width).coerceIn(0f, 1f), (e.y / height).coerceIn(0f, 1f))
+                if (tapping && e.eventTime - e.downTime < ViewConfiguration.getLongPressTimeout()) onTap((e.x / width).coerceIn(0f, 1f), (e.y / height).coerceIn(0f, 1f), inside)
             }
             MotionEvent.ACTION_CANCEL -> letGo()
         }
@@ -182,6 +188,37 @@ class FrameView(context: Context) : View(context) {
             val k = min(width.toFloat() / it.width, height.toFloat() / it.height)
             val w = it.width * k; val h = it.height * k
             area.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
+            val s = subject
+            if (s != null && nearness > 0f) {
+                // Large enough for the frame to fill the view, and moved so that it's in the middle. No empty edge comes in for that.
+                val n = min(0.92f * min(width / (s.w * w), height / (s.h * h)), MOST).coerceAtLeast(1f)
+                fun place(size: Float, at: Float, view: Float) = if (size <= view) (view - size) / 2 else (view / 2 - at * size).coerceIn(view - size, 0f)
+                val l = place(w * n, s.cx, width.toFloat()); val t = place(h * n, s.cy, height.toFloat())
+                fun go(from: Float, to: Float) = from + (to - from) * nearness
+                area.set(go(area.left, l), go(area.top, t), go(area.right, l + w * n), go(area.bottom, t + h * n))
+            }
+        }
+    }
+
+    /** What an open photo is enlarged for, and how far that is: from 0 to 1. */
+    private var subject: Box? = null
+    private var nearness = 0f
+    private var nearer: ValueAnimator? = null
+    /** An open photo is enlarged, or about to be. */
+    var closeUp = false
+        private set
+
+    /** Enlarges the open photo until the frame fills the view, or shows all of it again. The photo itself stays as it is. */
+    fun approach(on: Boolean) {
+        if (on == closeUp || on && (photo == null || box == null)) return
+        closeUp = on
+        if (on) subject = box
+        nearer?.cancel()
+        nearer = ValueAnimator.ofFloat(nearness, if (on) 1f else 0f).apply {
+            duration = 650
+            interpolator = PathInterpolator(0.3f, 0f, 0.15f, 1f)
+            addUpdateListener { nearness = it.animatedValue as Float; invalidate() }
+            start()
         }
     }
 
@@ -284,5 +321,7 @@ class FrameView(context: Context) : View(context) {
     companion object {
         /** How round the frame's corners are, in dp. Only on the screen: a photo has square ones. */
         const val ROUND = 14f
+        /** How many times larger an open photo gets at most. After that there's nothing more to see. */
+        private const val MOST = 4f
     }
 }

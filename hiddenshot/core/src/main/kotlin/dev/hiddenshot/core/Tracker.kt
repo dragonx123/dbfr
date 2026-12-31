@@ -18,6 +18,13 @@ class Pose(val a: Float, val b: Float, val tx: Float, val ty: Float) {
     /** This pose first, then [o]. */
     fun then(o: Pose) = Pose(o.a * a - o.b * b, o.b * a + o.a * b, o.x(tx, ty), o.y(tx, ty))
 
+    /** What's left of this one after [o]: first [o], then the answer, is the same as this. */
+    fun after(o: Pose): Pose {
+        val s = o.a * o.a + o.b * o.b
+        val back = Pose(o.a / s, -o.b / s, -(o.a * o.tx + o.b * o.ty) / s, (o.b * o.tx - o.a * o.ty) / s)
+        return back.then(this)
+    }
+
     companion object { val SAME = Pose(1f, 0f, 0f, 0f) }
 }
 
@@ -116,6 +123,15 @@ class Tracker private constructor() {
         val guesses = if (shift.x == 0f && shift.y == 0f) listOf(pose) else listOf(pose, moved)
         // The zoom may show only in a later picture.
         var found = if (holding) best(cur, if (zoom == 1f) guesses else guesses + before) else null
+        // Someone who turns or moves the phone sees things from another side, and then the reference picture no longer fits.
+        // The last picture was taken a moment ago, so that one does.
+        if (found == null && holding && last !== key && far(before)) {
+            val was = Reference()
+            refer(last, before)
+            val near = guesses.map { it.after(before) }
+            if (px.size >= MIN_POINTS) found = best(cur, if (zoom == 1f) near else near + Pose.SAME)
+            if (found == null) was.restore()
+        }
         if (found == null) found = search(cur)
         last = cur
         holding = found != null
@@ -126,16 +142,38 @@ class Tracker private constructor() {
         }
         pose = found.pose
         // A new reference picture before the old one looks too different to match.
-        val stale = pose.scale !in 0.8f..1.25f || abs(pose.turn) > 0.26f || found.inView < 0.6f
+        // One that fits badly while the phone hardly moved has something moving in it. A new one would only slip a little.
+        val stale = pose.scale !in 0.8f..1.25f || abs(pose.turn) > 0.26f || found.inView < 0.6f || far(pose) && found.agree < 0.6f
         if (stale && box.visible() > 0.6f) {
-            val oldKey = key; val oldBase = base; val oldPose = pose; val ox = px; val oy = py; val op = patches
-            base = base.then(pose)
-            pose = Pose.SAME
-            key = cur
-            choose(box)
-            if (px.size < MIN_POINTS * 2) { key = oldKey; base = oldBase; pose = oldPose; px = ox; py = oy; patches = op }
+            val was = Reference()
+            refer(cur, pose)
+            if (px.size < MIN_POINTS * 2) was.restore()
         }
         return true
+    }
+
+    /** Has the phone really moved since the reference picture, and not just the hand shaken? */
+    private fun far(p: Pose): Boolean {
+        val x = key[0].w / 2f; val y = key[0].h / 2f
+        return hypot(p.x(x, y) - x, p.y(x, y) - y) > key[0].w / 24f
+    }
+
+    /** What the scene is compared with, to go back to. */
+    private inner class Reference {
+        private val key = this@Tracker.key; private val base = this@Tracker.base; private val pose = this@Tracker.pose
+        private val px = this@Tracker.px; private val py = this@Tracker.py; private val patches = this@Tracker.patches
+        fun restore() {
+            this@Tracker.key = key; this@Tracker.base = base; this@Tracker.pose = pose
+            this@Tracker.px = px; this@Tracker.py = py; this@Tracker.patches = patches
+        }
+    }
+
+    /** From now on the scene is compared with this [picture], in which it was at [at]. */
+    private fun refer(picture: Array<Level>, at: Pose) {
+        base = base.then(at)
+        pose = Pose.SAME
+        key = picture
+        choose(box)
     }
 
     // ---- choosing patches ----
@@ -196,7 +234,8 @@ class Tracker private constructor() {
 
     // ---- finding them again ----
 
-    private class Found(val pose: Pose, val inView: Float)
+    /** [inView] is how many of the patches should be in the picture, and [agree] how many of those are where they should be. */
+    private class Found(val pose: Pose, val inView: Float, val agree: Float)
 
     /** Solves from every guess, and keeps the answer that lays the whole picture best over the new one. */
     private fun best(cur: Array<Level>, guesses: List<Pose>, least: Float = 0.45f): Found? {
@@ -211,7 +250,7 @@ class Tracker private constructor() {
         // Something moving inside the frame, like a playing television, drags it along. When most of the picture lines
         // up better the way it was, it's that thing that moved and not the phone.
         val f = pick ?: return null
-        return if (calmer(cur, guesses.first(), f.pose)) Found(guesses.first(), f.inView) else f
+        return if (calmer(cur, guesses.first(), f.pose)) Found(guesses.first(), f.inView, f.agree) else f
     }
 
     /** Does more of the picture line up with [still] than with [moved]? Every patch has one vote, however loud it is. */
@@ -300,7 +339,7 @@ class Tracker private constructor() {
         }
         val inliers = (0 until n).count { agrees(p, it) }
         if (inliers < MIN_POINTS || inliers < expected * 0.35f || p.scale !in 0.4f..2.5f) return null
-        return Found(p, expected.toFloat() / px.size)
+        return Found(p, expected.toFloat() / px.size, inliers.toFloat() / expected)
     }
 
     private fun fit(ins: List<Int>, fx: FloatArray, fy: FloatArray, qx: FloatArray, qy: FloatArray): Pose {
@@ -352,6 +391,8 @@ class Tracker private constructor() {
         var qx = gx; var qy = gy
         val r = PATCH / 2
         var ncc = 0f
+        // Where it is by rougher shapes. In a blurred picture that's all there is.
+        var rough = 0f; var rx = 0f; var ry = 0f
         for (l in key.indices.reversed()) {
             val f = 1f / (1 shl l)
             val c = cur[l]
@@ -390,7 +431,9 @@ class Tracker private constructor() {
             // A coarse level that ran away is worse than the guess it started from.
             if (l > 0 && hypot(ux - qx * f, uy - qy * f) > PATCH) continue
             qx = ux / f; qy = uy / f
+            if (l == 1) { rough = ncc; rx = qx; ry = qy }
         }
+        if (ncc <= 0.8f && rough > 0.88f) { ncc = rough; qx = rx; qy = ry }
         out[0] = qx; out[1] = qy
         return ncc > 0.8f && qx >= 0 && qy >= 0 && qx <= cur[0].w && qy <= cur[0].h
     }

@@ -132,6 +132,15 @@ class ZoomTest {
         z.reset(1f); z.by(3f); assertEquals("a camera without zoom", 1f, z.want, 0f)
     }
 
+    @Test fun `it can be sent somewhere, but not against two fingers`() {
+        val z = Zoom().apply { reset(4f) }
+        z.to(2f); assertEquals(2f, z.want, 0f)
+        z.to(9f); assertEquals(4f, z.want, 0f)
+        assertEquals(4f, z.most, 0f)
+        z.by(0.5f); z.to(4f); assertEquals(2f, z.want, 0f)
+        z.rest(); z.to(3f); assertEquals(3f, z.want, 0f)
+    }
+
     @Test fun `a picture nobody told about counts as the last one before it`() {
         val z = Zoom().apply { reset(8f) }
         z.took(100 * ms, 1f); z.took(133 * ms, 1.1f); z.took(166 * ms, 1.2f)

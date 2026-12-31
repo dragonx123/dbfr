@@ -14,7 +14,10 @@ class Zoom {
     @get:Synchronized
     var want = 1f
         private set
-    private var most = 1f
+    /** How far the camera can zoom. */
+    @get:Synchronized
+    var most = 1f
+        private set
     private var pinching = false
     /** What the camera was last asked for. */
     private var asked = 1f
@@ -48,6 +51,10 @@ class Zoom {
         pinching = true
         want = (want * factor).coerceIn(1f, most)
     }
+
+    /** Goes [there] by itself. Fingers come first. */
+    @Synchronized
+    fun to(there: Float) { if (!pinching) want = there.coerceIn(1f, most) }
 
     /** The fingers are off. */
     @Synchronized

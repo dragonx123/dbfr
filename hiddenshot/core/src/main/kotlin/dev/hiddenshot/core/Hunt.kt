@@ -284,11 +284,12 @@ object Guide {
     /**
      * One short instruction. [box] is in the upright picture. [met] when its middle is in the [Ring], [crooked] when the
      * phone is, and [auto] when the photo is about to be taken by itself. Someone who is [learning] hears more, and with a
-     * [selfie], which is a mirror, there's no left and right.
+     * [selfie], which is a mirror, there's no left and right. With [zooms] a touch on the frame gets closer,
+     * and [nearing] is after that touch.
      */
     fun say(
         box: Box, holding: Boolean, met: Boolean, crooked: Boolean, auto: Boolean,
-        selfie: Boolean = false, learning: Boolean = false,
+        selfie: Boolean = false, learning: Boolean = false, zooms: Boolean = false, nearing: Boolean = false,
     ): String {
         if (!holding) return "Lost it. Point back at the shot"
         val dx = box.cx - 0.5f
@@ -297,11 +298,12 @@ object Guide {
             if (box.visible() < 0.98f && max(abs(dx), abs(dy)) <= 0.05f) return "Step back a little"
             if (selfie) return "Bring the dot into the ring"
             val way = if (abs(dx) > abs(dy)) (if (dx > 0) "Turn right" else "Turn left") else (if (dy > 0) "Tilt down" else "Tilt up")
+            if (nearing) return "$way to zoom in"
             return if (learning) "$way until the dot is in the ring" else way
         }
         if (crooked) return "Straighten the phone"
         if (auto) return "Hold still"
-        if (max(box.w, box.h) < 0.6f) return "Step closer, or shoot now"
+        if (max(box.w, box.h) < 0.6f) return if (zooms) "Tap the frame to zoom in, or shoot now" else "Step closer, or shoot now"
         return if (learning) "That's it. Press the round button" else "That's it. Shoot"
     }
 }

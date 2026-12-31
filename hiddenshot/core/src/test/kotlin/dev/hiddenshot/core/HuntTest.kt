@@ -259,6 +259,15 @@ class HuntTest {
         assertNull(hunt.pinned())
     }
 
+    @Test fun `a small frame can be touched to get closer`() {
+        val small = Box(0.35f, 0.35f, 0.65f, 0.65f)
+        assertEquals("Tap the frame to zoom in, or shoot now", Guide.say(small, true, true, false, false, zooms = true))
+        assertEquals("Step closer, or shoot now", Guide.say(small, true, true, false, false))
+        // Touched, but at the side: it can only go on once it's in the middle.
+        val side = Box(0.6f, 0.4f, 0.9f, 0.7f)
+        assertEquals("Turn right to zoom in", Guide.say(side, true, false, false, false, learning = true, nearing = true))
+    }
+
     @Test fun `someone new gets longer instructions`() {
         val left = Box(0.02f, 0.1f, 0.82f, 0.9f)
         val there = Box(0.1f, 0.1f, 0.9f, 0.9f)

@@ -46,7 +46,20 @@ corners() {
     -define connected-components:mean-color=true -define connected-components:area-threshold=180 -connected-components 8 -format '%@' info: | sed -E 's/([0-9]+)x([0-9]+)\+([0-9]+)\+([0-9]+)/\3 \4 \1 \2/'
 }
 # Puts the row with all the shots away, because one of them has a violet ring too. It may also go by itself.
-bare() { local i; for i in 1 2 3; do sees "Shot [0-9]+ of" || return 0; adb shell input tap $((X + W / 2)) $((P + 40)); sleep 1; done; }
+# When that was inside the frame it zoomed in on it, and has to go back.
+bare() {
+  local i was
+  for i in 1 2 3; do
+    sees "Shot [0-9]+ of" || return 0
+    was=$(touches); adb shell input tap $((X + W / 2)) $((P + 40)); sleep 1
+    [ "$(touches)" = "$was" ] && continue
+    closer in || continue
+    sleep 2; adb shell input tap $((X + W / 2)) $((P + 40)); sleep 3; closer out || fail "a second tap doesn't zoom back out"
+  done
+}
+# What the last touch on the frame did, and how many there were since the log was cleared.
+closer() { adb logcat -d -s HiddenShot | grep "Closer:" | tail -1 | grep -q "$1"; }
+touches() { adb logcat -d -s HiddenShot | grep -c "Closer:"; }
 # Brings it back, and picks the shot with this number.
 pick() {
   sees "Shot [0-9]+ of" || { tap "Another idea"; sleep 2; }
@@ -181,6 +194,21 @@ d=$((1000 * $1 / $2 - 1000 * $3 / $4)); [ "${d#-}" -le 60 ] || fail "the zoomed 
 # As many pixels as that part of a whole photo has: the camera did the zooming, and not only the screen.
 d=$((1000 * $1 / W - 1000 * $3 / $5)); [ "${d#-}" -le 60 ] || fail "the zoomed photo has the wrong size"
 [ "${off:-999}" -le 120 ] || fail "the zoomed photo shows something else than the frame"
+
+# A touch on the frame zooms in on it until it fills the screen, evenly, and another one goes back. First it goes to the middle.
+bare
+set -- $(corners); drag $(($1 + $3 / 2)) $(($2 + $4 / 2)) $((W / 2)) $((H / 2)); set -- $(corners)
+drag $(($1 + $3 - 5)) $(($2 + $4 - 5)) $((W / 2 + 200)) $((H / 2 + 200)); drag $((W / 2 + 60)) $((H / 2 + 60)) $((W / 2)) $((H / 2)); sleep 4; bare; shot small; set -- $(corners); a="$*"; small=$3
+adb logcat -c; adb shell input tap $((X + W / 2)) $((P + H / 2)); sleep 7; shot closer; alive closer; closer in || fail "a touch on the frame does nothing"
+set -- $(corners); echo "Touched: frame from $a to $*"
+[ $# = 4 ] && { [ $3 -ge $((W * 8 / 10)) ] || [ $4 -ge $((H * 8 / 10)) ]; } || fail "it doesn't zoom in on the frame"
+adb logcat -d -s HiddenShot | grep "Zoom:" | tail -2
+convert "$(ls shots/*.png | tail -1)" -crop $(($3 - 40))x$(($4 - 40))+$((X + $1 + 20))+$((P + $2 + 20)) +repage -alpha off -resize '64x64!' seen.png
+tap "Take what"; more "the photo from nearby wasn't saved"; newest; set -- $3 $4 $(size)
+convert newest.jpg -shave $((20 * $3 / $1))x$((20 * $4 / $2)) +repage -resize '64x64!' got.png; off=$(compare -metric MAE seen.png got.png null: 2>&1 | sed 's/.*(\(.*\))/\1/' | awk '{ print int(1000 * $1) }')
+echo "From nearby: frame $1 x $2, photo $3 x $4, $off thousandths apart"; [ "${off:-999}" -le 120 ] || fail "the photo from nearby shows something else than the frame"
+sleep 4; adb shell input tap $((X + W / 2)) $((P + H / 2)); sleep 7; shot away-again; closer out || fail "a second touch doesn't zoom out"
+set -- $(corners); echo "And back: $*"; d=$(($3 - small)); [ "${d#-}" -le 60 ] || fail "it isn't back to where it was"
 
 # A tap on the picture is for what should be sharp, and brings a slider for the light.
 tap "Clear"; sleep 2; adb logcat -d -s HiddenShot | grep "Camera: "
@@ -350,6 +378,11 @@ more "the photo's shot wasn't saved"
 # The other shots in it, to pick from.
 if sees "Shot 2 of"; then pick 2 photo-shots; pick 1 photo-picked; fi
 sees "Another idea" && finger photo
+
+# Touching the frame shows it from nearby here too, and going back shows all of the photo.
+set -- $(corners); a="$*"; adb shell input tap $((X + $1 + $3 / 2)) $((P + $2 + $4 / 2)); sleep 3; shot photo-closer; set -- $(corners); echo "Touched: frame from $a to $*"
+[ $# = 4 ] && { [ $3 -ge $((W * 85 / 100)) ] || [ $4 -ge $((H * 85 / 100)) ]; } || fail "a touch doesn't zoom in on the photo"
+adb shell input keyevent BACK; sleep 2; b=$(corners); [ "$a" = "$b" ] || fail "going back shows $b"
 
 # Editing: every tool on the picture itself, back to how it was, and into the photo that's saved.
 a=$(colourful)

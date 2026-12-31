@@ -52,6 +52,8 @@ Needs Android 10 or newer.
 - **The dot and the ring**: the dot is the middle of the shot. Once it's in the ring, the ring closes with a light buzz: shoot.
 - **The level**: two lines beside the ring when the phone is a little crooked. Bring them together. Far off, or pointing down at a table, it
   stays out of your way.
+- **Tap inside the frame** to zoom in on it. It gets closer until the frame fills the screen, and keeps going while you turn towards a
+  frame at the side. Tap it again to go back. In an opened photo it works the same, and only changes what you see.
 - **Tap the picture** where it should be sharp and well lit. For a few seconds the slider under the picture makes it lighter or darker.
   It stays that way until you point somewhere else.
 - **Drag the frame** to correct it: a corner or a side changes its size, the middle moves it. Let go, and it sticks to the scene.
@@ -59,7 +61,7 @@ Needs Android 10 or newer.
   remembers its own.
 - **Hold a finger on an opened photo** to see it without its look and edits.
 - **Pinch** to zoom. The picture stays right behind your fingers, and the frame follows.
-- **Step closer** if you can: a frame that fills the screen gives a bigger, sharper photo.
+- **Step closer** if you can: that gives a bigger, sharper photo than zooming in.
 - Photos are saved in **Pictures/Hidden Shot**. A photo you opened is never changed: Save makes a new one, with your edits.
   Going back without saving asks first.
 
