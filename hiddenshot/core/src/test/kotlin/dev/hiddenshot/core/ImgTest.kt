@@ -55,4 +55,25 @@ class ImgTest {
         // Half outside the picture: its corner is as far from the picture's as it is.
         assertEquals(30f, Box(-0.1f, 0f, 0.5f, 0.5f).toCorner(300f, 400f), 0.01f)
     }
+
+    @Test fun `a part of a picture`() {
+        val img = Img(4, 2, FloatArray(8) { it.toFloat() }, FloatArray(8), FloatArray(8))
+        val part = img.cut(Box(0.5f, 0f, 1.4f, 1f))
+        assertEquals(2, part.w)
+        assertEquals(2, part.h)
+        assertEquals(listOf(2f, 3f, 6f, 7f), part.y.toList())
+        assertEquals("never empty", 1, img.cut(Box(1.2f, 0f, 1.4f, 1f)).w)
+    }
+
+    @Test fun `as in a mirror`() {
+        val img = Img(3, 2, FloatArray(6) { it.toFloat() }, FloatArray(6) { 1f + it }, FloatArray(6))
+        val m = img.mirrored()
+        assertEquals(listOf(2f, 1f, 0f, 5f, 4f, 3f), m.y.toList())
+        assertEquals(listOf(3f, 2f, 1f, 6f, 5f, 4f), m.cb.toList())
+        val b = Box(0.1f, 0.2f, 0.4f, 0.9f).mirrored()
+        assertEquals(0.6f, b.l, 0.0001f)
+        assertEquals(0.9f, b.r, 0.0001f)
+        assertEquals(0.2f, b.t, 0f)
+        assertEquals(0.9f, b.b, 0f)
+    }
 }

@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** A rectangle inside a picture. All values are fractions of the picture's width and height. */
 data class Box(val l: Float, val t: Float, val r: Float, val b: Float) {
@@ -33,6 +34,9 @@ data class Box(val l: Float, val t: Float, val r: Float, val b: Float) {
         return x
     }
 
+    /** The same box in the same picture as in a mirror. */
+    fun mirrored() = Box(1 - r, t, 1 - l, b)
+
     companion object { val FULL = Box(0f, 0f, 1f, 1f) }
 }
 
@@ -55,6 +59,21 @@ class Img(val w: Int, val h: Int, val y: FloatArray, val cb: FloatArray, val cr:
             return out
         }
         return Img(nw, nh, turn(y), turn(cb), turn(cr))
+    }
+
+    /** As in a mirror. */
+    fun mirrored(): Img {
+        fun f(src: FloatArray) = FloatArray(w * h) { src[it / w * w + w - 1 - it % w] }
+        return Img(w, h, f(y), f(cb), f(cr))
+    }
+
+    /** Only what's inside [box]. */
+    fun cut(box: Box): Img {
+        val x0 = (box.l * w).roundToInt().coerceIn(0, w - 1); val x1 = (box.r * w).roundToInt().coerceIn(x0 + 1, w)
+        val y0 = (box.t * h).roundToInt().coerceIn(0, h - 1); val y1 = (box.b * h).roundToInt().coerceIn(y0 + 1, h)
+        val nw = x1 - x0
+        fun f(src: FloatArray) = FloatArray(nw * (y1 - y0)) { src[(y0 + it / nw) * w + x0 + it % nw] }
+        return Img(nw, y1 - y0, f(y), f(cb), f(cr))
     }
 
     /** Shrinks by averaging, so fine detail doesn't turn into noise. */

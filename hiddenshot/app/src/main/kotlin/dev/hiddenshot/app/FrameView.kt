@@ -17,14 +17,13 @@ import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import dev.hiddenshot.core.Box
 import dev.hiddenshot.core.Grip
-import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Draws the frame over a photo in photo mode. Over the live picture it only draws the arrow that points to the frame:
- * the frame itself is drawn by [LiveView], together with the picture.
+ * Draws the frame over a photo in photo mode, and takes the fingers. Over the live picture it only draws the place that
+ * someone tapped: the frame there is drawn by [LiveView], together with the picture.
  */
 class FrameView(context: Context) : View(context) {
     /** Two fingers moved apart by this much, again and again. Null once they're off. */
@@ -33,6 +32,8 @@ class FrameView(context: Context) : View(context) {
     var onDrag: (Box?) -> Unit = {}
     /** Where the frame is on the live picture, which isn't drawn here. */
     var onLive: () -> Box? = { null }
+    /** A tap on the picture, and where: 0 to 1, from the left and from the top. */
+    var onTap: (Float, Float) -> Unit = { _, _ -> }
     /** Whether the frame has come right into a corner of the picture. */
     var onCorner: (Boolean) -> Unit = {}
     /** The open photo without its film and its edits. Shown while a finger rests on the picture. */
@@ -58,7 +59,6 @@ class FrameView(context: Context) : View(context) {
     }
     /** The corners of the frame, with a soft shadow, so that they show on a bright sky too. */
     private val arms = Paint(line).apply { strokeWidth = 3 * d; setShadowLayer(4 * d, 0f, 0f, 0x80000000.toInt()) }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
     private val path = Path()
     private val near = 24 * d
@@ -69,6 +69,8 @@ class FrameView(context: Context) : View(context) {
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
+    /** Only one finger so far, and it hasn't moved. */
+    private var tapping = false
     private var comparing = false
         set(v) { if (field != v) { field = v; invalidate() } }
     private val compare = Runnable { comparing = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
@@ -129,6 +131,7 @@ class FrameView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 fit()
                 downX = e.x; downY = e.y
+                tapping = true
                 val b = if (photo == null) onLive() else box
                 grip = b?.let { Grip.on(it, (e.x - area.left) / area.width(), (e.y - area.top) / area.height(), near / area.width(), near / area.height()) }
                 start = b ?: Box.FULL
@@ -136,8 +139,12 @@ class FrameView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> move(e)
             // Two fingers zoom. What the first one did so far stays.
-            MotionEvent.ACTION_POINTER_DOWN -> letGo()
-            MotionEvent.ACTION_UP -> { move(e); letGo() }
+            MotionEvent.ACTION_POINTER_DOWN -> { tapping = false; letGo() }
+            MotionEvent.ACTION_UP -> {
+                move(e)
+                letGo()
+                if (tapping && e.eventTime - e.downTime < ViewConfiguration.getLongPressTimeout()) onTap((e.x / width).coerceIn(0f, 1f), (e.y / height).coerceIn(0f, 1f))
+            }
             MotionEvent.ACTION_CANCEL -> letGo()
         }
         return true
@@ -146,6 +153,7 @@ class FrameView(context: Context) : View(context) {
     private fun move(e: MotionEvent) {
         if (!dragging) {
             if (hypot(e.x - downX, e.y - downY) < slop) return
+            tapping = false
             removeCallbacks(compare)
             comparing = false
             if (grip == null) return
@@ -177,6 +185,33 @@ class FrameView(context: Context) : View(context) {
         }
     }
 
+    /** The place someone tapped on the live picture, and how far its circle is: it closes in, and then goes. */
+    private var spotX = 0f
+    private var spotY = 0f
+    private var spotted = 1f
+    private var spotter: ValueAnimator? = null
+    private val spot = Paint(line).apply { color = Color.WHITE; strokeWidth = 1.8f * d; setShadowLayer(3 * d, 0f, 0f, 0x80000000.toInt()) }
+
+    /** Shows that the camera goes by what's at [x], [y]. */
+    fun mark(x: Float, y: Float) {
+        spotX = x
+        spotY = y
+        spotter?.cancel()
+        spotter = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2200
+            interpolator = null
+            addUpdateListener { spotted = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    private fun drawSpot(c: Canvas) {
+        if (photo != null || spotted >= 1f) return
+        val close = (spotted / 0.12f).coerceAtMost(1f)
+        spot.alpha = (255 * ((1 - spotted) / 0.25f).coerceAtMost(1f)).toInt()
+        c.drawCircle(spotX * width, spotY * height, (44 - 12 * close) * d, spot)
+    }
+
     private var inCorner = false
 
     private fun corner(shown: Boolean) {
@@ -204,6 +239,7 @@ class FrameView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         fit()
+        drawSpot(c)
         photo?.let { c.drawBitmap(plain?.takeIf { comparing } ?: it, null, area, smooth) }
         if (grid && photo != null) {
             line.color = 0x66ffffff
@@ -219,13 +255,9 @@ class FrameView(context: Context) : View(context) {
         keepSides(true)
         corner(true)
 
+        if (photo == null) return
         c.save()
         c.clipRect(area)
-        if (photo == null) {
-            guide(c)
-            c.restore()
-            return
-        }
         c.save()
         // As round as its corners, but never rounder than a small frame can be.
         val arm = min(30 * d, min(r.width(), r.height()) / 3)
@@ -246,32 +278,6 @@ class FrameView(context: Context) : View(context) {
             path.lineTo(x + sx * arm, y)
         }
         c.drawPath(path, arms)
-        c.restore()
-    }
-
-    /** Which way to move: a dot in the middle of the screen, joined to the middle of the frame. */
-    private fun guide(c: Canvas) {
-        val mx = area.centerX(); val my = area.centerY()
-        val pad = 28 * d
-        val tx = r.centerX().coerceIn(area.left + pad, area.right - pad)
-        val ty = r.centerY().coerceIn(area.top + pad, area.bottom - pad)
-        val far = hypot(tx - mx, ty - my)
-        fill.color = Color.WHITE
-        if (far < max(area.width(), area.height()) * 0.05f) {
-            fill.color = if (holding) Colours.ACCENT else Color.WHITE
-            c.drawCircle(mx, my, 5 * d, fill)
-            return
-        }
-        c.drawCircle(mx, my, 4 * d, fill)
-        line.color = Color.WHITE
-        line.strokeWidth = 2.5f * d
-        c.drawLine(mx, my, tx, ty, line)
-        c.save()
-        c.translate(tx, ty)
-        c.rotate(Math.toDegrees(atan2(ty - my, tx - mx).toDouble()).toFloat())
-        path.rewind()
-        path.moveTo(-9 * d, -8 * d); path.lineTo(0f, 0f); path.lineTo(-9 * d, 8 * d)
-        c.drawPath(path, line)
         c.restore()
     }
 

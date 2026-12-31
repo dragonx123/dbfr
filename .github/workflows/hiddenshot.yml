@@ -98,7 +98,7 @@ jobs:
           yes | "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-snapshot -no-boot-anim \
-            -gpu swiftshader_indirect -camera-back ${{ matrix.part == 'zoom' && 'emulated' || 'virtualscene' }} > emulator.log 2>&1 &
+            -gpu swiftshader_indirect -camera-front emulated -camera-back ${{ matrix.part == 'zoom' && 'emulated' || 'virtualscene' }} > emulator.log 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           timeout 240 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' ||
             { cat emulator.log; exit 1; }

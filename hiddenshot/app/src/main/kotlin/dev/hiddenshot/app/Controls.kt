@@ -160,3 +160,30 @@ class IconButton(context: Context, strong: Boolean, act: () -> Unit) : LinearLay
         name.isEnabled = on
     }
 }
+
+/** A small round button that floats at the top of the picture. With [words] it shows those, lit up, in place of its icon. */
+class TopButton(context: Context, icon: Int, about: String, act: () -> Unit) : ImageView(context) {
+    private val d = resources.displayMetrics.density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Colours.ACCENT; textSize = 15 * d; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    var words = ""
+        set(v) { if (field != v) { field = v; paint(); invalidate() } }
+
+    init {
+        setImageResource(icon)
+        scaleType = ScaleType.CENTER
+        contentDescription = about
+        setOnClickListener { act() }
+        paint()
+    }
+
+    private fun paint() {
+        val on = words.isNotEmpty()
+        background = Colours.pressable(24 * d, if (on) Colours.TINT else Colours.FLOATING, if (on) Colours.TINT_LINE else Colours.LINE, d.toInt())
+    }
+
+    override fun onDraw(c: Canvas) {
+        if (words.isEmpty()) super.onDraw(c) else c.drawText(words, width / 2f, height / 2f - (p.ascent() + p.descent()) / 2, p)
+    }
+}

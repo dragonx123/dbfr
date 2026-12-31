@@ -9,26 +9,45 @@ import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.os.SystemClock
 import android.util.Log
+import dev.hiddenshot.core.Auto
 import dev.hiddenshot.core.Box
 import dev.hiddenshot.core.Glue
 import dev.hiddenshot.core.Lut
+import dev.hiddenshot.core.Ring
 import dev.hiddenshot.core.Zoom
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
 
 /**
  * The live picture, developed with the chosen recipe as you watch, and the frame on it. The two are drawn in one go,
- * each picture with the frame that was found in that very picture, so the frame stays glued to the scene.
+ * each picture with the frame that was found in that very picture, so the frame stays glued to the scene. The dot in
+ * the middle of the frame shows where to point the phone: it has to come into the ring in the middle of the picture.
  */
 class LiveView(context: Context, private val zoom: Zoom) : GLSurfaceView(context), GLSurfaceView.Renderer {
     /** Called on the main thread with the texture the camera should draw into. */
     var onTexture: (SurfaceTexture) -> Unit = {}
     @Volatile var displayTurn = 0
+    /** Called on the main thread when the dot has come into the ring, or has left it. */
+    var onMet: (Boolean) -> Unit = {}
+    /** Called on the main thread when it's time to take the photo by itself. */
+    var onShoot: () -> Unit = {}
+    /** Whether it may do that. */
+    @Volatile var auto = false
+        set(v) { if (field != v) { field = v; requestRender() } }
+    /** It's about to. */
+    @Volatile var waiting = false
+        private set
+    /** How the phone is held: how far from straight, and whether that shows. */
+    private class Held(val lean: Float, val quarter: Int, val crooked: Boolean)
+    @Volatile private var how = Held(0f, 0, false)
 
     /** The frame, and where a glide to it began: at [from], [since] this many milliseconds on the clock. */
     private class Mark(val glue: Glue, val from: Box?, val since: Long)
@@ -47,6 +66,11 @@ class LiveView(context: Context, private val zoom: Zoom) : GLSurfaceView(context
     private var keptWide = 1
     private var keptHigh = 1
     private var high = 1f
+    private val ring = Ring()
+    private val self = Auto()
+    /** How clearly the level shows, and when that was last worked out. */
+    private var level = 0f
+    private var levelled = 0L
     /** The last few camera pictures, each kept until its own frame is known. */
     private class Kept(val texture: Int, val buffer: Int) { var time = 0L }
     private var kept = emptyList<Kept>()
@@ -82,11 +106,23 @@ class LiveView(context: Context, private val zoom: Zoom) : GLSurfaceView(context
             // A glide is drawn as often as the screen can, not only when the camera has a new picture.
             if (glide) renderMode = RENDERMODE_CONTINUOUSLY
         }
+        renew()
         requestRender()
+    }
+
+    /** This frame may have a photo taken by itself, also when it had one. */
+    fun renew() = queueEvent { self.renew(SystemClock.uptimeMillis()) }
+
+    /** The phone is turned [lean] degrees from straight. */
+    fun tilted(lean: Float, quarter: Int, crooked: Boolean) {
+        val was = how
+        how = Held(lean, quarter, crooked)
+        if (crooked || was.crooked) requestRender()
     }
 
     /** The frame dims for a moment: the photo is being taken. */
     fun blink() {
+        queueEvent { self.used() }
         blinked = SystemClock.uptimeMillis()
         requestRender()
     }
@@ -276,7 +312,44 @@ class LiveView(context: Context, private val zoom: Zoom) : GLSurfaceView(context
         val ink = if (holding || finger != null) Colours.ACCENT else Colours.LOST
         GLES20.glUniform4f(at("ink"), (ink shr 16 and 255) / 255f, (ink shr 8 and 255) / 255f, (ink and 255) / 255f,
             if (framed == null) 0f else (0.3f + 0.7f * (SystemClock.uptimeMillis() - blinked) / 220f).coerceIn(0.3f, 1f))
+        aim(framed, ::at)
         fill(program, 0)
+    }
+
+    /** The dot in the middle of the frame, and the ring it has to come into. */
+    private fun aim(framed: Box?, at: (String) -> Int) {
+        val was = ring.met
+        if (framed == null) ring.reset() else {
+            // A dot that would be off the picture waits at its edge.
+            val pad = 28 * dp
+            val x = (framed.cx * wide).coerceIn(pad, wide - pad)
+            val y = (framed.cy * high).coerceIn(pad, high - pad)
+            val free = holding && finger == null && mark?.from == null
+            ring.see((x - wide / 2) / dp, (y - high / 2) / dp, framed.visible(), free, SystemClock.uptimeMillis())
+            GLES20.glUniform2f(at("mark"), x, y)
+            GLES20.glUniform4f(at("ring"), wide / 2 + ring.x * dp, high / 2 + ring.y * dp, ring.shut, ring.pulse)
+            GLES20.glUniform1f(at("tick"), ring.tick)
+            val now = SystemClock.uptimeMillis()
+            val h = how
+            // First the dot goes into the ring, then the phone gets straight, and then it shoots.
+            if (self.see(auto && ring.met && !h.crooked, (x - wide / 2) / dp, (y - high / 2) / dp, now)) post { onShoot() }
+            waiting = self.waiting
+            GLES20.glUniform1f(at("count"), if (waiting) self.filled else -1f)
+            val goal = if (ring.met && h.crooked) 1f else 0f
+            level += (goal - level).coerceIn(-1f, 1f) * min((now - levelled) / 120f, 1f)
+            if (abs(goal - level) < 0.02f) level = goal
+            levelled = now
+            // Down the screen is more, so clockwise is too. The true level goes the other way than the phone.
+            val flat = Math.toRadians(90.0 * h.quarter)
+            val real = flat - Math.toRadians(h.lean.toDouble())
+            GLES20.glUniform4f(at("lines"), cos(flat).toFloat(), sin(flat).toFloat(), cos(real).toFloat(), sin(real).toFloat())
+            val half = (if (h.quarter == 0) framed.w * wide else framed.h * high) / 2 / dp
+            GLES20.glUniform2f(at("level"), level, (half - 14).coerceIn(54f, 110f))
+            if (ring.moving || waiting || level != goal) requestRender()
+        }
+        if (framed == null) { waiting = false; level = 0f }
+        val met = ring.met
+        if (met != was) post { onMet(met) }
     }
 
     /** Draws over the whole surface with [program], the picture turned by [turns] quarters. */
@@ -343,6 +416,7 @@ class LiveView(context: Context, private val zoom: Zoom) : GLSurfaceView(context
         // The recipe table is 32 squares side by side; blue falls between two of them.
         const val FRAGMENT = """
             #define ROUND ${FrameView.ROUND}
+            #define RING ${Ring.RADIUS}
             precision highp float;
             uniform sampler2D cam;
             uniform sampler2D lut;
@@ -351,8 +425,21 @@ class LiveView(context: Context, private val zoom: Zoom) : GLSurfaceView(context
             uniform vec2 size;
             uniform float dp;
             uniform vec4 ink;
+            uniform vec2 mark;
+            uniform vec4 ring;
+            uniform float tick;
+            uniform float count;
+            uniform vec4 lines;
+            uniform vec2 level;
             varying vec2 at;
             varying vec2 spot;
+            // How much of a pixel is inside something whose edge is this many dp away.
+            float cover(float inside) { return clamp(inside * dp + 0.5, 0.0, 1.0); }
+            // How far from the level on both sides of the ring, which goes this way.
+            float side(vec2 v, vec2 way) {
+                vec2 q = abs(vec2(dot(v, way), way.x * v.y - way.y * v.x));
+                return length(vec2(q.x - clamp(q.x, 34.0, level.y), q.y));
+            }
             void main() {
                 vec3 c = clamp(texture2D(cam, at).rgb, 0.0, 1.0) * 31.0;
                 float low = min(floor(c.b), 30.0);
@@ -380,6 +467,47 @@ class LiveView(context: Context, private val zoom: Zoom) : GLSurfaceView(context
                         : min(length(q - vec2(from.x, hs.y)), length(q - vec2(hs.x, from.y)));
                     col *= 1.0 - 0.45 * ink.a * (1.0 - smoothstep(dp, dp * 5.0, corner));
                     col = mix(col, ink.rgb, ink.a * clamp(dp * 1.5 + 0.5 - corner, 0.0, 1.0));
+
+                    // The dot and the ring, in dp from their middles.
+                    vec2 v = (spot * size - ring.xy) / dp;
+                    float r = length(v);
+                    float m = length(spot * size - mark) / dp;
+                    if (level.x > 0.0 && r < level.y + 8.0) {
+                        float phone = 1.5 - side(v, lines.xy);
+                        float real = 1.5 - side(v, lines.zw);
+                        float shown = ink.a * level.x;
+                        col *= 1.0 - 0.45 * shown * smoothstep(-4.0, 0.0, max(phone, real));
+                        col = mix(col, vec3(1.0), 0.6 * shown * cover(phone));
+                        col = mix(col, ink.rgb, shown * cover(real));
+                    }
+                    if (min(r, m) < RING + 24.0) {
+                        vec3 tone = mix(vec3(1.0), ink.rgb, ring.z);
+                        float rim = mix(1.0, 1.25, ring.z) - abs(r - RING);
+                        // The tick outside the ring, on the side of the dot.
+                        vec2 to = mark - size * 0.5;
+                        vec2 u = to / max(length(to), 1.0);
+                        vec2 w = vec2(dot(v, u) - RING - 12.0, abs(u.x * v.y - u.y * v.x));
+                        float hook = 1.2 - length(w - vec2(-1.0, 1.0) * clamp((w.y - w.x) * 0.5, 0.0, 5.5));
+                        float close = max(max(rim, 8.0 - m), hook - (1.0 - tick) * 6.0);
+                        col *= 1.0 - 0.45 * ink.a * smoothstep(-4.0, 0.0, close);
+                        col = mix(col, tone, ink.a * mix(0.08, 0.25, ring.z) * cover(RING - r));
+                        col = mix(col, tone, ink.a * cover(rim));
+                        col = mix(col, vec3(1.0), ink.a * tick * cover(hook));
+                        if (count >= 0.0) {
+                            // It fills up from the top, clockwise, and its ends are round.
+                            float turn = 6.2832 * count;
+                            float here = atan(v.x, -v.y);
+                            if (here < 0.0) here += 6.2832;
+                            float track = 2.0 - abs(r - RING - 9.0);
+                            float ends = 2.0 - min(length(v - vec2(0.0, -RING - 9.0)), length(v - (RING + 9.0) * vec2(sin(turn), -cos(turn))));
+                            col *= 1.0 - 0.3 * ink.a * smoothstep(-3.0, 0.0, track);
+                            col = mix(col, vec3(1.0), ink.a * 0.3 * cover(track));
+                            if (count > 0.0) col = mix(col, vec3(1.0), ink.a * cover(here <= turn ? track : ends));
+                        }
+                        col = mix(col, ink.rgb, ink.a * (1.0 - ring.w) * 0.7 * cover(1.0 - abs(r - RING - 14.0 * ring.w)));
+                        col = mix(col, ink.rgb, ink.a * cover(8.0 - m));
+                        col = mix(col, vec3(1.0), ink.a * 0.85 * (1.0 - ring.z) * cover(0.75 - abs(m - 8.0)));
+                    }
                 }
                 gl_FragColor = vec4(col, 1.0);
             }"""

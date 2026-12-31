@@ -11,7 +11,12 @@ mkdir -p shots
 n=0
 fail() { echo "FAILED: $1"; shot failed; adb logcat -d > shots/log.txt; grep -A15 'FATAL EXCEPTION' shots/log.txt | tail -60; grep ' W HiddenShot' shots/log.txt | grep -v '\sat ' | tail; grep HiddenShot shots/log.txt | tail -20; exit 1; }
 shot() { n=$((n + 1)); adb exec-out screencap -p > "shots/$(printf %02d $n)-$1.png"; }
-screen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | sed 's/>/>\n/g'; }
+# Android gives up when the phone is busy, and then the last one is still there. So it asks again.
+screen() {
+  local i
+  for i in 1 2 3 4; do adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" >/dev/null 2>&1; adb shell ls /sdcard/ui.xml >/dev/null 2>&1 && break; sleep 2; done
+  adb shell cat /sdcard/ui.xml | sed 's/>/>\n/g'
+}
 # The middle of the first thing whose text or description starts with this. With a $ at the end it has to be all of it.
 where() {
   screen | grep -E "(text|content-desc)=\"${1/%\$/\"}" | head -1 | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' |
@@ -40,6 +45,17 @@ corners() {
   convert "$(ls shots/*.png | tail -1)" -crop ${W}x$H+$X+$P +repage -alpha off -fuzz 2% -fill black +opaque '#B79CFF' -fill white -opaque '#B79CFF' \
     -define connected-components:mean-color=true -define connected-components:area-threshold=180 -connected-components 8 -format '%@' info: | sed -E 's/([0-9]+)x([0-9]+)\+([0-9]+)\+([0-9]+)/\3 \4 \1 \2/'
 }
+# Puts the row with all the shots away, because one of them has a violet ring too. It may also go by itself.
+bare() { local i; for i in 1 2 3; do sees "Shot [0-9]+ of" || return 0; adb shell input tap $((X + W / 2)) $((P + 40)); sleep 1; done; }
+# Brings it back, and picks the shot with this number.
+pick() {
+  sees "Shot [0-9]+ of" || { tap "Another idea"; sleep 2; }
+  sees "Shot $1 of" || { adb shell input swipe 300 $((P + H - 130)) 900 $((P + H - 130)) 300; sleep 1; }
+  shot "$2"; tap "Shot $1 of"; sleep 2
+  screen | grep "content-desc=\"Shot $1 of" | grep -q 'selected="true"' || sees "Another idea" || fail "shot $1 can't be picked"
+}
+# How the phone is held, by what it feels along its short side, its long side and out of the screen.
+hold() { adb emu sensor set acceleration "$1" | grep -v "^OK"; sleep 2; }
 # Left, top, right and bottom of the first thing whose description starts with this.
 bounds() { screen | grep "content-desc=\"$1" | head -1 | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p'; }
 # Taps the slider with this description at its start or its end.
@@ -59,7 +75,7 @@ framed() {
 }
 # Moves the frame to the middle of the picture by its middle, then drags its lower right corner. Leaves its place in F.
 finger() {
-  set -- "$1" $(corners); [ $# = 5 ] || fail "no frame to drag"
+  bare; shot "$1-bare"; set -- "$1" $(corners); [ $# = 5 ] || fail "no frame to drag"
   local w=$4 h=$5 l t by=-120
   l=$((W / 2 - w / 2)) t=$((H / 2 - h / 2))
   drag $(($2 + w / 2)) $(($3 + h / 2)) $((W / 2)) $((H / 2)); shot "$1-moved"
@@ -69,6 +85,13 @@ finger() {
   if [ $(($3 + $5)) -ge $((H - 1)) ]; then h=$9; elif [ "$3" -le 1 ]; then h=$((t + h - $7)) t=$7; fi
   framed "$1, moved" $l $t $w $h
   sees "Your frame" || fail "the words don't say it's your frame"
+  # The frame is in the middle now, so the ring has closed around the dot. It says so too.
+  if [ "$1" = live ]; then
+    c=$(convert "$(ls shots/*.png | tail -1)" -crop 8x8+$((X + l + w / 2 - 4))+$((P + t + h / 2 - 4)) +repage -alpha off -resize '1x1!' -format '%[hex:u.p{0,0}]' info:)
+    echo "In the ring: $c"; adb logcat -d -s HiddenShot | grep -q "Ring: closed" || fail "the ring didn't close"
+    [ "${c:0:6}" = B79CFF ] || fail "no dot in the middle of the frame"
+    screen | grep -qE "Shoot|shoot now|round button" || fail "the words don't say that it's the moment to shoot"
+  fi
   { [ $w -gt 400 ] && [ $h -gt 460 ]; } || by=80
   drag $((l + w - 5)) $((t + h - 5)) $((l + w - 5 + by)) $((t + h - 5 + by)); shot "$1-resized"
   framed "$1, resized" $l $t $((w + by)) $((h + by))
@@ -114,10 +137,21 @@ pinch() {
 alive() { adb shell pidof $app >/dev/null || fail "the app crashed at: $1"; }
 
 adb install -r "$apk" || fail "install"
+if [ $part = photo ]; then
+  # A phone that has never seen it: first the instructions, and only then Android's question about the camera.
+  adb shell am start -W -n $app/.MainActivity; sleep 6; shot first
+  sees "How it works" && sees "Got it" || fail "Android's question comes before the instructions"
+  tap "Got it"; sleep 3; shot asks; sees "[Ww]hile using the app" || fail "it doesn't ask for the camera"
+  adb shell pm clear $app
+fi
 adb shell pm grant $app android.permission.CAMERA
 adb logcat -c
 adb shell am start -W -n $app/.MainActivity
 sleep 8
+# The first time it explains itself.
+sees "How it works" || fail "no instructions the first time"
+shot how; adb shell input swipe 540 1700 540 500 400; sleep 1; shot how-more
+tap "Got it"; sleep 2; sees "Got it" && fail "the instructions stay"
 shot open; alive open
 sees "Find a shot" || fail "no Find a shot button"
 set -- $(bounds "The picture"); [ $# = 4 ] || fail "can't tell where the picture is"
@@ -138,7 +172,7 @@ pinch 600 300; shot zoomed-back; alive zoomed-back; [ $Z = 100 ] || fail "it did
 pinch 300 420; [ $Z -ge 135 ] && [ $Z -le 145 ] || fail "the second pinch zoomed $Z hundredths"
 adb logcat -c; for i in $(seq 30); do adb logcat -d -s HiddenShot | grep -q "Ready: [1-9]" && break; sleep 2; done
 tap "Find a shot"; lit "Another idea" || fail "no shot found"; sleep 3; adb logcat -d -s HiddenShot | grep -E "Things|Ready" | cut -c7-90 | tail -4
-shot framed; set -- $(corners); [ $# = 4 ] && [ $3 -gt 0 ] || fail "can't see the frame"
+bare; shot framed; set -- $(corners); [ $# = 4 ] && [ $3 -gt 0 ] || fail "can't see the frame"
 convert "$(ls shots/*.png | tail -1)" -crop $(($3 - 40))x$(($4 - 40))+$((X + $1 + 20))+$((P + $2 + 20)) +repage -alpha off -resize '64x64!' seen.png
 tap "Take what"; more "the zoomed photo wasn't saved"; newest; set -- $3 $4 $(size) $whole
 convert newest.jpg -shave $((20 * $3 / $1))x$((20 * $4 / $2)) +repage -resize '64x64!' got.png; off=$(compare -metric MAE seen.png got.png null: 2>&1 | sed 's/.*(\(.*\))/\1/' | awk '{ print int(1000 * $1) }')
@@ -147,6 +181,44 @@ d=$((1000 * $1 / $2 - 1000 * $3 / $4)); [ "${d#-}" -le 60 ] || fail "the zoomed 
 # As many pixels as that part of a whole photo has: the camera did the zooming, and not only the screen.
 d=$((1000 * $1 / W - 1000 * $3 / $5)); [ "${d#-}" -le 60 ] || fail "the zoomed photo has the wrong size"
 [ "${off:-999}" -le 120 ] || fail "the zoomed photo shows something else than the frame"
+
+# A tap on the picture is for what should be sharp, and brings a slider for the light.
+tap "Clear"; sleep 2; adb logcat -d -s HiddenShot | grep "Camera: "
+light() { convert "$(ls shots/*.png | tail -1)" -crop $((W * 8 / 10))x$((H / 2))+$((X + W / 10))+$((P + H / 4)) +repage -colorspace Gray -format '%[fx:int(1000*mean)]' info:; }
+shot before; a=$(light)
+adb shell "input tap $((X + W / 3)) $((P + H / 3)); sleep 0.6; screencap -p /sdcard/spot.png"; s=$(bounds "Brightness slider")
+n=$((n + 1)); adb pull /sdcard/spot.png "shots/$(printf %02d $n)-spot.png" >/dev/null
+adb logcat -d -s HiddenShot | grep -q "Spot: set" || fail "a tap on the picture does nothing"
+if [ -n "$s" ]; then
+  # It only stays a few seconds, and looking for things on the screen takes about as long here.
+  set -- $s; y=$((($2 + $4) / 2)); at() { adb shell "input tap $((X + W / 3)) $((P + H / 3)); sleep 0.5; input tap $1 $y"; sleep 1.5; }
+  at $(($3 - 4)); shot lighter; b=$(light); at $(($1 + 4)); shot darker; c=$(light); echo "Light: $a, at most $b, at least $c"
+  sees "−" || fail "the slider doesn't say how dark"
+else adb logcat -d -s HiddenShot | grep -q "lighter by 0.0" || fail "no slider for the light"; fi
+sleep 7; sees "Brightness slider" && fail "the slider for the light stays"
+# The volume buttons, and the timer, which they also stop.
+newest; adb shell input keyevent VOLUME_DOWN; more "the volume button took no photo"; sleep 5
+tap "Self-timer, off"; sleep 1; shot timer; sees "Self-timer, 3 seconds" || fail "the timer doesn't turn on"
+adb shell input keyevent VOLUME_UP; sleep 1; [ "$(saved)" = $K ] || fail "the timer didn't wait"; shot counting
+more "the timer took no photo"; sleep 4
+tap "Self-timer, 3"; sleep 1; adb shell input keyevent VOLUME_UP; sleep 2; shot counting-ten; adb shell input keyevent VOLUME_UP; sleep 12
+[ "$(saved)" = $K ] || fail "the timer can't be stopped"
+tap "Self-timer, 10"; sleep 1; sees "Self-timer, off" || fail "the timer doesn't turn off"
+# The front camera: the screen is a mirror and the photo isn't, but it's what was in the frame all the same.
+adb logcat -c; tap "Front or back"; sleep 5; shot front; alive front; adb logcat -d -s HiddenShot | grep "Camera: front" || fail "the front camera didn't open"
+newest; adb shell input keyevent VOLUME_UP; more "the front camera took no photo"; newest
+mae() { compare -metric MAE "$1" "$2" null: 2>&1 | sed 's/.*(\(.*\))/\1/' | awk '{ print int(1000 * $1) }'; }
+convert "$(ls shots/*front.png | tail -1)" -crop $((W - 80))x$((H * 6 / 10))+$((X + 40))+$((P + H * 2 / 10)) +repage -alpha off -resize '64x64!' seen.png
+set -- $(size); convert newest.jpg -crop $(($1 * (W - 80) / W))x$(($2 * 6 / 10))+$(($1 * 40 / W))+$(($2 * 2 / 10)) +repage -resize '64x64!' got.png
+convert got.png -flop flop.png; a=$(mae seen.png flop.png); b=$(mae seen.png got.png); echo "Front, all of it: $a thousandths apart as in a mirror, $b as it is"
+[ "$a" -lt "$b" ] && [ "$a" -le 120 ] || fail "the front camera's photo is the wrong way around"
+for i in $(seq 30); do adb logcat -d -s HiddenShot | grep -q "Ready: [1-9]" && break; sleep 2; done
+tap "Find a shot"; lit "Another idea" || fail "no shot found with the front camera"; sleep 3; bare; shot front-framed; set -- $(corners); [ $# = 4 ] && [ $3 -gt 0 ] || fail "can't see the frame"
+convert "$(ls shots/*.png | tail -1)" -crop $(($3 - 40))x$(($4 - 40))+$((X + $1 + 20))+$((P + $2 + 20)) +repage -alpha off -flop -resize '64x64!' seen.png
+tap "Take what"; more "the front camera's shot wasn't saved"; newest; set -- $3 $4 $(size)
+convert newest.jpg -shave $((20 * $3 / $1))x$((20 * $4 / $2)) +repage -resize '64x64!' got.png; a=$(mae seen.png got.png); echo "Front, frame $1 x $2, photo $3 x $4: $a thousandths apart"
+[ "$a" -le 120 ] || fail "the front camera's photo shows something else than the frame"
+tap "Clear"; sleep 2; tap "Front or back"; sleep 4; shot back-again; alive back-again
 
 elif [ $part = camera ]; then
 
@@ -160,7 +232,7 @@ sees "Another idea" || fail "no shot found in the emulator's room"
 # scrolling checkerboard. It used to tug the frame along.
 for idea in one two three; do
   # It may take a new careful look first. The button is dim until the frame has moved.
-  tap "Another idea"; sleep 2; lit "Another idea" || fail "no other idea came"; sleep 2; shot "another-$idea"; a=$(corners); alive another
+  tap "Another idea"; sleep 2; lit "Another idea" || fail "no other idea came"; sleep 2; bare; shot "another-$idea"; a=$(corners); alive another
   sleep 10; shot "still-there-$idea"; b=$(corners)
   echo "Frame $idea: $a, 10 seconds later $b"
   set -- $a $b
@@ -168,6 +240,11 @@ for idea in one two three; do
   [ $# = 8 ] && [ "$3" -gt 0 ] && [ "$7" -gt 0 ] || fail "can't see the frame"
   for d in $(($1 - $5)) $(($2 - $6)) $(($3 - $7)) $(($4 - $8)); do [ "${d#-}" -le 12 ] || fail "the frame slipped"; done
 done
+# All the shots at once: a tap on the picture brings them back, and a tap on one moves the frame there.
+if [ "$(adb logcat -d -s HiddenShot | sed -n 's/.*Ready: \([0-9]*\).*/\1/p' | tail -1)" -ge 2 ]; then
+  pick 1 shots; bare; shot picked-one; a=$(corners); pick 2 shots-one; bare; shot picked-two; b=$(corners); alive picked
+  echo "Shot 1 at $a, shot 2 at $b"; [ "$a" != "$b" ] || fail "the frame didn't go to the other shot"
+fi
 adb logcat -d -s HiddenShot | grep "Things:" || fail "the recognition model didn't run"
 # How many pictures went on the screen together with their own frame.
 glued=$(adb logcat -d -s HiddenShot | sed -n 's/.*Glued: \([0-9]*\) .*/\1/p' | tail -1); echo "Glued: ${glued:-0} of 150"
@@ -197,7 +274,30 @@ finger live; alive finger; sleep 8; shot live-later; framed "8 seconds later" $F
 tap "Take what"; more "the corrected frame wasn't saved"; newest; set -- $F $(identify -format '%w %h' newest.jpg)
 echo "Frame $3 x $4, photo $5 x $6"
 d=$((1000 * $3 / $4 - 1000 * $5 / $6)); [ "${d#-}" -le 60 ] || fail "the photo isn't what was in the frame"
-sleep 4; tap "Another idea"; sleep 2; lit "Another idea" || fail "no other idea after a correction"
+sleep 4
+# By itself: first the dot goes into the ring, then the phone is held straight, and then it takes one photo. No more than that.
+hold 0.95:9.7:0.8; tap "Shoot by itself"; sleep 1; set -- $(corners)
+if [ $# != 4 ]; then shot by-itself; set -- $(corners); fi
+drag $(($1 + $3 / 2)) $(($2 + $4 / 2)) $((W / 2)) $((H / 2)); sleep 2; shot crooked; alive crooked
+screen | grep -q "Straighten the phone" || fail "it doesn't say that the phone is crooked"
+sleep 2; [ "$(saved)" = $K ] || fail "it took a crooked photo"
+# The line goes around in a second, so the phone itself takes the pictures of it, and doesn't spend time on making them small.
+# The one with the most white around the ring counts.
+adb shell 'date +%s.%N; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do screencap /data/local/tmp/still$i; done; date +%s.%N' & sleep 0.5
+adb emu sensor set acceleration 0:9.78:0.8 >/dev/null; wait $!
+white() { convert "$1" -crop "160x160+$((X + W / 2 - 80))+$((P + H / 2 - 80))" +repage -alpha off -fuzz 6% -fill black +opaque white -format "%[fx:round(mean*w*h)]" info:; }
+best=0; least=99999; n=$((n + 1))
+for i in $(seq 12); do
+  adb pull /data/local/tmp/still$i still.raw >/dev/null
+  # First come 16 bytes that say how large it is.
+  convert -size "$(od -An -tu4 -N8 still.raw | awk '{ print $1 "x" $2 }')+16" -depth 8 rgba:still.raw -alpha off still.png; a=$(white still.png); [ "$a" -lt "$least" ] && least=$a
+  [ "$a" -gt "$best" ] && { best=$a; cp still.png "shots/$(printf %02d $n)-hold-still.png"; }
+done
+adb shell "rm -f /data/local/tmp/still*"
+echo "White around the ring: $best, without the line $least"; [ $((best - least)) -gt 400 ] || fail "no line fills up around the ring"
+more "it didn't take the photo by itself"; shot by-itself-taken; sleep 5; [ "$(saved)" = $K ] || fail "it took the same photo twice"
+tap "Shoot by itself"; sleep 4
+tap "Another idea"; sleep 2; lit "Another idea" || fail "no other idea after a correction"
 sees "Your frame" && fail "Another idea kept the old frame"
 tap "Clear"; sleep 1
 
@@ -247,6 +347,8 @@ sees "Back" || fail "the photo didn't open"
 if sees "Another idea"; then tap "Another idea"; sleep 1; shot photo-another; fi
 tap "Save"; sleep 5; shot photo-saved; alive photo-saved
 more "the photo's shot wasn't saved"
+# The other shots in it, to pick from.
+if sees "Shot 2 of"; then pick 2 photo-shots; pick 1 photo-picked; fi
 sees "Another idea" && finger photo
 
 # Editing: every tool on the picture itself, back to how it was, and into the photo that's saved.
@@ -278,6 +380,13 @@ adb shell input swipe 900 $y 150 $y 400; sleep 1; tap "Reset"; sleep 3; shot edi
 [ "$c" -gt $((b + 3)) ] || fail "Reset didn't bring the colours back"
 adb shell input keyevent BACK; sleep 1; sees "Straighten" && fail "Back didn't close the tools"
 sees "Edit the photo" || fail "Back closed the photo too"
+# Edits that aren't in a photo yet don't get lost without a word.
+tap "Edit the photo"; sleep 1; tap "Shadows"; sleep 1; slide "Shadows slider" end; sleep 2; adb shell input keyevent BACK; sleep 1
+tap "Back"; sleep 1; shot ask; sees "Save your edits" || fail "Back threw the edits away"
+tap "Keep editing$"; sleep 1; sees "Edit the photo" || fail "it didn't go on editing"
+tap "Back"; sleep 1; tap "Save a copy"; more "the edits weren't saved on the way out"; sleep 4
+sees "Find a shot" && sees "Shoot by itself" || fail "the photo stayed open after it was saved"
+tap "Photos"; sleep 5; tap "(Photo taken|HiddenShot_|Media taken)"; sleep 6
 tap "Back"; sleep 4; shot camera-again; alive end
 
 # A row of small faces, like people across a room: the phone's own detector has to see them.

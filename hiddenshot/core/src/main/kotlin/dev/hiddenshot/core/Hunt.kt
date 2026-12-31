@@ -9,6 +9,9 @@ data class Aim(val idea: Idea, val box: Box, val holding: Boolean) {
     fun enlarged(k: Float) = if (k == 1f) this else copy(box = box.enlarged(k))
 }
 
+/** All the shots in one picture, upright, to pick from. [keys] are the same ideas the way the camera has them. */
+class Choices(val scene: Img, val ideas: List<Idea>, val keys: List<Idea> = ideas)
+
 /**
  * A search through a live camera view. Pictures come in the way the screen shows them.
  *
@@ -23,9 +26,14 @@ class Hunt {
     private var ideas: List<Idea> = emptyList()
     private var at = 0
     private val shown = ArrayList<Box>()
+    /** The picture the ideas are from, and the quarter turns that make it upright. */
+    private var scene: Pair<Img, Int>? = null
     /** The last second or so, to match a photo to the moment it was taken. */
     private class Moment(val time: Long, val idea: Idea, val tracker: Tracker)
     private val trail = ArrayDeque<Moment>()
+
+    /** A place someone tapped, as it was in the first picture of the tracker it's kept with. */
+    private var pin: Pair<Tracker, Box>? = null
 
     private var steady: Steady? = null
     private var kept: Kept? = null
@@ -74,6 +82,28 @@ class Hunt {
         return null
     }
 
+    /** The shots that were found with the one on the screen. Null without a frame. */
+    fun choices(): Choices? {
+        val (img, turn) = scene ?: return null
+        val keys = ideas.filter { it.kind != Kind.YOURS }
+        return Choices(img.turned(turn), keys.map { it.copy(box = it.box.turned(turn)) }, keys)
+    }
+
+    /** One of the [choices]. It may be out of view by now. Null when they're from an older search. */
+    fun pick(key: Idea): Aim? {
+        val t = tracker ?: return null
+        val i = ideas.indexOf(key)
+        if (i < 0) return null
+        // Whatever was being looked for isn't needed any more.
+        steady = null
+        kept = null
+        asked = null
+        at = i
+        t.aim(ideas[i].box)
+        trail.clear()
+        return aim
+    }
+
     /**
      * Someone moved the frame by hand: [idea] is where they want it in [img], the newest picture. From here on it
      * sticks to that part of the scene. Null when there's no frame.
@@ -88,6 +118,7 @@ class Hunt {
         } else {
             // The old view is gone, and the other ideas with it.
             tracker = Tracker(img, idea.box)
+            scene = img to 0
             ideas = listOf(idea)
             at = 0
             shown.clear()
@@ -188,6 +219,7 @@ class Hunt {
         ideas = found.map { it.copy(box = it.box.turned(-turn)) }
         shown += seen
         shown += ideas.map { it.box }
+        scene = k.img to turn
         tracker = k.tracker.also { it.aim(ideas[0].box) }
         return aim
     }
@@ -201,6 +233,12 @@ class Hunt {
         while (trail.size > 24) trail.removeFirst()
         return aim
     }
+
+    /** Holds on to [box] in the newest picture, for as long as there's a frame on this scene. */
+    fun pin(box: Box) { pin = tracker?.takeIf { it.holding }?.let { it to it.first(box) } }
+
+    /** Where that is now. */
+    fun pinned(): Box? = pin?.takeIf { (t, _) -> t === tracker && t.holding }?.let { (t, b) -> t.now(b) }
 
     /** Remembers where the frame is, to cut the full-size photo that's about to be taken. */
     fun cutter(): Cutter? {
@@ -223,6 +261,8 @@ class Hunt {
         kept = null
         asked = null
         tracker = null
+        pin = null
+        scene = null
         ideas = emptyList()
         at = 0
         shown.clear()
@@ -241,17 +281,27 @@ class Hunt {
 fun interface Cutter { fun cut(still: Img, time: Long): Box }
 
 object Guide {
-    /** One short instruction. [box] is in the upright picture. */
-    fun say(box: Box, holding: Boolean): String {
+    /**
+     * One short instruction. [box] is in the upright picture. [met] when its middle is in the [Ring], [crooked] when the
+     * phone is, and [auto] when the photo is about to be taken by itself. Someone who is [learning] hears more, and with a
+     * [selfie], which is a mirror, there's no left and right.
+     */
+    fun say(
+        box: Box, holding: Boolean, met: Boolean, crooked: Boolean, auto: Boolean,
+        selfie: Boolean = false, learning: Boolean = false,
+    ): String {
         if (!holding) return "Lost it. Point back at the shot"
         val dx = box.cx - 0.5f
         val dy = box.cy - 0.5f
-        val off = box.visible() < 0.98f
-        if (off || max(abs(dx), abs(dy)) > 0.1f) {
-            return if (abs(dx) > abs(dy)) (if (dx > 0) "Turn right" else "Turn left")
-            else (if (dy > 0) "Tilt down" else "Tilt up")
+        if (!met) {
+            if (box.visible() < 0.98f && max(abs(dx), abs(dy)) <= 0.05f) return "Step back a little"
+            if (selfie) return "Bring the dot into the ring"
+            val way = if (abs(dx) > abs(dy)) (if (dx > 0) "Turn right" else "Turn left") else (if (dy > 0) "Tilt down" else "Tilt up")
+            return if (learning) "$way until the dot is in the ring" else way
         }
+        if (crooked) return "Straighten the phone"
+        if (auto) return "Hold still"
         if (max(box.w, box.h) < 0.6f) return "Step closer, or shoot now"
-        return "That's it. Shoot"
+        return if (learning) "That's it. Press the round button" else "That's it. Shoot"
     }
 }

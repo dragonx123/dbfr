@@ -16,11 +16,11 @@ A camera for Android that finds the good picture inside the picture.
  1. Find a shot          2. Follow the frame       3. Shoot
 ┌───────────────┐       ┌───────────────┐       ┌───────────────┐
 │          ┌──┐ │       │     ┌─────┐   │       │ ┌───────────┐ │
-│          │☕│ │  ──▶  │  •─▶│ ☕  │   │  ──▶  │ │    ☕     │ │
+│          │☕│ │  ──▶  │   ◯ │ ●☕ │   │  ──▶  │ │    ☕     │ │
 │          └──┘ │       │     └─────┘   │       │ └───────────┘ │
 └───────────────┘       └───────────────┘       └───────────────┘
- it frames the cup       the arrow shows          only the inside
-                         which way to go          of the frame is saved
+ it frames the cup       turn the phone until     only the inside
+                         the dot is in the ring   of the frame is saved
 ```
 
 ## Install (on the phone)
@@ -37,12 +37,23 @@ Needs Android 10 or newer.
 |---|---|
 | **Find a shot** | Puts a frame on a shot. The app scans quietly while you point it, so it's usually there at once |
 | **Another** | Moves the frame to a different shot |
+| The small pictures | All the shots it found. Tap one to go there. They make room once you're on target, or when you tap the picture. **Another** brings them back |
+| The button with a dot and a ring | It takes the photo by itself: get the dot in the ring and hold still. Once for each frame |
 | The round button | With a violet ring: takes what's in the frame. With a white one: takes the whole view |
+| The volume buttons | The same as the round button |
 | **Clear** | Removes the frame |
+| **?** | How it works, with pictures. At the top of the picture, before there's a frame, like the next two |
+| The clock | Self-timer: the photo comes 3 or 10 seconds after you press. The round button stops it |
+| The two arrows | Front or back camera. The front one is like a mirror, the saved photo is the right way around |
 | **Photos** | Opens a photo you already have, and looks for shots in it. It shows your last shot |
 | The button with three circles | Opens the films and recipes, on your own picture. Tap the picture to close |
 | The button with sliders | Only on an opened photo: the editing tools |
 
+- **The dot and the ring**: the dot is the middle of the shot. Once it's in the ring, the ring closes with a light buzz: shoot.
+- **The level**: two lines beside the ring when the phone is a little crooked. Bring them together. Far off, or pointing down at a table, it
+  stays out of your way.
+- **Tap the picture** where it should be sharp and well lit. For a few seconds the slider under the picture makes it lighter or darker.
+  It stays that way until you point somewhere else.
 - **Drag the frame** to correct it: a corner or a side changes its size, the middle moves it. Let go, and it sticks to the scene.
 - **How strong a look is**: open the films and recipes, and use the slider under the picture. 100 is all of it, 0 is none. Each look
   remembers its own.
@@ -50,6 +61,7 @@ Needs Android 10 or newer.
 - **Pinch** to zoom. The picture stays right behind your fingers, and the frame follows.
 - **Step closer** if you can: a frame that fills the screen gives a bigger, sharper photo.
 - Photos are saved in **Pictures/Hidden Shot**. A photo you opened is never changed: Save makes a new one, with your edits.
+  Going back without saving asks first.
 
 ## The recipes
 
@@ -104,7 +116,8 @@ the COCO photos, under the Apache 2.0 licence (`app/src/main/assets/things-licen
 
 ## Limits
 
-- Back camera only, no flash and no video.
+- No flash and no video.
+- Some front cameras can't focus. A tap then only sets the light.
 - On a very plain scene (a blank wall) there's nothing to find, or nothing for the frame to hold on to.
 - It knows 80 kinds of everyday things. Lamps, pictures on the wall, curtains and shelves aren't among them, so there it goes by
   shape and contrast only.
