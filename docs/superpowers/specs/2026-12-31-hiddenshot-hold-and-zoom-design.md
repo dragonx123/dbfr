@@ -27,7 +27,3 @@ near slides past what's far, and soon less than a third of the spots fit. The te
 
 **Approaches.** Waiting longer before saying "lost" (hides it, the frame drifts); the phone's motion sensors (don't know about moving
 sideways or about near and far); going on from the last picture (chosen, with the first one still in charge, so small errors don't add up).
-
-## Whole photos
-Now and then a photo that had just been saved could only be read in part. It was written, and then opened again to add its date. Now it's
-finished first, date included, and written in one go. A photo that still comes through in part gets a few more tries over three seconds.

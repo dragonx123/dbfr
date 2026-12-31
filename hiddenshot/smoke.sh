@@ -63,7 +63,7 @@ touches() { adb logcat -d -s HiddenShot | grep -c "Closer:"; }
 # Brings it back, and picks the shot with this number.
 pick() {
   sees "Shot [0-9]+ of" || { tap "Another idea"; sleep 2; }
-  sees "Shot $1 of" || { adb shell input swipe 300 $((P + H - 130)) 900 $((P + H - 130)) 300; sleep 1; }
+  local i; for i in 1 2 3; do sees "Shot $1 of" && break; adb shell input swipe 300 $((P + H - 130)) 900 $((P + H - 130)) 300; sleep 1; done
   shot "$2"; tap "Shot $1 of"; sleep 2
   screen | grep "content-desc=\"Shot $1 of" | grep -q 'selected="true"' || sees "Another idea" || fail "shot $1 can't be picked"
 }
@@ -132,9 +132,7 @@ complete() {
   echo "$all" | grep jpg | grep -v 'ffd9$' && fail "a photo isn't whole"
   return 0
 }
-# From Android's list, and not from the folder: looking at a photo there while it's being written makes Android remember it as
-# half as long, and then it's cut off for whoever opens it next.
-saved() { adb shell "content query --uri content://media/external/images/media --projection _display_name:is_pending --where \"relative_path='Pictures/Hidden Shot/'\"" </dev/null | grep -c 'jpg.*is_pending=0'; }
+saved() { adb shell "ls '/sdcard/Pictures/Hidden Shot' 2>/dev/null" | grep -c jpg; }
 # Two fingers on a line through the middle of the picture, going from this far apart to that far. Leaves the zoom in Z.
 pinch() {
   local dev; dev=$(adb shell getevent -pl | tr -d '\r' | grep -B1 'multi_touch_1"' | sed -n 's/.*: \(\/dev.*\)/\1/p')
@@ -229,15 +227,15 @@ tap "Take what"; more "the photo from nearby wasn't saved"; newest; set -- $3 $4
 convert newest.jpg -shave $((20 * $3 / $1))x$((20 * $4 / $2)) +repage -resize '64x64!' got.png; off=$(compare -metric MAE seen.png got.png null: 2>&1 | sed 's/.*(\(.*\))/\1/' | awk '{ print int(1000 * $1) }')
 echo "From nearby: frame $1 x $2, photo $3 x $4, $off thousandths apart"; [ "${off:-999}" -le 120 ] || fail "the photo from nearby shows something else than the frame"
 sleep 4; adb shell input tap $((X + W / 2)) $((P + H / 2)); sleep 7; shot away-again; closer out || fail "a second touch doesn't zoom out"
-# One of the blocks is some 55 wide.
-set -- $(corners); echo "And back: $*"; d=$(($3 - small)); [ "${d#-}" -le 80 ] || fail "it isn't back to where it was"
+# In this scene of blocks the frame may be a step to the side by now, but the zoom has to be the one from before.
+set -- $(corners); echo "And back: $*"; adb logcat -d -s HiddenShot | grep "Zoom:" | tail -1 | grep -q "to 1.40 in" || fail "it doesn't zoom out to where it was"
 
 # A tap on the picture is for what should be sharp, and brings a slider for the light.
 tap "Clear"; sleep 2; adb logcat -d -s HiddenShot | grep "Camera: "
 light() { convert "$(ls shots/*.png | tail -1)" -crop $((W * 8 / 10))x$((H / 2))+$((X + W / 10))+$((P + H / 4)) +repage -colorspace Gray -format '%[fx:int(1000*mean)]' info:; }
 shot before; a=$(light)
-adb shell "input tap $((X + W / 3)) $((P + H / 3)); sleep 0.6; screencap -p /sdcard/spot.png"; s=$(bounds "Brightness slider")
-n=$((n + 1)); adb pull /sdcard/spot.png "shots/$(printf %02d $n)-spot.png" >/dev/null
+adb shell "input tap $((X + W / 3)) $((P + H / 3)); sleep 0.6; screencap -p /data/local/tmp/spot.png"; s=$(bounds "Brightness slider")
+n=$((n + 1)); adb pull /data/local/tmp/spot.png "shots/$(printf %02d $n)-spot.png" >/dev/null
 adb logcat -d -s HiddenShot | grep -q "Spot: set" || fail "a tap on the picture does nothing"
 if [ -n "$s" ]; then
   # It only stays a few seconds, and looking for things on the screen takes about as long here.
@@ -412,12 +410,12 @@ tap "Edit the photo"; sleep 2; shot edit; alive edit
 sees "Light" || fail "no tools to edit with"
 # The photo changes while the finger is still on its way.
 tap "Colour"; sleep 1; set -- $(bounds "Colour slider"); [ $# = 4 ] || fail "no Colour slider"
-adb shell "input swipe $((($1 + $3) / 2)) $((($2 + $4) / 2)) $(($1 + 60)) $((($2 + $4) / 2)) 5000 & sleep 4; screencap -p /sdcard/slide.png; wait"
-adb pull /sdcard/slide.png slide.png >/dev/null; b=$(colourful slide.png); echo "Colour: $a, with the slider on its way down $b"
+adb shell "input swipe $((($1 + $3) / 2)) $((($2 + $4) / 2)) $(($1 + 60)) $((($2 + $4) / 2)) 5000 & sleep 4; screencap -p /data/local/tmp/slide.png; wait"
+adb pull /data/local/tmp/slide.png slide.png >/dev/null; b=$(colourful slide.png); echo "Colour: $a, with the slider on its way down $b"
 [ "$b" -lt $((a * 7 / 10)) ] || fail "the photo doesn't change while the slider moves"
 slide "Colour slider" start; sleep 2; shot edit-grey; b=$(colourful)
-adb shell "input swipe 540 $((P + 300)) 540 $((P + 300)) 3000 & sleep 1.5; screencap -p /sdcard/hold.png; wait"
-adb pull /sdcard/hold.png hold.png >/dev/null; c=$(colourful hold.png)
+adb shell "input swipe 540 $((P + 300)) 540 $((P + 300)) 3000 & sleep 1.5; screencap -p /data/local/tmp/hold.png; wait"
+adb pull /data/local/tmp/hold.png hold.png >/dev/null; c=$(colourful hold.png)
 echo "Colour: $a, without any $b, held $c"
 [ "$b" -le 6 ] || fail "Colour at its least isn't grey"
 [ "$c" -gt $((b + 3)) ] || fail "holding the picture doesn't show it without edits"
@@ -460,8 +458,8 @@ if [ -f crowd.jpg ]; then
   # The moment the photo opens, while the app is still looking for shots in it, the drawer must show this photo.
   adb shell "from=\$(date '+%m-%d %H:%M:%S.000'); input tap $it; n=0
     until logcat -d -s HiddenShot -T \"\$from\" | grep -q 'Photo: open' || [ \$n -gt 100 ]; do n=\$((n + 1)); sleep 0.1; done
-    input tap $tab; sleep 0.7; screencap -p /sdcard/drawer.png"
-  n=$((n + 1)); pic="shots/$(printf %02d $n)-photo-drawer.png"; adb pull /sdcard/drawer.png "$pic" >/dev/null
+    input tap $tab; sleep 0.7; screencap -p /data/local/tmp/drawer.png"
+  n=$((n + 1)); pic="shots/$(printf %02d $n)-photo-drawer.png"; adb pull /data/local/tmp/drawer.png "$pic" >/dev/null
   # The top of this photo is one plain brown.
   screen > ui.txt
   # The words beside the drawer have two spaces between them. Their left side has to be on the screen.
