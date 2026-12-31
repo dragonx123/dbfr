@@ -199,11 +199,74 @@ class HuntTest {
     }
 
     @Test fun `the guide points towards the frame`() {
-        assertEquals("Turn right", Guide.say(Box(0.6f, 0.4f, 0.9f, 0.6f), true))
-        assertEquals("Tilt up", Guide.say(Box(0.4f, 0f, 0.6f, 0.2f), true))
-        assertEquals("Step closer, or shoot now", Guide.say(Box(0.35f, 0.35f, 0.65f, 0.65f), true))
-        assertEquals("That's it. Shoot", Guide.say(Box(0.1f, 0.1f, 0.9f, 0.9f), true))
-        assertEquals("Lost it. Point back at the shot", Guide.say(Box(0.1f, 0.1f, 0.9f, 0.9f), false))
+        assertEquals("Turn right", Guide.say(Box(0.6f, 0.4f, 0.9f, 0.6f), true, false, false, false))
+        assertEquals("Tilt up", Guide.say(Box(0.4f, 0f, 0.6f, 0.2f), true, false, false, false))
+        assertEquals("Step closer, or shoot now", Guide.say(Box(0.35f, 0.35f, 0.65f, 0.65f), true, true, false, false))
+        assertEquals("That's it. Shoot", Guide.say(Box(0.1f, 0.1f, 0.9f, 0.9f), true, true, false, false))
+        // The dot isn't in the ring yet, so the words don't say that it is.
+        assertEquals("Turn left", Guide.say(Box(0.02f, 0.1f, 0.82f, 0.9f), true, false, false, false))
+        // Too big for the picture, so turning doesn't help.
+        assertEquals("Step back a little", Guide.say(Box(-0.1f, -0.1f, 1.12f, 1.1f), true, false, false, false))
+        assertEquals("Straighten the phone", Guide.say(Box(0.1f, 0.1f, 0.9f, 0.9f), true, true, true, false))
+        assertEquals("First the dot", "Turn left", Guide.say(Box(0.02f, 0.1f, 0.82f, 0.9f), true, false, true, false))
+        assertEquals("Hold still", Guide.say(Box(0.1f, 0.1f, 0.9f, 0.9f), true, true, false, true))
+        assertEquals("Lost it. Point back at the shot", Guide.say(Box(0.1f, 0.1f, 0.9f, 0.9f), false, false, false, false))
+    }
+
+    @Test fun `any of the shots can be picked, and each one is shown the right way up`() {
+        val hunt = Hunt()
+        assertNull(hunt.choices())
+        val first = hunt.find(world.view(450f, 450f), 1)!!
+        val all = hunt.choices()!!
+        assertTrue("only ${all.ideas.size}", all.ideas.size >= 3)
+        assertEquals(first.idea, all.keys[0])
+        for ((i, k) in all.keys.withIndex()) assertTrue(k.box.turned(1).iou(all.ideas[i].box) > 0.999f)
+        val img = world.view(450f, 450f)
+        assertEquals(img.h, all.scene.w)
+        for (i in 1..4) hunt.follow(world.view(450f + i, 450f), i * 33L)
+        val last = hunt.pick(all.keys.last())!!
+        assertEquals(all.keys.last(), last.idea)
+        val want = world.seen(last.idea.box, 450f, 450f, 454f, 450f, 1f)
+        assertTrue("want $want, got ${last.box}", want.iou(last.box) > 0.95f)
+        // Back to the first one, and on from there.
+        assertEquals(first.idea, hunt.pick(all.keys[0])!!.idea)
+        hunt.follow(img, 5 * 33L)
+        assertEquals(all.keys[1], hunt.next()!!.idea)
+        assertNull("one from an older search", hunt.pick(first.idea.yours(mine)))
+        // Someone's own frame isn't one of the shots that were found.
+        hunt.fix(world.view(454f, 450f), first.idea.yours(mine))
+        assertEquals(all.keys, hunt.choices()!!.keys)
+        hunt.stop()
+        assertNull(hunt.choices())
+    }
+
+    @Test fun `a place in the scene is found again while the phone moves`() {
+        val hunt = Hunt()
+        assertNull(hunt.pinned())
+        hunt.pin(mine)
+        assertNull("nothing to hold on to without a frame", hunt.pinned())
+        hunt.find(world.view(450f, 450f), 0)
+        assertNull(hunt.pinned())
+        hunt.pin(mine)
+        assertTrue(mine.iou(hunt.pinned()!!) > 0.98f)
+        for (i in 1..15) hunt.follow(world.view(450f + 2 * i, 450f), i * 33L)
+        val want = world.seen(mine, 450f, 450f, 480f, 450f, 1f)
+        assertTrue("want $want, got ${hunt.pinned()}", want.iou(hunt.pinned()!!) > 0.93f)
+        // The frame may go to another shot meanwhile.
+        hunt.next()
+        assertTrue(want.iou(hunt.pinned()!!) > 0.93f)
+        hunt.stop()
+        assertNull(hunt.pinned())
+    }
+
+    @Test fun `someone new gets longer instructions`() {
+        val left = Box(0.02f, 0.1f, 0.82f, 0.9f)
+        val there = Box(0.1f, 0.1f, 0.9f, 0.9f)
+        assertEquals("Turn left until the dot is in the ring", Guide.say(left, true, false, false, false, learning = true))
+        assertEquals("That's it. Press the round button", Guide.say(there, true, true, false, false, learning = true))
+        assertEquals("Hold still", Guide.say(there, true, true, false, true, learning = true))
+        // In a mirror left and right only confuse.
+        assertEquals("Bring the dot into the ring", Guide.say(left, true, false, false, false, selfie = true))
     }
 
     private val mine = Box(0.3f, 0.35f, 0.75f, 0.7f)

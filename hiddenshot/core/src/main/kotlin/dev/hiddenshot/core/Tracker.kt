@@ -77,7 +77,10 @@ class Tracker private constructor() {
     }
 
     /** Follows another box, given as a place in the latest picture. */
-    fun aimHere(box: Box) {
+    fun aimHere(box: Box) = aim(first(box))
+
+    /** Where a box from the latest picture was in the first one. */
+    fun first(box: Box): Box {
         val w = key[0].w.toFloat(); val h = key[0].h.toFloat()
         val p = base.then(pose)
         // Back through the pose, to the first picture.
@@ -85,7 +88,7 @@ class Tracker private constructor() {
         val s = p.a * p.a + p.b * p.b
         val cx = (p.a * x + p.b * y) / s / w; val cy = (p.a * y - p.b * x) / s / h
         val hw = box.w / p.scale / 2; val hh = box.h / p.scale / 2
-        aim(Box(cx - hw, cy - hh, cx + hw, cy + hh))
+        return Box(cx - hw, cy - hh, cx + hw, cy + hh)
     }
 
     /** Where a box from the first picture is now. */

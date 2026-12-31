@@ -49,7 +49,15 @@ object Stills {
 
     fun open(jpeg: ByteArray): Bitmap = open(ImageDecoder.createSource(ByteBuffer.wrap(jpeg)), MAX_PIXELS)
     fun open(from: ContentResolver, uri: Uri, maxPixels: Double = MAX_PIXELS): Bitmap =
-        open(ImageDecoder.createSource(from, uri), maxPixels)
+        try {
+            open(ImageDecoder.createSource(from, uri), maxPixels)
+        } catch (e: ImageDecoder.DecodeException) {
+            // Sometimes only a part comes through, although the photo is whole. Then first all of it, and once more.
+            if (e.error == ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA) throw e
+            Log.w("HiddenShot", "Photo: only a part came through, once more")
+            val all = from.openInputStream(uri)?.use { it.readBytes() } ?: throw e
+            open(ImageDecoder.createSource(ByteBuffer.wrap(all)), maxPixels)
+        }
 
     private fun open(source: ImageDecoder.Source, maxPixels: Double): Bitmap =
         ImageDecoder.decodeBitmap(source) { d, info, _ ->
