@@ -140,7 +140,8 @@ pinch() {
       e 3 47 0; e 3 53 $(x -$h); e 3 47 1; e 3 53 $(x $h); e 0 0 0; done
     e 3 47 1; e 3 57 -1; e 0 0 0; e 3 47 0; e 3 57 -1; e 1 330 0; e 0 0 0'
   sleep 3
-  zoomed=$(adb logcat -d -s HiddenShot | grep 'Zoom:' | tail -1 | tr -d '\r'); echo "$1 to $2 apart: ${zoomed#*: }"
+  # The camera may settle by a hair after it's done, which gets a line of its own.
+  zoomed=$(adb logcat -d -s HiddenShot | grep 'Zoom:' | grep -vE 'from ([0-9.]+) to \1 ' | tail -1 | tr -d '\r'); echo "$1 to $2 apart: ${zoomed#*: }"
   set -- $(echo "$zoomed" | sed -n 's/.*from [0-9.]* to \([0-9.]*\) in \([0-9]*\) steps, the biggest \([0-9.]*\).*/\1 \2 \3/p')
   Z=0; [ $# = 3 ] || { fail "two fingers don't zoom"; return; }
   # In hundredths.
@@ -382,7 +383,7 @@ sees "Another idea" && finger photo
 # Touching the frame shows it from nearby here too, and going back shows all of the photo.
 set -- $(corners); a="$*"; adb shell input tap $((X + $1 + $3 / 2)) $((P + $2 + $4 / 2)); sleep 3; shot photo-closer; set -- $(corners); echo "Touched: frame from $a to $*"
 [ $# = 4 ] && { [ $3 -ge $((W * 85 / 100)) ] || [ $4 -ge $((H * 85 / 100)) ]; } || fail "a touch doesn't zoom in on the photo"
-adb shell input keyevent BACK; sleep 2; b=$(corners); [ "$a" = "$b" ] || fail "going back shows $b"
+adb shell input keyevent BACK; sleep 2; shot photo-away; b=$(corners); [ "$a" = "$b" ] || fail "going back shows $b"
 
 # Editing: every tool on the picture itself, back to how it was, and into the photo that's saved.
 a=$(colourful)
