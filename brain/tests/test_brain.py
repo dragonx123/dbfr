@@ -1547,6 +1547,76 @@ class TestWhatChatLooksUp(VaultTest):
             ask(text)
             self.assertTrue(SEARCH_LOG, text)
 
+    def test_questions_about_yourself_still_find_notes(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA="")
+        for path, text in {"morning": "# Morning routine\nStretch, coffee.", "flight": "# Trip\nI fly to Denver on May 3.",
+                           "mood": "# A good day\nFelt happy, long walk."}.items():
+            write(self.vault, f"notes/{path}.md", text)
+        found = lambda text: [s["path"] for s in b.build_context([{"role": "user", "content": text}], 20000)[1]]
+        self.assertEqual(found("what do I do every morning?"), ["notes/morning.md"])
+        self.assertEqual(found("When do I fly?"), ["notes/flight.md"])
+        self.assertEqual(found("when was I last happy"), ["notes/mood.md"])
+        for text in ("Good morning!", "I feel happy tonight", "is time flying by fast?"):
+            self.assertEqual(found(text), [], text)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_obsidian_never_asks_twice_when_the_connection_drops(self):
+        """The plugin reads on in the same answer: nothing twice, and the AI is asked once."""
+        import subprocess
+        js = """
+const Module = require('module'), load = Module._load, sent = [];
+const ev = (n, o) => `data: ${JSON.stringify({ ...o, n })}\\n\\n`, word = (n, text) => ev(n, { type: 'text', text });
+const stub = new Proxy({ requestUrl: async r => { const b = JSON.parse(r.body); sent.push(b);
+  if (sent.length === 2) throw new Error('net::ERR_NETWORK_CHANGED');
+  return { status: 200, text: word(3, 'three') + ev(4, { type: 'end' }) }; } }, { get: (t, k) => k in t ? t[k] : class {} });
+Module._load = function (n, ...a) { return n === 'obsidian' ? stub : load.call(this, n, ...a); };
+const P = require(process.argv[1]), p = Object.create((P.default || P).prototype);
+Object.assign(p, { settings: { url: 'http://x', token: 't', backend: 'auto' }, pins: [], chatId: null });
+let n = 0; global.fetch = async (u, o) => { sent.push(JSON.parse(o.body)); return { ok: true, status: 200, body: { getReader: () => ({ read: async () => {
+  if (!n++) return { value: new TextEncoder().encode(word(1, 'one ') + word(2, 'two ')), done: false }; throw new TypeError('network error'); } }) } }; };
+let text = ''; p.chatStream([{ role: 'user', content: 'hi' }], e => text += e.text, null, false, 'job-9').then(() =>
+  console.log(JSON.stringify({ text, asked: sent.filter(b => b.messages).length, rest: sent.slice(1) })));
+"""
+        out = subprocess.run(["node", "-e", js, str(Path(self.brain.__file__).parent / "obsidian/main.js")], capture_output=True, text=True, timeout=30)
+        self.assertTrue(out.stdout, out.stderr)
+        got = json.loads(out.stdout)
+        self.assertEqual((got["text"], got["asked"]), ("one two three", 1))
+        self.assertEqual(got["rest"], [{"job": "job-9", "from": 2}] * 2)
+
+    def test_sync_conflict_copies_show_up_in_status(self):
+        b = self.brain
+        name = "Sync conflicts"
+        self.assertFalse([c for c in b.doctor() if c["name"] == name])
+        write(self.vault, "notes/a.sync-conflict-20261230-101010-ABCDEFG.md", "# A\nfrom the phone")
+        c = next(c for c in b.doctor() if c["name"] == name)
+        self.assertEqual(c["status"], "warn")
+        self.assertIn("notes/a.sync-conflict", c["detail"])
+
+    def test_first_git_sync_to_an_empty_repo(self):
+        import subprocess
+        b, far = self.brain, tempfile.mkdtemp()
+        run = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
+        run("init", "--bare", far)
+        for a in (["init"], ["config", "user.email", "a@example.org"], ["config", "user.name", "a"], ["remote", "add", "origin", far]):
+            run("-C", str(self.vault), *a)
+        write(self.vault, "notes/a.md", "# A")
+        out = b.do_sync()
+        self.assertIn("pushed", out)
+        self.assertNotIn("conflict", out)
+        write(self.vault, "notes/b.md", "# B")
+        self.assertIn("pulled, pushed", b.do_sync())
+        self.assertIn("notes/b.md", run("-C", far, "ls-tree", "-r", "--name-only", "HEAD"))
+        with tempfile.TemporaryDirectory() as two:      # a second computer, with a note of its own, joins the same repo
+            v2 = Path(two)
+            b2 = load_brain(v2, BRAIN_OLLAMA="")
+            for a in (["init"], ["config", "user.email", "a@example.org"], ["config", "user.name", "a"], ["remote", "add", "origin", far]):
+                run("-C", two, *a)
+            write(v2, "notes/c.md", "# C")
+            self.assertIn("pulled, pushed", b2.do_sync())
+            self.assertTrue((v2 / "notes/a.md").exists())
+        run("-C", str(self.vault), "remote", "set-url", "origin", "/nowhere/at/all")
+        self.assertNotIn("conflict", load_brain(self.vault, BRAIN_OLLAMA="").do_sync())
+
     def test_one_everyday_word_doesnt_make_a_note_relevant(self):
         b = load_brain(self.vault, BRAIN_OLLAMA="")
         for i in range(12):
@@ -1648,6 +1718,78 @@ class TestServer(VaultTest):
         self.assertEqual(self.chat_events({"job": "job-1", "from": 0, "resume": True})[0]["text"], "one ")
         self.assertEqual(self.call("/api/chat", "owner-token", {"job": "gone", "from": 0, "resume": True})[0], 410)
         self.assertEqual(len(runs), 1)
+
+    def test_a_finished_answer_is_saved_even_if_nobody_comes_back(self):
+        b, go = self.brain, threading.Event()
+
+        def slow(*a, **k):
+            yield {"type": "backend", "name": "pc", "label": "PC", "model": "x/qwen"}
+            yield {"type": "sources", "items": [{"path": "notes/pub.md", "title": "Public"}]}
+            go.wait(5)
+            yield {"type": "text", "text": "<think>hm</think>It is done."}
+        b.chat_stream = slow
+        cid = "20261231-101010-abcdef"
+        ask = {"messages": [{"role": "user", "content": "hi"}], "job": "save-1", "id": cid}
+        self.chat_events(ask, leave_after=1)
+        go.set()
+        for _ in range(50):
+            if (b.CHATS_DIR / f"{cid}.json").exists():
+                break
+            time.sleep(0.05)
+        c = b.load_chat(cid)
+        self.assertEqual([m["content"] for m in c["messages"]], ["hi", "It is done."])
+        self.assertEqual((c["messages"][1]["via"], c["job"]), ("PC · qwen", "save-1"))
+        # the app does come back and saves it too: that's the same answer, not another device's
+        mine = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "It is done. "}]
+        r = json.loads(self.call("/api/chats", "owner-token", {"id": cid, "messages": mine, "job": "save-1", "base": 0}, "PUT")[1])
+        self.assertNotIn("messages", r)
+        self.assertEqual(len(b.load_chat(cid)["messages"]), 2)
+        # carried on with after it was cut off: one longer answer
+        b.chat_stream = lambda *a, **k: (e for e in [{"type": "text", "text": " And more."}])
+        self.chat_events({"messages": mine, "job": "save-2", "id": cid, "continue": True, "base": r["updated"]})
+        self.assertEqual([m["content"] for m in b.load_chat(cid)["messages"]], ["hi", "It is done. And more."])
+        # deleted while it was being answered: it stays deleted
+        base = b.load_chat(cid)["updated"]
+        b.delete_chat(cid)
+        self.chat_events({"messages": mine + ask["messages"], "job": "save-3", "id": cid, "base": base})
+        self.assertFalse((b.CHATS_DIR / f"{cid}.json").exists())
+
+    def test_two_devices_in_one_chat_keep_both(self):
+        b = self.brain
+        q = lambda *texts: [{"role": "user" if i % 2 == 0 else "assistant", "content": x} for i, x in enumerate(texts)]
+        texts = lambda: [m["content"] for m in b.load_chat(cid)["messages"]]
+        first = b.store_chat(None, q("a", "A"))
+        cid, base = first["id"], first["updated"]
+        phone = b.store_chat(cid, q("a", "A", "phone?", "yes"), base=base)
+        self.assertNotIn("messages", phone)
+        pc = b.store_chat(cid, q("a", "A", "pc?", "sure"), base=base)            # the PC didn't know about the phone's
+        self.assertEqual([m["content"] for m in pc["messages"]], ["a", "A", "phone?", "yes", "pc?", "sure"])
+        self.assertEqual(texts(), ["a", "A", "phone?", "yes", "pc?", "sure"])
+        b.store_chat(cid, q("pc?", "sure", "more?", "ok"), base=base)              # a device that only has the newest messages
+        self.assertEqual(texts(), ["a", "A", "phone?", "yes", "pc?", "sure", "more?", "ok"])
+        now_ = b.load_chat(cid)["updated"]
+        b.store_chat(cid, q("a", "A2"), base=now_)                                # asked again on a device that's up to date: replaced
+        self.assertEqual(texts(), ["a", "A2"])
+
+    def test_stop_hangs_up_on_a_silent_ai(self):
+        import socket
+        with socket.create_server(("127.0.0.1", 0)) as srv:
+            srv.settimeout(5)
+            url = f"http://127.0.0.1:{srv.getsockname()[1]}/v1"
+
+            def ask():
+                self.brain.http_json(url + "/chat/completions", {}, timeout=60, stream=True)
+                yield {"type": "done"}
+            job = self.brain.ChatJob(ask())
+            con, _ = srv.accept()
+            con.settimeout(5)
+            con.recv(65536)
+            t = time.time()
+            job.stop()
+            while con.recv(65536):       # the AI's side: the line goes dead
+                pass
+            self.assertLess(time.time() - t, 2)
+            con.close()
 
     def test_stop_and_nobody_listening_end_a_chat(self):
         def endless(*a, **k):

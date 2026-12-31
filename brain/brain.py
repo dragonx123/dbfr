@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.41.3"
+VERSION = "0.41.4"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -345,6 +345,15 @@ def all_notes():
                 yield r / f
 
 
+def conflict_copies() -> list[str]:
+    """Second copies Syncthing made because a note was changed on two devices at once."""
+    out = []
+    for root, dirs, files in os.walk(VAULT):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        out += [rel(Path(root) / f) for f in files if ".sync-conflict-" in f and f.endswith(".md")]
+    return sorted(out)
+
+
 def rel(p: Path) -> str:
     return p.relative_to(VAULT).as_posix()
 
@@ -499,15 +508,20 @@ def meaningful_words(text: str) -> list[str]:
 
 # Everyday words: a message with nothing else in it ("is time flying by fast?") is small talk, so it needs no notes
 # and no web search, and sharing one of these with a note doesn't make that note relevant.
-SMALL_TALK = set("""hello hey hi hiya bye goodbye goodnight morning afternoon evening night tonight lol haha hehe wow hmm
-fast faster quickly slow slower slowly fly flies flying flew feel feels feeling felt seem seems think thinking thought
-guess wonder wondering bored boring fun funny crazy weird sad happy life world people person everyone everybody someone
-somebody everything nothing anything something always never ever maybe really talk chat joke jokes nice cool awesome
-going gone goes went tell know get got want please some such""".split())
+SMALL_TALK = set("""hello hey hi hiya bye goodbye lol haha hehe wow hmm fast faster quickly slow slower slowly feel feels
+feeling felt seem seems think thinking thought guess wonder wondering really maybe always never ever talk chat nice cool
+awesome crazy weird everything nothing anything something going gone goes went tell know get got want please some such""".split())
+# These can be small talk too, but they count when someone asks about themselves ("when do I fly?", "what do I do every morning?")
+PERSONAL_TALK = set("""goodnight morning afternoon evening night tonight fly flies flying flew bored boring fun funny sad happy
+life world people person everyone everybody someone somebody joke jokes""".split())
+PERSONAL_RE = re.compile(r"\b(?:i|my|mine|we|our|ours)\b", re.I)
+QUESTION_RE = re.compile(r"\?|^\W*(?:what|when|where|who|which|how|why|did|do|does|have|has|had|was|were|am|are|is|can|show|find|list)\b", re.I)
 
 
-def topic_words_in(text: str) -> list[str]:
-    return [t.lower() for t in meaningful_words(text) if t.lower() not in SMALL_TALK]
+def topic_words_in(text: str, personal: bool = False) -> list[str]:
+    """The words that say what a message is about. `personal`: for looking in the user's own notes."""
+    skip = SMALL_TALK if personal and PERSONAL_RE.search(text) and QUESTION_RE.search(text) else SMALL_TALK | PERSONAL_TALK
+    return [t.lower() for t in meaningful_words(text) if t.lower() not in skip]
 
 
 def keyword_search(con, query: str, limit: int, folder: str | None) -> list[dict]:
@@ -1515,7 +1529,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "chats/one" and method == "GET":
         return load_chat(arg("id", ""))
     if route == "chats" and method == "PUT":
-        return store_chat(body.get("id"), body.get("messages", []), body.get("title"), body.get("backend"), body.get("pins"), body.get("work"))
+        return store_chat(body.get("id"), body.get("messages", []), body.get("title"), body.get("backend"), body.get("pins"), body.get("work"),
+                          body.get("base"), str(body.get("job") or "")[:64])
     if route == "chats" and method == "DELETE":
         return {"deleted": delete_chat(arg("id", ""))}
     if route == "notify/test" and method == "POST":
@@ -1990,12 +2005,40 @@ def recap(left_out: list[dict], size: int = 1200) -> str:
     return "\n".join([first] + rest[::-1])
 
 
+_calls = threading.local()   # .job: the ChatJob this thread is writing, so Stop can hang up on an AI that's still silent
+
+
+def _open_for(job, req, timeout: float):
+    """urlopen, but the job gets hold of the connection (see ChatJob.stop)."""
+    import http.client
+
+    class Conn(http.client.HTTPConnection):
+        def connect(self):
+            super().connect()
+            job.hold(self.sock)
+
+    class TLSConn(http.client.HTTPSConnection):
+        def connect(self):
+            super().connect()
+            job.hold(self.sock)
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, r):
+            return self.do_open(Conn, r)
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, r):
+            return self.do_open(TLSConn, r, context=self._context)
+    return urllib.request.build_opener(Http, Https).open(req, timeout=timeout)
+
+
 def http_json(url: str, payload=None, key: str = "", timeout: float = 5.0, stream: bool = False):
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
     data = json.dumps(payload).encode() if payload is not None else None
-    r = urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=timeout)
+    req, job = urllib.request.Request(url, data, headers), getattr(_calls, "job", None)
+    r = _open_for(job, req, timeout) if job else urllib.request.urlopen(req, timeout=timeout)
     return r if stream else json.loads(r.read())
 
 
@@ -2298,7 +2341,7 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
     # A note is only sent when it's really about the question: it mentions one of its words, or is very close
     # in meaning. Every note sent has to be read first, which is slow on a computer without a graphics card.
     # A word that many notes have ("battery") isn't enough by itself, unless it's all there is to go on.
-    words = [w for w in dict.fromkeys(topic_words_in(query)) if len(w) >= 3 or any(c.isdigit() for c in w)]
+    words = [w for w in dict.fromkeys(topic_words_in(query, personal=True)) if len(w) >= 3 or any(c.isdigit() for c in w)]
     common = common_words(words) if len(words) > 1 else set()
     close, sure = {}, cutoff(CHAT_SURE_SCORE, 0.65)
     if words and OLLAMA:
@@ -2766,10 +2809,29 @@ class ChatJob:
     """One answer being written, kept apart from the connection that asked for it. A phone that drops off
     can come back and read on from the last event it got."""
 
-    def __init__(self, events):
+    def __init__(self, events, save=None):
+        """`save(events, whole)` is called when the answer is finished, unless the user pressed Stop."""
         self.events, self.over, self.stopped, self.seen = [], False, False, time.time()
-        self.more = threading.Condition()
+        self.more, self.save, self.socks = threading.Condition(), save, []
         threading.Thread(target=self._run, args=(events,), daemon=True).start()
+
+    def hold(self, sock) -> None:
+        with self.more:
+            if self.stopped:
+                raise ConnectionAbortedError("stopped")
+            self.socks.append(sock)
+
+    def stop(self) -> None:
+        """The user pressed Stop: hang up on the AI, so it doesn't keep thinking about an answer nobody wants."""
+        import socket
+        with self.more:
+            self.stopped, socks = True, self.socks
+            self.socks = []
+        for sock in socks:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass     # already closed
 
     def _add(self, ev: dict) -> None:
         with self.more:
@@ -2777,15 +2839,23 @@ class ChatJob:
             self.more.notify_all()
 
     def _run(self, events) -> None:
+        _calls.job, whole = self, False
         try:
             for ev in events:
                 self._add(ev)
                 if self.stopped or time.time() - self.seen > CHAT_JOB_WAIT:
                     break
+            else:
+                whole = True
         except Exception as e:
             self._add({"type": "error", "message": str(e)})
         finally:
             events.close()
+            if self.save and not self.stopped:
+                try:
+                    self.save(self.events, whole)
+                except Exception as e:
+                    print(f"[brain] couldn't save the chat: {e}", file=sys.stderr, flush=True)
             self._add({"type": "end"})
             self.over, self.seen = True, time.time()
 
@@ -2807,7 +2877,7 @@ class ChatJob:
                     return
 
 
-def chat_job(jid: str, start: int, make) -> ChatJob | None:
+def chat_job(jid: str, start: int, make, save=None) -> ChatJob | None:
     """The answer with this id. A new one is started with make(); None if it's gone (Brain restarted)
     or, without make (the app was closed and opened again), if there never was one."""
     with _chat_jobs_lock:
@@ -2815,7 +2885,7 @@ def chat_job(jid: str, start: int, make) -> ChatJob | None:
             del _chat_jobs[k]
         job = _chat_jobs.get(jid)
         if not job and start == 0 and make:
-            job = _chat_jobs[jid] = ChatJob(make())
+            job = _chat_jobs[jid] = ChatJob(make(), save)
         return job
 
 
@@ -6766,9 +6836,95 @@ def _chat_file(cid: str) -> Path:
     return CHATS_DIR / f"{cid}.json"
 
 
+_chats_lock = threading.RLock()
+
+
+def _same_message(a: dict, b: dict) -> bool:
+    text = lambda m: re.sub(r"<think>.*?(</think>|$)", "", str(m.get("content") or ""), flags=re.S).strip()
+    return a.get("role") == b.get("role") and text(a) == text(b)
+
+
+def _line_up(old: list, new: list) -> tuple[int, int]:
+    """Where `new` starts in `old`, and how many messages are the same from there (a device may only have the newest ones)."""
+    best = (len(old), 0)
+    for at in range(len(old)):
+        n = 0
+        while n < len(new) and at + n < len(old) and _same_message(old[at + n], new[n]):
+            n += 1
+        if n > best[1]:
+            best = (at, n)
+    return best
+
+
+def merge_chat(old: list, new: list) -> list:
+    """Two devices went on with the same chat: keep what each of them added, what was saved first comes first."""
+    at, n = _line_up(old, new)
+    theirs, mine = old[at + n:], new[n:]
+    if mine and len(theirs) >= len(mine) and all(map(_same_message, theirs[-len(mine):], mine)):
+        mine = []      # already in there
+    return old[:at] + new[:n] + theirs + mine
+
+
+def keep_answer(cid: str, job: str, messages: list, events: list, whole: bool, more: bool, base, backend, pins, work) -> None:
+    """Save the chat with its finished answer, also when the app that asked never comes back for it."""
+    ai: dict = {"role": "assistant", "content": "", "team": []}
+    member = lambda ev: next((a for a in ai["team"] if a["id"] == ev["id"]), None) or ai["team"].append(
+        {"id": ev["id"], "name": ev.get("name"), "job": ev.get("job"), "text": ""}) or ai["team"][-1]
+    for ev in events:
+        kind = ev["type"]
+        if kind == "text":
+            ai["content"] += ev["text"]
+        elif kind == "backend":
+            ai["via"] = f'{ev["label"]} · {ev["model"].split("/")[-1]}'
+        elif kind == "sources":
+            ai["sources"] = ev["items"]
+        elif kind == "speed":
+            ai["speed"] = {"first": ev["first"], "tps": ev["tps"]}
+        elif kind == "cut":
+            ai["cut"] = True
+        elif kind == "error":
+            ai["error"] = ev["message"]
+        elif kind == "plan":
+            for a in ev["agents"]:
+                member(a)
+        elif kind == "agent":
+            member(ev).update(state=ev["state"], note=ev.get("note") or "")
+        elif kind == "agent_text":
+            member(ev)["text"] += ev["text"]
+    ai["content"] = re.sub(r"<think>.*?(</think>|$)", "", ai["content"], flags=re.S).strip(" " if more else None)
+    if not ai["team"]:
+        del ai["team"]
+    if not whole:
+        ai["cut"] = True
+    chat = [m for m in messages if isinstance(m, dict) and (str(m.get("content") or "").strip() or m.get("images"))]
+    with _chats_lock:
+        old = json.loads(_chat_file(cid).read_text(encoding="utf-8")) if _chat_file(cid).exists() else None
+        if base and not old:
+            return       # deleted in the meantime
+        if old:          # the app only sends the text of earlier messages: keep their notes, times and so on
+            at, n = _line_up(old["messages"], chat)
+            chat[:n] = old["messages"][at:at + n]
+        if more and chat and chat[-1].get("role") == "assistant":
+            cut = chat.pop()     # the answer this carries on with, as it was saved
+            at, n = _line_up(old["messages"], chat) if old else (0, 0)
+            if old and n == len(chat) and at + n < len(old["messages"]) and old["messages"][at + n]["role"] == "assistant":
+                cut = {**old["messages"][at + n], "content": cut["content"]}
+            known = cut.get("sources") or []
+            ai = {**cut, "cut": False, "error": "", **ai, "content": cut["content"] + ai["content"],
+                  "sources": known + [x for x in ai.get("sources", []) if x["path"] not in [y.get("path") for y in known]]}
+        store_chat(cid, chat + ([ai] if ai["content"].strip() else []), backend=backend, pins=pins, work=work, base=base, job=job)
+
+
 def store_chat(cid: str | None, messages: list, title: str | None = None, backend: str | None = None,
-               pins: list | None = None, work: bool | None = None) -> dict:
-    """Save a Brain Chat so every device can reopen it. Pictures aren't kept (just how many there were)."""
+               pins: list | None = None, work: bool | None = None, base: float | None = None, job: str = "") -> dict:
+    """Save a Brain Chat so every device can reopen it. Pictures aren't kept (just how many there were).
+    `base`: when the chat was saved as this device knows it. If another device saved it since, what both added is kept.
+    `job`: the answer this ends with, so the app and the NAS don't take each other for two devices."""
+    with _chats_lock:
+        return _store_chat(cid, messages, title, backend, pins, work, base, job)
+
+
+def _store_chat(cid, messages, title, backend, pins, work, base, job) -> dict:
     clean = []
     for m in messages[-300:]:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
@@ -6789,17 +6945,21 @@ def store_chat(cid: str | None, messages: list, title: str | None = None, backen
     cid = cid or f"{now():%Y%m%d-%H%M%S}-{os.urandom(3).hex()}"
     p = _chat_file(cid)
     old = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    merged = False
+    if old and base and abs(old["updated"] - float(base)) > 1e-6 and not (job and job == old.get("job")):
+        both = merge_chat(old["messages"], clean)
+        merged, clean = len(both) != len(clean), both[-300:]
     first = next((m["content"] for m in clean if m["role"] == "user" and m["content"].strip()), "Picture chat")
     chat = {"id": cid, "title": (title or old.get("title") or first.strip().splitlines()[0])[:80],
             "created": old.get("created") or time.time(), "updated": time.time(),
             "backend": backend or old.get("backend") or "auto", "messages": clean,
             "pins": [str(p) for p in (old.get("pins") or [] if pins is None else pins)][:PIN_MAX],
-            "work": bool(old.get("work") if work is None else work)}
+            "work": bool(old.get("work") if work is None else work), "job": "" if merged else job}
     CHATS_DIR.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(chat, ensure_ascii=False), encoding="utf-8")
     tmp.replace(p)
-    return {"id": cid, "title": chat["title"]}
+    return {"id": cid, "title": chat["title"], "updated": chat["updated"], **({"messages": clean} if merged else {})}
 
 
 _had_notes = False
@@ -7110,6 +7270,12 @@ def doctor() -> list[dict]:
     add("Sync settings", "ok" if st_ok else "warn",
         ".stignore keeps the search index off your devices" if st_ok else ".stignore is missing",
         "" if st_ok else "Run `brain.py init` once, so Syncthing doesn't copy the search index to every device.")
+    twice = conflict_copies()
+    if twice:
+        add("Sync conflicts", "warn", f"{len(twice)} note{'s have' if len(twice) > 1 else ' has'} a second copy, because it was changed on two devices at once: "
+            + ", ".join(twice[:5]) + (f" and {len(twice) - 5} more" if len(twice) > 5 else ""),
+            "Brain doesn't read these copies. Open the brain folder on your PC, compare each one with the note of the same name, "
+            "copy over anything that's missing, then delete the copy.")
     free = shutil.disk_usage(VAULT).free / 2**30
     add("Disk space", "ok" if free > 2 else "warn", f"{free:.1f} GB free", "" if free > 2 else "Free up space on the NAS.")
     add("Login token", "ok" if os.environ.get("BRAIN_TOKEN") else "warn",
@@ -7316,11 +7482,20 @@ def do_sync(message: str | None = None) -> str:
         git("commit", "-m", msg)
         out.append("committed local changes")
     if git("remote", check=False).stdout.strip():
-        pull = git("pull", "--rebase", "--autostash", check=False)
-        if pull.returncode != 0:
-            git("rebase", "--abort", check=False)
-            return "Pull hit a conflict (rebase aborted, nothing lost):\n" + pull.stderr
-        out.append("pulled")
+        args = ["pull", "--rebase", "--autostash"]
+        if git("rev-parse", "--abbrev-ref", "@{u}", check=False).returncode != 0:      # the first sync from here
+            branch = git("symbolic-ref", "--short", "HEAD", check=False).stdout.strip()
+            seen = git("ls-remote", "--heads", "origin", branch, check=False)
+            if seen.returncode != 0:
+                return ", ".join(out + ["couldn't reach the remote: " + seen.stderr.strip()])
+            args = args + ["origin", branch] if seen.stdout.strip() else []
+        if args:
+            pull = git(*args, check=False)
+            if pull.returncode != 0:
+                conflict = "CONFLICT" in pull.stdout + pull.stderr
+                git("rebase", "--abort", check=False)
+                return ("Pull hit a conflict (rebase aborted, nothing lost):\n" if conflict else "Couldn't pull (nothing lost):\n") + pull.stderr
+            out.append("pulled")
         push = git("push", "-u", "origin", "HEAD", check=False)
         out.append("pushed" if push.returncode == 0 else "push failed: " + push.stderr.strip())
     else:
@@ -7727,7 +7902,9 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             make = lambda: (team_stream(msgs, want, web, cid, pins, work) if team else
                             chat_stream(msgs, want, web, teach, more, cid, pins, work))
             if body.get("job"):      # the web app: this answer survives a lost connection
-                job = chat_job(str(body["job"])[:64], start, None if body.get("resume") else make)
+                jid = str(body["job"])[:64]
+                save = lambda events, whole: keep_answer(cid, jid, msgs, events, whole, more, body.get("base"), want, pins, work)
+                job = chat_job(jid, start, None if body.get("resume") else make, save if cid else None)
                 if not job:
                     return self._send(410, {"error": "This answer is gone: Brain restarted, or it was too long ago. Try again."})
                 events = job.read(start)
@@ -7760,7 +7937,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             except (ValueError, json.JSONDecodeError, AttributeError):
                 return self._send(400, {"error": "bad JSON"})
             if job:
-                job.stopped = True
+                job.stop()
             self._send(200, {"ok": bool(job)})
 
         def _speak(self):

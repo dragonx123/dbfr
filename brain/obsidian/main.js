@@ -18,6 +18,8 @@ const shrinkImage = (file, max = 1600) => new Promise((res, rej) => {
   img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Can't read that picture")); };
   img.src = url;
 });
+const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(x => x.toString(16).padStart(2, "0")).join("");
+const newChatId = () => new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-") + "-" + hex(3);
 const splitThink = text => {
   let think = "";
   const answer = text.replace(/<think>([\s\S]*?)(<\/think>|$)/g, (_, t) => { think += t; return ""; }).replace(/^\s+/, "");
@@ -173,54 +175,90 @@ class BrainPlugin extends Plugin {
   async openChat_(id) {
     const c = await this.api("GET", "chats/one?id=" + encodeURIComponent(id));
     this.chat = c.messages.map(m => Object.assign({}, m, { tools: [] }));
-    this.chatId = c.id; this.pins = c.pins || [];
+    this.chatId = c.id; this.chatVer = c.updated; this.pins = c.pins || [];
     await this.openChat();
     this.app.workspace.getLeavesOfType(VIEW).forEach(l => l.view.render && l.view.render());
   }
 
   // Keep the conversation on the NAS so it can be reopened on any device (pictures aren't kept).
-  async storeChat() {
+  // `job`: the answer it ends with (see chatStream).
+  async storeChat(job) {
     const msgs = this.chat.filter(m => (m.content || "").trim() || (m.images || []).length || m.pics)
       .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
                    pics: (m.images || []).length || m.pics || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut, speed: m.speed }));
     if (!msgs.some(m => m.role === "user")) return;
-    try { const r = await this.api("PUT", "chats", { id: this.chatId, messages: msgs, backend: this.settings.backend, pins: this.pins }); this.chatId = r.id; } catch (e) { }
+    const id = this.chatId;
+    try { const r = await this.api("PUT", "chats", { id, base: this.chatVer, job, messages: msgs, backend: this.settings.backend, pins: this.pins });
+      if (this.chatId !== id) return;          // another chat was opened meanwhile
+      this.chatId = r.id; this.chatVer = r.updated;
+      if (r.messages && !this.app.workspace.getLeavesOfType(VIEW).some(l => l.view.busy)) {      // another device added to this chat
+        this.chat = r.messages.map(m => Object.assign({}, m, { tools: [] }));
+        this.app.workspace.getLeavesOfType(VIEW).forEach(l => l.view.render && l.view.render());
+      }
+    } catch (e) { }
   }
 
   /* Brain Chat. Streams word by word where the platform allows it (desktop);
-     otherwise (e.g. some phones) the whole answer arrives at once. */
-  async chatStream(messages, onEvent, signal, more) {
-    const body = JSON.stringify({ messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk), teach: !!this.settings.teach, id: this.chatId || "", continue: !!more, pins: this.pins });
+     otherwise (e.g. some phones) the whole answer arrives at once.
+     The NAS keeps writing when the connection drops, and every event has a number: asking again with the same
+     `job` gives the rest of the same answer. Never ask without it, or the AI answers (and does things) twice. */
+  async chatStream(messages, onEvent, signal, more, job) {
+    if (!this.chatId) this.chatId = newChatId();
+    const ask = JSON.stringify({ job, base: this.chatVer, messages, backend: this.settings.backend, web: !!(this.settings.web && this.webOk), teach: !!this.settings.teach, id: this.chatId, continue: !!more, pins: this.pins });
+    let got = 0, over = false, heard = false;
+    const body = () => got ? JSON.stringify({ job, from: got }) : ask;
     const handleText = text => {
       for (const block of text.split("\n\n")) {
         const line = block.trim();
         if (!line.startsWith("data:")) continue;
-        try { onEvent(JSON.parse(line.slice(5))); } catch (e) { }
+        let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; }
+        heard = true;
+        if (ev.n) { if (ev.n <= got) continue; got = ev.n; }
+        if (ev.type === "end") { over = true; continue; }
+        onEvent(ev);
       }
     };
+    const stop = () => { this.api("POST", "chat/stop", { job }).catch(() => { }); };
+    if (signal) signal.addEventListener("abort", stop);
+    const stopped = () => { if (signal && signal.aborted) { const e = new Error("Stopped"); e.name = "AbortError"; throw e; } };
+    const final = m => Object.assign(new Error(m), { final: true });
+    const check = (status, error) => {
+      if (status === 401) throw final("The token was refused. Check it in Settings → Brain.");
+      if (status >= 400) throw final(error || "Brain error " + status);
+    };
     try {
-      const r = await fetch(`${this.base()}/api/chat`, { method: "POST", headers: this.headers(), body, signal });
-      if (r.status === 401) throw new Error("The token was refused. Check it in Settings → Brain.");
-      if (!r.ok || !r.body) throw new Error("fallback");
-      const reader = r.body.getReader(), dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const cut = buf.lastIndexOf("\n\n");
-        if (cut >= 0) { handleText(buf.slice(0, cut)); buf = buf.slice(cut + 2); }
+      try {
+        const r = await fetch(`${this.base()}/api/chat`, { method: "POST", headers: this.headers(), body: body(), signal });
+        check(r.status, r.ok ? "" : (await r.json().catch(() => ({}))).error);
+        const reader = r.body.getReader(), dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const cut = buf.lastIndexOf("\n\n");
+          if (cut >= 0) { handleText(buf.slice(0, cut)); buf = buf.slice(cut + 2); }
+        }
+        handleText(buf);
+        if (over || (heard && !got)) return;      // an older brain doesn't number its events
+      } catch (e) {
+        stopped();
+        if (e.final || (heard && !got)) throw e;
       }
-      handleText(buf);
-    } catch (e) {
-      if (e.name === "AbortError") throw e;
-      if (e.message && e.message !== "fallback" && !/fetch|network|load/i.test(e.message)) throw e;
-      // fetch is blocked (CORS / plain http on mobile): use Obsidian's request, without live streaming
-      const r = await requestUrl({ url: `${this.base()}/api/chat`, method: "POST", headers: this.headers(), body, throw: false });
-      if (r.status === 401) throw new Error("The token was refused. Check it in Settings → Brain.");
-      if (r.status >= 400) throw new Error("Brain error " + r.status);
-      handleText(r.text);
-    }
+      // the connection dropped, or fetch is blocked (CORS / plain http on mobile): get the rest with Obsidian's request, without live streaming
+      for (let n = 0; !over; n++) {
+        if (n) await new Promise(r => setTimeout(r, Math.min(8000, 1000 * 2 ** n)));
+        stopped();
+        let r; try { r = await requestUrl({ url: `${this.base()}/api/chat`, method: "POST", headers: this.headers(), body: body(), throw: false }); }
+        catch (e) { if (n < 6) continue; throw final("Lost the connection to your brain. The answer is kept in Chats when it's ready."); }
+        stopped();
+        let error = ""; if (r.status >= 400) try { error = r.json.error; } catch (e) { }
+        check(r.status, error);
+        handleText(r.text);
+        if (!over && heard && !got) return;
+        if (n >= 6) throw final("Lost the connection to your brain. The answer is kept in Chats when it's ready.");
+      }
+    } finally { if (signal) signal.removeEventListener("abort", stop); }
   }
 }
 
@@ -240,7 +278,7 @@ class ChatView extends ItemView {
     this.modelSel.onchange = async () => { this.plugin.settings.backend = this.modelSel.value; await this.plugin.saveSettings(); this.renderCloudNote(); };
     this.refreshModels();
     const newBtn = top.createEl("button", { text: "New", cls: "brain-small" });
-    newBtn.onclick = () => { if (this.busy) this.abort && this.abort.abort(); this.plugin.chat = []; this.plugin.chatId = null; this.plugin.pins = []; this.render(); };
+    newBtn.onclick = () => { if (this.busy) this.abort && this.abort.abort(); this.plugin.chat = []; this.plugin.chatId = null; this.plugin.chatVer = 0; this.plugin.pins = []; this.render(); };
     const chatsBtn = top.createEl("button", { text: "Chats", cls: "brain-small" });
     chatsBtn.title = "Your past chats (kept on the NAS)";
     chatsBtn.onclick = () => this.plugin.showChats();
@@ -486,6 +524,7 @@ class ChatView extends ItemView {
     if (more) {   // the last word may be half a word: drop it, the AI writes it again
       more.content = more.content.replace(/(\s)\S{1,40}$/, "$1"); more.cut = false; more.error = ""; lead = true;
     } else { ai = { role: "assistant", content: "", think: "", tools: [], did: [], sources: [] }; chat.push(ai); }
+    const job = hex(12);
     this.busy = true; this.send.setText("Stop"); this.abort = new AbortController();
     let pending = false;
     const paint = () => { if (!pending) { pending = true; window.requestAnimationFrame(() => { pending = false; this.render(); }); } };
@@ -514,14 +553,14 @@ class ChatView extends ItemView {
         else if (ev.type === "trimmed") ai.tools.push(`✂️ Left out the ${ev.count} oldest message${ev.count > 1 ? "s" : ""} so this long chat fits the AI's memory`);
         else if (ev.type === "error") ai.error = ev.message;
         paint();
-      }, this.abort.signal, more);
+      }, this.abort.signal, more, job);
     } catch (e) {
       ai.error = e.name === "AbortError" ? (ai.content ? "" : "Stopped.") : e.message;
     } finally {
       this.busy = false; this.abort = null; this.send.setText("Send");
       if (!ai.content && !ai.error) ai.error = "No answer came back.";
       this.render();
-      this.plugin.storeChat();
+      if (chat === this.plugin.chat) this.plugin.storeChat(job);
     }
   }
 }
@@ -557,7 +596,7 @@ class ChatsModal extends Modal {
           await this.plugin.api("DELETE", "chats?id=" + encodeURIComponent(ch.id));
           this.chats = this.chats.filter(x => x.id !== ch.id);
           if (ch.id === this.plugin.chatId) {
-            this.plugin.chat = []; this.plugin.chatId = null; this.plugin.pins = [];
+            this.plugin.chat = []; this.plugin.chatId = null; this.plugin.chatVer = 0; this.plugin.pins = [];
             this.plugin.app.workspace.getLeavesOfType(VIEW).forEach(l => l.view.render && l.view.render());
           }
           new Notice("🧠 Chat deleted"); this.paint();
