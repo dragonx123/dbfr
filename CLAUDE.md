@@ -2,7 +2,7 @@
 
 This repo is the user's self-hosted "brain" (`brain/`): a Python server on a UGREEN NAS, a web app, an
 Obsidian plugin, and an installer. `byte/` is a separate project: an ESP32-S3 desk cat (see `byte/CLAUDE.md`). `nexus/` is the PC assistant
-(see `nexus/CLAUDE.md`). This repo is **public**: never commit IPs, hostnames, tokens or other
+(see `nexus/CLAUDE.md`). `hiddenshot/` is an offline Android camera app (see `hiddenshot/README.md`). This repo is **public**: never commit IPs, hostnames, tokens or other
 personal details.
 
 ## How the user works
