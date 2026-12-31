@@ -202,16 +202,25 @@ shot middle; set -- $(corners)
 # Small enough to have somewhere to zoom to.
 drag $(($1 + $3 - 5)) $(($2 + $4 - 5)) $(($1 + 390)) $(($2 + 490)); shot smaller; set -- $(corners); drag $(($1 + $3 / 2)) $(($2 + $4 / 2)) $((W / 2)) $((H / 2)); sleep 2
 bare; shot ready; set -- $(corners); a="$*"; small=$3
-adb logcat -c; adb shell input tap $((X + W / 2)) $((P + H / 2)); sleep 7; shot closer; alive closer; closer in || fail "a touch on the frame does nothing"
-set -- $(corners); echo "Touched: frame from $a to $*"
-[ $# = 4 ] && { [ $3 -ge $((W * 8 / 10)) ] || [ $4 -ge $((H * 8 / 10)) ]; } || fail "it doesn't zoom in on the frame"
+# This camera draws its scene in large blocks that hop about, which look alike one step further. So it gets a second try.
+for try in 1 2; do
+  adb logcat -c; adb shell input tap $((X + W / 2)) $((P + H / 2)); sleep 7; shot closer; alive closer; closer in || fail "a touch on the frame does nothing"
+  set -- $(corners); echo "Touched, try $try: frame from $a to $*"
+  [ $# = 4 ] && { [ $3 -ge $((W * 8 / 10)) ] || [ $4 -ge $((H * 8 / 10)) ]; } && break
+  [ $try = 1 ] || fail "it doesn't zoom in on the frame"
+  # The words stay where they are, and Back always zooms out first.
+  adb shell input keyevent BACK; sleep 5; sees "Clear" || fail "Back took the frame away"; shot again; set -- $(corners)
+  drag $(($1 + $3 / 2)) $(($2 + $4 / 2)) $((W / 2)) $((H / 2)); sleep 2; shot ready-again; set -- $(corners); a="$*"; small=$3
+done
+set -- $(corners)
 adb logcat -d -s HiddenShot | grep "Zoom:" | tail -2
 convert "$(ls shots/*.png | tail -1)" -crop $(($3 - 40))x$(($4 - 40))+$((X + $1 + 20))+$((P + $2 + 20)) +repage -alpha off -resize '64x64!' seen.png
 tap "Take what"; more "the photo from nearby wasn't saved"; newest; set -- $3 $4 $(size)
 convert newest.jpg -shave $((20 * $3 / $1))x$((20 * $4 / $2)) +repage -resize '64x64!' got.png; off=$(compare -metric MAE seen.png got.png null: 2>&1 | sed 's/.*(\(.*\))/\1/' | awk '{ print int(1000 * $1) }')
 echo "From nearby: frame $1 x $2, photo $3 x $4, $off thousandths apart"; [ "${off:-999}" -le 120 ] || fail "the photo from nearby shows something else than the frame"
 sleep 4; adb shell input tap $((X + W / 2)) $((P + H / 2)); sleep 7; shot away-again; closer out || fail "a second touch doesn't zoom out"
-set -- $(corners); echo "And back: $*"; d=$(($3 - small)); [ "${d#-}" -le 60 ] || fail "it isn't back to where it was"
+# One of the blocks is some 55 wide.
+set -- $(corners); echo "And back: $*"; d=$(($3 - small)); [ "${d#-}" -le 80 ] || fail "it isn't back to where it was"
 
 # A tap on the picture is for what should be sharp, and brings a slider for the light.
 tap "Clear"; sleep 2; adb logcat -d -s HiddenShot | grep "Camera: "

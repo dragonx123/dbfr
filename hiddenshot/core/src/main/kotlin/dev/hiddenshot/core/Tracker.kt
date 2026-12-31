@@ -325,7 +325,8 @@ class Tracker private constructor() {
             for (l in 2 downTo 1) p = slide(key[l], cur[l], 1f / (1 shl l), p) ?: return null
             if (p.scale !in 0.4f..2.5f) continue
             val m = agreement(cur, p)
-            if (m > top + (if (pick == null) 0f else 0.01f)) { top = m; pick = p }
+            // Where there's little to go by, a jump to somewhere else has to be clearly better.
+            if (m > top + (if (pick == null) 0f else 0.05f)) { top = m; pick = p }
         }
         // As with the corners: something that moves in the scene isn't the phone.
         return pick?.let { Found(if (calmer(cur, guesses.first(), it)) guesses.first() else it, 1f) }
@@ -373,7 +374,8 @@ class Tracker private constructor() {
                     m[r][4] += (weight * j[r] * e).toDouble()
                 }
             }
-            for (r in 0..3) m[r][r] += 2.0 * n
+            // The size is easier to tell than how far along an edge it is.
+            for (r in 0..3) m[r][r] += (if (r < 2) 2.0 else 8.0) * n
             val d = solve(m)
             // The step is one in the reference picture, so it's undone there.
             val size = 1 + d[0] / mx; val turn = d[1] / mx
