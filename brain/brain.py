@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.41.4"
+VERSION = "0.42.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1401,6 +1401,24 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
                 worker_status(offsite_error=str(e))
                 return {"path": str(made), "message": f"Backup saved, but the locked off-site copy failed: {e}"}
         return {"path": str(made)}
+    if route == "backup/check" and method == "POST":
+        try:
+            return check_backup()
+        except RuntimeError as e:
+            raise ApiError(400, str(e))
+    if route == "conflicts" and method == "GET":
+        return {"conflicts": list_conflicts()}
+    if route == "conflicts/one" and method == "GET":
+        return compare_conflict(arg("path", ""))
+    if route == "conflicts/settle" and method == "POST":
+        with _lock:
+            return settle_conflict(str(body.get("path") or ""), str(body.get("keep") or ""), str(body.get("note_hash") or ""), str(body.get("copy_hash") or ""))
+    if route == "chat/wrong" and method == "GET":
+        return {"wrong": list_wrong()}
+    if route == "chat/wrong" and method == "POST":
+        return {"wrong": add_wrong(body.get("messages") or [], body.get("paths") or [])}
+    if route == "chat/wrong" and method == "DELETE":
+        return {"wrong": remove_wrong(arg("id", ""))}
     if route == "update" and method == "POST":
         if not update_ready():
             raise ApiError(400, "Updates from GitHub only run on the NAS, with automatic updates on.")
@@ -1457,7 +1475,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         with _lock:
             return {"path": rel(save_review(int(body.get("offset", 0)), body.get("reflection", "")))}
     if route == "today" and method == "GET":
-        return today_overview()
+        return {**today_overview(), "look": needs_a_look()}
     if route == "brief" and method == "GET":   # ☀️ today's brief, written in the background the first time it's asked for
         st = brief_state()
         return start_brief() if st["status"] == "none" and not st["error"] and chat_backends() else st
@@ -2321,6 +2339,81 @@ def pinned_notes(paths, budget: int, level: int) -> tuple[str, list[dict], list[
     return text, [{"path": p, "title": titles[p]} for p in kept], [titles[p] for p in paths if p in titles and p in hidden]
 
 
+WRONG_FILE = VAULT / ".brain" / "wrong_notes.json"   # on the NAS only
+WRONG_MAX = 500
+_wrong_lock = threading.Lock()
+
+
+def _word_set(words) -> set[str]:
+    """Words without their plural, to compare two questions."""
+    return {re.sub(r"(?:ies|y)$", "i", w) if len(w) > 3 and w.endswith(("ies", "y")) else w[:-1] if len(w) > 3 and w.endswith("s") else w
+            for w in (x.lower() for x in words)}
+
+
+def load_wrong() -> list[dict]:
+    try:
+        return json.loads(WRONG_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def _save_wrong(ws: list[dict]) -> None:
+    WRONG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = WRONG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(ws[-WRONG_MAX:], ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, WRONG_FILE)
+
+
+def list_wrong() -> list[dict]:
+    return [{"id": w["id"], "question": w["question"], "notes": [{"path": p, "title": title_of_path(p)} for p in w["paths"]]}
+            for w in reversed(load_wrong())]
+
+
+def add_wrong(messages: list, paths: list) -> list[dict]:
+    """The user said these notes have nothing to do with the last question in `messages`."""
+    question = notes_query([m for m in messages if isinstance(m, dict)])
+    words = sorted(_word_set(topic_words_in(question, personal=True)))
+    paths = [p for p in dict.fromkeys(paths) if isinstance(p, str) and p.endswith(".md")][:20]
+    if not words or not paths:
+        raise ApiError(400, "Pick at least one note.")
+    with _wrong_lock:
+        ws = load_wrong()
+        same = next((w for w in ws if w["words"] == words), None)
+        if same:
+            same["paths"] = list(dict.fromkeys(same["paths"] + paths))
+        else:
+            ws.append({"id": os.urandom(6).hex(), "question": shorten(question, 300), "words": words, "paths": paths})
+        _save_wrong(ws)
+    return list_wrong()
+
+
+def remove_wrong(wid: str) -> list[dict]:
+    with _wrong_lock:
+        _save_wrong([w for w in load_wrong() if w["id"] != wid])
+    return list_wrong()
+
+
+def wrong_for(query: str):
+    """A test for notes that the user said don't belong to a question like this one. Alike: more than half of all their words are shared.
+    A note whose title has a word that's new in this question is still used: "phone battery" doesn't rule out "Car" for "car battery"."""
+    asked, out = _word_set(topic_words_in(query, personal=True)), {}
+    for w in load_wrong() if asked else []:
+        old = set(w["words"])
+        if len(asked & old) * 2 > len(asked | old):
+            for p in w["paths"]:
+                out[p] = out.get(p, asked) & (asked - old)
+    return lambda path, title: path in out and not out[path] & _word_set(re.findall(r"\w+", title))
+
+
+def recheck_wrong() -> list[tuple[str, list[str]]]:
+    """Ask every marked question again without the marks: (question, wrong notes it would still bring up). Shows if note finding got better."""
+    out = []
+    for w in load_wrong():
+        _, sources = context_facts([{"role": "user", "content": w["question"]}], 14000, marks=False)
+        out.append((w["question"], [x["path"] for x in sources if x["path"] in w["paths"]]))
+    return out
+
+
 def common_words(words: list[str]) -> set[str]:
     """The words that more than a tenth of all notes have (and more than 5 notes)."""
     try:
@@ -2332,8 +2425,9 @@ def common_words(words: list[str]) -> set[str]:
 
 
 def context_facts(messages: list[dict], budget: int, level: int | None = None, pinned=(),
-                  folder: str | None = None) -> tuple[str, list[dict]]:
+                  folder: str | None = None, marks: bool = True) -> tuple[str, list[dict]]:
     """The time, the user's memories and the notes that matter for the newest message.
+    `marks`: leave out what the user marked with "Wrong notes".
     `level`: the AI's clearance (cloud AIs only get normal notes). `folder`: only notes from here, and no memories."""
     level = CHAT_LEVEL if level is None else level
     query = notes_query(messages)
@@ -2362,9 +2456,10 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
         name = title or title_of(text, Path(path))
         return len(shared) > 1 or any(w not in common or has(w, name) for w in shared)
 
+    wrong = wrong_for(query) if marks else lambda path, title: False
     try:
         found = [h for h in search(query, 40, folder, max_level=level, min_score=cutoff(CHAT_MIN_SCORE, 0.5))
-                 if not not_a_note(h["path"]) and h["path"] not in pinned][:10] if words else []
+                 if not not_a_note(h["path"]) and h["path"] not in pinned and not wrong(h["path"], h["title"])][:10] if words else []
     except Exception:
         found = []
     scores = rerank(query, [h["title"] + "\n" + read_snippet(h["path"], 1200) for h in found]) if found else None
@@ -4230,6 +4325,92 @@ def restore_version(vid: int) -> str:
     return path
 
 
+CONFLICT_RE = re.compile(r"\.sync-conflict-\d{8}-\d{6}(?:-[A-Z0-9]+)?")
+
+
+def _conflict(copy: str) -> tuple[Path, Path]:
+    """(the note, its second copy) for a path from conflict_copies()."""
+    if copy not in conflict_copies():
+        raise ApiError(404, "That copy is gone: it was already sorted out, here or on another device.")
+    c = VAULT / copy
+    return c.with_name(CONFLICT_RE.sub("", c.name)), c
+
+
+def _text_or_none(p: Path) -> str | None:
+    try:
+        return p.read_bytes().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
+
+
+def list_conflicts() -> list[dict]:
+    out = []
+    for path in conflict_copies():
+        c = VAULT / path
+        note = c.with_name(CONFLICT_RE.sub("", c.name))
+        theirs, mine = _text_or_none(c), _text_or_none(note)
+        if theirs is None:
+            continue
+        out.append({"path": path, "note": rel(note), "title": title_of(theirs if mine is None else mine, note), "gone": mine is None,
+                    "same": mine is not None and content_hash(mine) == content_hash(theirs), "mtime": c.stat().st_mtime,
+                    "level": max(text_level(theirs, path), text_level(mine or "", rel(note)))})
+    return sorted(out, key=lambda x: -x["mtime"])
+
+
+def compare_conflict(copy: str) -> dict:
+    """The note and its second copy, as groups of lines that are the same or differ."""
+    import difflib
+    note, c = _conflict(copy)
+    mine, theirs = _text_or_none(note), _text_or_none(c) or ""
+    a, b = ([] if t is None else RELATED_RE.sub("", t).rstrip().splitlines() for t in (mine, theirs))
+    parts = [[{"same": op == "equal", "note": a[i1:i2], "copy": b[j1:j2]} for op, i1, i2, j1, j2 in group]
+             for group in difflib.SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(2)]
+    return {"path": copy, "note": rel(note), "title": title_of(theirs if mine is None else mine, note), "gone": mine is None, "parts": parts,
+            "note_time": None if mine is None else note.stat().st_mtime, "copy_time": c.stat().st_mtime,
+            "note_hash": "" if mine is None else content_hash(mine), "copy_hash": content_hash(theirs)}
+
+
+def settle_conflict(copy: str, keep: str, note_hash: str, copy_hash: str) -> dict:
+    """Keep the note, its second copy, or both (as two notes). What isn't kept stays in the note's history, and the copy goes to .trash.
+    The hashes are of what the user was shown: nothing is decided about text they haven't seen."""
+    if keep not in ("note", "copy", "both"):
+        raise ApiError(400, "keep: note, copy or both")
+    note, c = _conflict(copy)
+    path, mine, theirs = rel(note), _text_or_none(note), _text_or_none(c)
+    if theirs is None or content_hash(theirs) != copy_hash or ("" if mine is None else content_hash(mine)) != note_hash:
+        raise ApiError(409, "One of the two changed since you opened this. Look at them again.")
+    made = path
+    if keep == "both" and mine is not None:
+        n = 2
+        while (other := note.with_name(f"{note.stem}-{n}.md")).exists():
+            n += 1
+        head = re.search(r"^title:[ \t]*(.+?)[\"']?[ \t]*\r?$", theirs, re.M) or re.search(r"^#[ \t]+(.+?)[ \t]*\r?$", theirs, re.M)
+        text = theirs[:head.end(1)] + " (second copy)" + theirs[head.end(1):] if head else theirs    # so you can tell them apart
+        write_raw(other, text)
+        made = rel(other)
+        snapshot(made)
+    elif keep == "note":
+        save_version(path, theirs, "second copy")
+        snapshot(path, "kept" if mine is not None else "deleted")
+    else:
+        if mine is not None:
+            snapshot(path)
+        write_raw(note, theirs)
+        snapshot(path, "second copy")
+    dest = VAULT / ".trash" / f"{now():%Y%m%d-%H%M%S}-{c.name}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    c.rename(dest)
+    return {"path": made, "left": len(conflict_copies())}
+
+
+def save_version(path: str, text: str, event: str) -> None:
+    """Put a text in a note's history that was never in the note itself."""
+    data, con = text.encode("utf-8"), hdb()
+    con.execute("INSERT INTO versions(path, ts, hash, chash, size, event) VALUES(?,?,?,?,?,?)",
+                (path, time.time(), _store_obj(data), content_hash(text), len(data), event))
+    con.commit()
+
+
 def deleted_notes(limit: int = 200) -> list[dict]:
     con = hdb()
     rows = con.execute("""SELECT v.path, v.ts, v.id, (SELECT id FROM versions w WHERE w.path=v.path AND w.event!='deleted'
@@ -4275,10 +4456,10 @@ def prune_history() -> int:
 # ---------------------------------------------------------------- backups
 
 def backup_extras() -> list[tuple[Path, str]]:
-    """Files outside the notes that a backup needs too: study progress, watched pages and chats. (Not
+    """Files outside the notes that a backup needs too: study progress, watched pages, "wrong notes" and chats. (Not
     connections.json: it holds API keys, so it only goes in the locked off-site copy.)"""
     chats = sorted(CHATS_DIR.glob("*.json")) if CHATS_DIR.exists() else []
-    return ([(f, f.name) for f in (STUDY_FILE, WATCH_FILE) if f.exists()] + [(f, "chats/" + f.name) for f in chats])
+    return ([(f, f.name) for f in (STUDY_FILE, WATCH_FILE, WRONG_FILE) if f.exists()] + [(f, "chats/" + f.name) for f in chats])
 
 
 def do_backup(dest: str | None = None) -> Path:
@@ -4307,6 +4488,83 @@ def do_backup(dest: str | None = None) -> Path:
     hdb().execute("INSERT OR REPLACE INTO jobs VALUES('backup', ?, ?)", (time.time(), str(final)))
     hdb().commit()
     return final
+
+
+def check_backup(archive: str | None = None) -> dict:
+    """Read a whole backup back, like restoring it would: every file must be readable, and every note that was already there
+    when it was made (and hasn't changed since) must be in it, exactly the same."""
+    import gzip
+    import tarfile
+    last = last_job("backup")
+    if not archive and not last:
+        raise RuntimeError("there's no backup yet to test")
+    f = Path(archive or last[1])
+    r = {"file": f.name, "notes": 0, "files": 0, "problem": ""}
+    try:
+        if not f.exists():
+            raise RuntimeError("the file is gone. Is the backup drive plugged in?")
+        inside = set()
+        with gzip.open(f) as gz:
+            with tarfile.open(fileobj=gz, mode="r|") as tar:
+                for item in tar:
+                    if not item.isfile():
+                        continue
+                    h, size, fh = hashlib.sha1(), 0, tar.extractfile(item)
+                    while piece := fh.read(1 << 20):
+                        h.update(piece)
+                        size += len(piece)
+                    if size != item.size:
+                        raise RuntimeError(f"{item.name} is cut short")
+                    r["files"] += 1
+                    parts = item.name.split("/")
+                    if item.name.endswith(".md"):
+                        inside.add(h.hexdigest())
+                        r["notes"] += (not any(x.startswith(".") or x in SKIP_DIRS for x in parts) and ".sync-conflict-" not in item.name
+                                       and not is_app_file(VAULT, parts[1], len(parts) > 2))      # counted like on Status
+            while gz.read(1 << 20):      # to the very end, where the checksum is
+                pass
+        made = re.match(r"brain-(\d{4}-\d{2}-\d{2}-\d{4})\.", f.name)
+        since = dt.datetime.strptime(made.group(1), "%Y-%m-%d-%H%M").timestamp() if made else 0
+        missing = []
+        for p in all_notes():
+            try:
+                if p.stat().st_ctime < since and hashlib.sha1(p.read_bytes()).hexdigest() not in inside:
+                    missing.append(rel(p))
+            except OSError:
+                continue       # just deleted
+        if missing:
+            r["problem"] = (f"{len(missing)} note{'s are' if len(missing) > 1 else ' is'} missing from it or different: "
+                            + ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else ""))
+    except Exception as e:      # whatever is wrong with the file, the answer is the same: don't count on it
+        r["problem"] = str(e) or type(e).__name__
+    if not archive:
+        hdb().execute("INSERT OR REPLACE INTO jobs VALUES('backup_check', ?, ?)", (time.time(), json.dumps(r)))
+        hdb().commit()
+    return r
+
+
+def backup_checked() -> dict | None:
+    """How the test of the newest backup went, or None if it hasn't been tested yet."""
+    made, tested = last_job("backup"), last_job("backup_check")
+    return json.loads(tested[1]) if made and tested and tested[0] >= made[0] else None
+
+
+def auto_check_backup(log) -> None:
+    if last_job("backup") and backup_checked() is None:
+        r = check_backup()
+        log(f"backup tested: {r['problem'] or str(r['notes']) + ' notes can be restored'}")
+        if r["problem"] and ntfy_ready():
+            notify("Your backup didn't pass its test", r["problem"], ["warning"], 4)
+
+
+def needs_a_look() -> list[dict]:
+    """What Today should mention, because your notes could be at risk."""
+    out, twice, tested = [], conflict_copies(), backup_checked()
+    if twice:
+        out.append({"text": f"{len(twice)} note{'s' if len(twice) > 1 else ''} changed on two devices at once", "href": "#conflicts"})
+    if tested and tested["problem"]:
+        out.append({"text": "The last backup didn't pass its test", "href": "#status"})
+    return out
 
 
 ENC_MAGIC, ENC_CHUNK = b"BRAINBK1", 1 << 20
@@ -5751,6 +6009,7 @@ def housekeeping_worker(interval: int = 20) -> None:
             if OFFSITE_DIR:
                 run("offsite", lambda: log(f"off-site copy saved: {offsite_backup()}"))
             run("prune", prune_history)
+        run("backup_check", lambda: auto_check_backup(log))
         last = last_job("digest")
         days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
         if DIGEST_DAY in days and now().weekday() == days.index(DIGEST_DAY) and _due(DIGEST_TIME, last[0] if last else None, 24):
@@ -7241,7 +7500,7 @@ def http_get_json(url: str, timeout: float = 3):
 def doctor() -> list[dict]:
     """Health check: every part of the brain, with a plain-language fix for anything wrong."""
     out = []
-    add = lambda name, status, detail, fix="": out.append({"name": name, "status": status, "detail": detail, "fix": fix})
+    add = lambda name, status, detail, fix="", go=None: out.append({"name": name, "status": status, "detail": detail, "fix": fix, **({"go": go} if go else {})})
     try:
         out.extend(update_checks())
     except Exception:
@@ -7272,10 +7531,10 @@ def doctor() -> list[dict]:
         "" if st_ok else "Run `brain.py init` once, so Syncthing doesn't copy the search index to every device.")
     twice = conflict_copies()
     if twice:
-        add("Sync conflicts", "warn", f"{len(twice)} note{'s have' if len(twice) > 1 else ' has'} a second copy, because it was changed on two devices at once: "
+        add("Sync conflicts", "warn", f"{len(twice)} note{'s have' if len(twice) > 1 else ' has'} a second copy, because {'they were' if len(twice) > 1 else 'it was'} changed on two devices at once: "
             + ", ".join(twice[:5]) + (f" and {len(twice) - 5} more" if len(twice) > 5 else ""),
-            "Brain doesn't read these copies. Open the brain folder on your PC, compare each one with the note of the same name, "
-            "copy over anything that's missing, then delete the copy.")
+            "Brain doesn't read these copies. Compare each one with its note in the web app (Status → Compare them) and choose what to keep.",
+            {"href": "#conflicts", "label": "Compare them"})
     free = shutil.disk_usage(VAULT).free / 2**30
     add("Disk space", "ok" if free > 2 else "warn", f"{free:.1f} GB free", "" if free > 2 else "Free up space on the NAS.")
     add("Login token", "ok" if os.environ.get("BRAIN_TOKEN") else "warn",
@@ -7398,6 +7657,11 @@ def doctor() -> list[dict]:
         age = (time.time() - b[0]) / 3600
         add("Backups", "ok" if age < 36 else "warn", f"last one {age:.0f} h ago: {b[1]}",
             "" if age < 36 else "Backups have stopped. Is the backup drive plugged in?")
+        t = backup_checked()
+        if t:
+            add("Backup test", "fail" if t["problem"] else "ok", f"{t['file']} can't be trusted: {t['problem']}" if t["problem"] else
+                f"read it all back: {t['notes']} note{'' if t['notes'] == 1 else 's'} can be restored",
+                "Press Back up now for a new one. If that one fails too, the backup drive may be failing: use another." if t["problem"] else "")
     if OFFSITE_DIR:
         o, err = last_job("offsite"), worker_status().get("offsite_error")
         if err:
@@ -8052,6 +8316,7 @@ def main() -> None:
     s.add_argument("--all", action="store_true", help="include finished tasks")
     s = sub.add_parser("task", help="add a task")
     s.add_argument("text", nargs="+"); s.add_argument("--due", help="YYYY-MM-DD")
+    sub.add_parser("wrong-notes", help="ask the questions marked with Wrong notes again, to see if note finding got better")
     sub.add_parser("doctor", help="check that every part of the brain works")
     s = sub.add_parser("history", help="list saved versions of a note (or restore one with --restore ID)")
     s.add_argument("path", nargs="?"); s.add_argument("--restore", type=int); s.add_argument("--deleted", action="store_true")
@@ -8171,6 +8436,11 @@ def main() -> None:
         print(make_digest())
     elif a.cmd == "transcribe":
         print(f"transcribed {voice_scan(print)} recordings")
+    elif a.cmd == "wrong-notes":
+        asked = recheck_wrong()
+        for question, still in asked:
+            print(("✘ " if still else "✔ ") + shorten(question, 100) + ("   still brings up " + ", ".join(still) if still else ""))
+        print(f"{sum(not still for _, still in asked)} of {len(asked)} questions would be right without your marks" if asked else "Nothing marked yet.")
     elif a.cmd == "doctor":
         icons = {"ok": "\033[32m✔\033[0m", "warn": "\033[33m!\033[0m", "fail": "\033[31m✘\033[0m"}
         checks = doctor()

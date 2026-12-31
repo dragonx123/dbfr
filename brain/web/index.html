@@ -435,6 +435,15 @@ select.move { padding: 7px 8px; border-radius: 10px; border: 1px solid var(--bor
 .diff .r { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .diff .h { color: var(--muted); }
 .modal.wide { max-width: 760px; }
+.cmp { max-height: 50vh; overflow: auto; margin: 12px 0; display: grid; gap: 12px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.cmp-part { display: grid; gap: 6px; background: var(--panel-2); border-radius: 14px; padding: 12px; }
+.cmp-same { color: var(--muted); padding: 0 10px; }
+.cmp-two { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.cmp-side { background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+.cmp-side b { display: block; font-size: 12px; color: var(--muted); font-weight: 500; }
+.cmp-side i { color: var(--muted); } .cmp-side div, .cmp-same div { white-space: pre-wrap; }
+.cmp-acts { flex-wrap: wrap; margin-bottom: 10px; }
+@media (max-width: 600px) { .cmp-two { grid-auto-flow: row; } .cmp-acts .btn { flex: 1 1 auto; } }
 .rec { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 0; }
 .rec-btn { width: 76px; height: 76px; border-radius: 50%; border: 0; background: var(--danger); color: #fff; font-size: 28px; box-shadow: 0 6px 20px color-mix(in srgb, var(--danger) 40%, transparent); }
 .rec-btn.on { animation: pulse 1.2s infinite; }
@@ -1315,6 +1324,7 @@ function drawToday(o) {
         ${T.soon.length ? `<div class="group-h">Next 7 days</div>${T.soon.slice(0, 5).map(t => taskRow(t)).join("")}` : ""}
         ${quickTaskForm()}</section></div>
     <div class="day-side">
+      ${o.look?.length ? `<section class="side-sec"><h3>Needs a look</h3>${o.look.map(x => `<a class="row-link" href="${esc(x.href)}"><span>⚠️ ${esc(x.text)}</span></a>`).join("")}</section>` : ""}
       <section class="side-sec"><h3>Journal</h3><p>${o.journal_today ? "You've written today." : "Nothing written today yet."}</p>
         <div class="quick"><button class="btn" id="jWrite">Add a line</button>
           ${o.journal_today ? `<a class="btn ghost" style="text-decoration:none" href="${noteHref("journal/" + o.date + ".md")}">Open today</a>` : ""}
@@ -3509,8 +3519,8 @@ async function showStatus() {
   $("#content").innerHTML = `<div class="list"><h2>Status</h2>
     <p class="sub">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to look at` : "Everything is working 🎉"} · <a href="#status" id="recheck">check again</a></p>
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
-      <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}</div></div>`).join("")}</div>
-    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="backupNow">💾 Back up now</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
+      <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}${c.go ? `<a class="btn" style="margin-top:8px;text-decoration:none" href="${esc(c.go.href)}">${esc(c.go.label)}</a>` : ""}</div></div>`).join("")}</div>
+    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="backupNow">💾 Back up now</button><button class="btn" id="backupTest">🧪 Test the backup</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
     ${S.info.reminders ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🔔 Phone reminders</b>
       <p class="hint" style="margin:6px 0 10px">On each phone: install the free <b>ntfy</b> app → ＋ → <i>Use another server</i>: <code>http://&lt;NAS Tailscale IP&gt;:8090</code> → topic <code>${esc(S.info.ntfy_topic || "")}</code>. Give a task a date and a ⏰ time to get a reminder, plus a morning briefing each day.</p>
       <div class="row" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn" id="testNotify">🔔 Test reminder</button><button class="btn" id="briefNow">🌅 Send today's briefing now</button></div></div>` : ""}
@@ -3538,6 +3548,11 @@ async function showStatus() {
       try { if ((await fetch("health", { cache: "no-store" })).ok && i > 0) return location.reload(); } catch {}
     }
     up.textContent = "Still restarting: reload in a minute";
+  };
+  $("#backupTest").onclick = async () => {
+    const b = $("#backupTest"); b.disabled = true; b.textContent = "Reading it back…";
+    try { const r = await api("POST", "backup/check"); toast(r.problem ? "The backup didn't pass: " + r.problem : `Backup is good: ${r.notes} note${r.notes === 1 ? "" : "s"} can be restored`); if (S.view === "status") showStatus(); }
+    catch (e) { b.disabled = false; b.textContent = "🧪 Test the backup"; if (e.message !== "auth") toast(e.message); }
   };
   $("#backupNow").onclick = async () => {
     const b = $("#backupNow"); b.disabled = true; b.textContent = "Backing up…";
@@ -3637,6 +3652,44 @@ async function showDeleted() {
       <button class="btn" data-v="${n.version}" data-p="${esc(n.path)}">Restore</button></div>`).join("") : `<p class="empty">Nothing deleted. 👍</p>`}</div>`;
   $("#content").querySelectorAll("[data-v]").forEach(b => b.onclick = async () => {
     await api("POST", "history/restore", { id: +b.dataset.v }); toast("Restored"); await loadNotes(); location.hash = noteHref(b.dataset.p);
+  });
+}
+
+/* a note that was changed on two devices at once: Syncthing keeps both, you choose */
+async function showConflicts() {
+  S.view = "conflicts"; S.current = null; setRight(false); renderSidebar();
+  let list; try { ({ conflicts: list } = await api("GET", "conflicts")); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  if (S.view !== "conflicts") return;
+  $("#content").innerHTML = `<div class="list"><h2>Changed on two devices</h2>
+    <p class="sub">${list.length ? "These notes were changed on two devices before they could sync, so there are two versions. Compare them and choose what to keep." : `Every note has just one version. <a href="#status">Back to Status</a>`}</p>
+    ${list.map((c, i) => `<div class="result deck"><div class="deck-name"><div class="rt">${levelIcon(c.level)}${esc(c.title)}</div>
+      <div class="rp">${esc(c.note)} · copy from ${ago(c.mtime)}${c.same ? " · both are the same" : c.gone ? " · the note itself was deleted" : ""}</div></div>
+      <div class="deck-btns"><button class="btn" data-c="${i}">Compare</button></div></div>`).join("")}</div>`;
+  $("#content").querySelectorAll("[data-c]").forEach(b => b.onclick = () => compareConflict(list[+b.dataset.c].path));
+}
+async function compareConflict(path) {
+  let c; try { c = await api("GET", "conflicts/one?" + q({ path })); } catch (e) { if (e.message !== "auth") { toast(e.message); showConflicts(); } return; }
+  const when = t => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const lines = l => l.map(x => `<div>${esc(x) || "&nbsp;"}</div>`).join("");
+  const side = (name, l) => `<div class="cmp-side"><b>${name}</b>${l.length ? lines(l) : `<i>Not here</i>`}</div>`;
+  const parts = c.parts.map(g => `<div class="cmp-part">${g.map(x => x.same ? `<div class="cmp-same">${lines(x.note)}</div>` : `<div class="cmp-two">${c.gone ? "" : side("Note", x.note)}${side("Copy", x.copy)}</div>`).join("")}</div>`).join("");
+  modal(`<h3>${esc(c.title)}</h3>
+    <p class="hint">${c.gone ? "The note was deleted, but this copy of it is left" : `Note changed ${when(c.note_time)}`} · copy changed ${when(c.copy_time)}. ${parts ? "Only the parts that differ are shown." : "Both have the same text."}</p>
+    ${parts ? `<div class="cmp">${parts}</div>` : ""}
+    <div class="row cmp-acts">${c.gone ? `<button class="btn" data-keep="note">Delete the copy</button><button class="btn primary" data-keep="copy">Bring the note back</button>`
+      : parts ? `<button class="btn" data-keep="note">Keep the note</button><button class="btn" data-keep="copy">Keep the copy</button><button class="btn primary" data-keep="both">Keep both</button>`
+      : `<button class="btn primary" data-keep="note">Remove the extra copy</button>`}</div>
+    <p class="hint">${c.gone ? "A deleted copy can still be brought back from Recently deleted." : `What you don't keep stays in the note's 🕘 History.${parts ? " Keep both makes a second note." : ""}`}</p>`, m => {
+    m.querySelector(".modal").classList.add("wide");
+    m.querySelectorAll("[data-keep]").forEach(b => b.onclick = async () => {
+      m.querySelectorAll("[data-keep]").forEach(x => x.disabled = true);
+      try {
+        const r = await api("POST", "conflicts/settle", { path, keep: b.dataset.keep, note_hash: c.note_hash, copy_hash: c.copy_hash });
+        closeModal(); toast({ note: c.gone ? "Copy deleted" : "Kept the note", copy: c.gone ? "The note is back" : "Kept the copy", both: "Kept both: the copy is now " + r.path }[b.dataset.keep]);
+        loadNotes();
+      } catch (e) { if (e.message === "auth") return; closeModal(); toast(e.message); }
+      if (S.view === "conflicts") showConflicts();
+    });
   });
 }
 
@@ -4687,7 +4740,7 @@ function renderMsg(m, live, i) {
     ${S.info?.speak && !live && answer ? `<button class="speak${SPEAK.i === i ? " on" : ""}" data-i="${i}" title="${SPEAK.i === i ? "Stop reading" : "Read aloud"}">${SPEAK.i === i ? "⏹ Stop" : "🔊"}</button>` : ""}
     ${m.speed && !live ? `<div class="speed">⚡ ${m.speed.tps ? `${Math.round(m.speed.tps)} tokens/s · ` : ""}started in ${m.speed.first} s</div>` : ""}
     ${m.cut && !live ? `<div class="cut">✂️ The answer was cut off: the AI ran out of room.</div>` : ""}
-    ${!live && !CHAT.busy ? `<div class="msg-acts">${m.cut && i === CHAT.messages.length - 1 ? `<button data-act="continue">▶ Continue</button>` : ""}${answer ? `<button data-act="copy" data-i="${i}" title="Copy the answer">📋 Copy</button><button data-act="note" data-i="${i}" title="Save this answer as a note">💾 Save</button>` : ""}${i === CHAT.messages.length - 1 && i > 0 ? `<button data-act="retry" title="Ask again, with the AI picked at the top">🔄 Try again</button>` : ""}</div>` : ""}
+    ${!live && !CHAT.busy ? `<div class="msg-acts">${m.cut && i === CHAT.messages.length - 1 ? `<button data-act="continue">▶ Continue</button>` : ""}${answer ? `<button data-act="copy" data-i="${i}" title="Copy the answer">📋 Copy</button><button data-act="note" data-i="${i}" title="Save this answer as a note">💾 Save</button>` : ""}${usedNotes(m).length && !m.team?.length ? `<button data-act="wrong" data-i="${i}" title="Some of these notes have nothing to do with the question">👎 Wrong notes</button>` : ""}${i === CHAT.messages.length - 1 && i > 0 ? `<button data-act="retry" title="Ask again, with the AI picked at the top">🔄 Try again</button>` : ""}</div>` : ""}
   </div></div>`;
 }
 
@@ -4705,7 +4758,7 @@ function renderMsgs(scroll = true) {
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   if ($("#chatBrain")) showBrain($("#chatBrain"));
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
-  $("#msgsInner").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ({ edit: editLast, retry: retryLast, continue: continueLast, copy: () => copyMsg(+b.dataset.i), note: () => saveAnswer(+b.dataset.i, b) })[b.dataset.act]());
+  $("#msgsInner").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ({ edit: editLast, retry: retryLast, continue: continueLast, copy: () => copyMsg(+b.dataset.i), note: () => saveAnswer(+b.dataset.i, b), wrong: () => wrongNotes(+b.dataset.i) })[b.dataset.act]());
   $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
   $("#msgsInner").querySelectorAll(".suggest button").forEach(b => b.onclick = () => { $("#chatInput").value = b.textContent; sendChat(); });
   if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
@@ -4891,6 +4944,32 @@ function pinNote() {
     };
     $("#pinNo").onclick = closeModal; $("#pinYes").onclick = add;
     $("#pinPick").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } }; $("#pinPick").focus();
+  });
+}
+// 👎 notes that don't belong to the question: Brain leaves them out when you ask something like it again
+const usedNotes = m => (m.sources || []).filter(s => !CHAT.pins.some(p => p.path === s.path));      // a pinned note is there because you want it
+async function wrongNotes(i) {
+  const list = usedNotes(CHAT.messages[i]);
+  const asked = CHAT.messages.slice(0, i).filter(m => m.role === "user").slice(-12).map(m => ({ role: "user", content: m.content }));
+  let marked; try { ({ wrong: marked } = await api("GET", "chat/wrong")); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  const before = () => marked.length ? `<details style="margin-top:14px"><summary class="hint">Marked before (${marked.length})</summary>${marked.map(w => `<div class="result deck"><div class="deck-name"><div class="rt">${esc(w.question)}</div>
+      <div class="rp">leaves out ${w.notes.map(n => esc(n.title)).join(", ")}</div></div><div class="deck-btns"><button class="btn ghost" data-undo="${w.id}">Undo</button></div></div>`).join("")}</details>` : "";
+  modal(`<h3>Which notes don't belong?</h3><p class="hint">Brain won't use them for this question, or one much like it. The notes themselves don't change.</p>
+    <div class="memlist">${list.map((s, n) => `<label><input type="checkbox" data-n="${n}" ${list.length === 1 ? "checked" : ""}><span>${esc(s.title)}</span></label>`).join("")}</div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="wrNo">Cancel</button><button class="btn primary" id="wrYes">Leave them out</button></div><div id="wrOld">${before()}</div>`, m => {
+    const yes = $("#wrYes"), look = () => yes.disabled = !m.querySelector(".memlist input:checked");
+    m.querySelectorAll(".memlist input").forEach(x => x.onchange = look); look();
+    const undo = () => m.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
+      try { ({ wrong: marked } = await api("DELETE", "chat/wrong?" + q({ id: b.dataset.undo }))); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+      $("#wrOld").innerHTML = before(); const d = $("#wrOld details"); if (d) d.open = true; undo(); toast("Brain can use them again");
+    });
+    undo(); $("#wrNo").onclick = closeModal;
+    yes.onclick = async () => {
+      yes.disabled = true;
+      const paths = [...m.querySelectorAll(".memlist input:checked")].map(x => list[+x.dataset.n].path);
+      try { await api("POST", "chat/wrong", { messages: asked, paths }); closeModal(); toast(i === CHAT.messages.length - 1 ? "Left out from now on. Tap 🔄 Try again for a new answer." : "Left out from now on"); }
+      catch (e) { yes.disabled = false; if (e.message !== "auth") toast(e.message); }
+    };
   });
 }
 async function saveAnswer(i, btn) {
@@ -5100,6 +5179,7 @@ async function route() {
   if (k === "tasks") return showTasks();
   if (k === "status") return showStatus();
   if (k === "deleted") return showDeleted();
+  if (k === "conflicts") return showConflicts();
   if (k === "review") return showReview();
   if (k === "import") return showImport();
   if (k === "connections") return showConnections();
