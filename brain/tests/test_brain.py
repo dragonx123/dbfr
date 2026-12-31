@@ -1644,6 +1644,10 @@ class TestServer(VaultTest):
         self.assertEqual(len(runs), 1)                            # ...the AI wasn't asked twice
         self.assertEqual(self.call("/api/chat", "owner-token", {"job": "gone", "from": 3})[0], 410)   # Brain restarted in between
         self.assertEqual(self.call("/api/chat", None, {"job": "job-1", "from": 0})[0], 401)
+        # the app was closed and opened again: read it all from the start, but never start a new answer
+        self.assertEqual(self.chat_events({"job": "job-1", "from": 0, "resume": True})[0]["text"], "one ")
+        self.assertEqual(self.call("/api/chat", "owner-token", {"job": "gone", "from": 0, "resume": True})[0], 410)
+        self.assertEqual(len(runs), 1)
 
     def test_stop_and_nobody_listening_end_a_chat(self):
         def endless(*a, **k):

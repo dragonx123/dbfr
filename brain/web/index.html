@@ -4481,7 +4481,7 @@ async function showChats() {
 }
 function newChat() { stopEditing(); if (CHAT.busy) CHAT.abort?.abort(); CHAT.messages = []; setPins([]); setWork(false); setChatId(null); saveChatLocal(); renderMsgs(); renderChatTop(); }
 // pictures aren't kept in the browser's storage (too big); the conversation text is
-const saveChatLocal = () => store.set("brain.chat", JSON.stringify(CHAT.messages.slice(-60).map(({ images, ...m }) => images ? { ...m, picCount: images.length } : m)));
+const saveChatLocal = (msgs = CHAT.messages) => store.set("brain.chat", JSON.stringify(msgs.slice(-60).map(({ images, ...m }) => images ? { ...m, picCount: images.length } : m)));
 
 function splitThink(text) {  // some models put their reasoning inside <think>…</think>
   let think = "", answer = text;
@@ -4939,17 +4939,19 @@ async function sendChat() {
   await askAI();
 }
 // Answer the last message. `more`: an answer that was cut off, to carry on with.
-async function askAI(more) {
+// `back`: an answer the phone was waiting for when the app was closed (see pickUpAnswer).
+async function askAI(more, back) {
   let ai = more, lead = false;
   if (more) {   // the last word may be half a word: drop it, the AI writes it again
     more.content = more.content.replace(/(\s)\S{1,40}$/, "$1"); more.cut = false; more.error = ""; lead = true;
   } else { ai = { role: "assistant", content: "", think: "", tools: [], did: [], sources: [] }; CHAT.messages.push(ai); }
-  ai.began = CHAT.sentAt = Date.now(); ai.lost = false;
+  ai.began = back?.at || Date.now(); CHAT.sentAt = Date.now(); ai.lost = false;
   CHAT.busy = true; updateSendBtn(); renderMsgs();
   const stop = CHAT.abort = new AbortController();
   // Brain keeps writing if this connection drops. Every event has a number, so we can ask for the rest.
-  const job = [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, "0")).join("");
+  const job = back?.job || [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, "0")).join("");
   let got = 0, over = false, tries = 0, lostAt = 0;
+  if (!more && !back) { saveChatLocal(CHAT.messages.slice(0, -1)); store.set("brain.chatJob", JSON.stringify({ job, at: ai.began })); }
   let pending = false;
   let whole = false;        // does the message itself change, or only what the team is doing?
   const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; if (whole || !ai.team || !paintTeam(ai)) renderMsgs(); whole = false; }); } };
@@ -4960,7 +4962,7 @@ async function askAI(more) {
     // only the newest message carries its pictures; older turns are text
     const sent = more ? CHAT.messages.slice() : CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const ask = JSON.stringify({ job, messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, team: CHAT.team && !more, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work });
+    const ask = JSON.stringify(back ? { job, from: 0, resume: true } : { job, messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, team: CHAT.team && !more, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work });
     while (!over) {
     const link = new AbortController(), cut = () => link.abort(); let quiet;
     const alive = () => { clearTimeout(quiet); quiet = setTimeout(cut, 30000); };    // Brain says something every 10 s, so this link is dead
@@ -5019,7 +5021,7 @@ async function askAI(more) {
     } catch (e) {
       if (stop.signal.aborted || e.final) throw e;
       if (!tries++) lostAt = Date.now();
-      if (tries > 10 && Date.now() - lostAt > 120000) throw e;
+      if (tries > 10 && Date.now() - lostAt > 120000 && !document.hidden) throw e;
       ai.lost = true; whole = true; paint();
       await new Promise(go => {       // a moment later, or as soon as the phone is back
         const t = setTimeout(next, Math.min(8000, 500 * 2 ** (tries - 1))), back = () => { if (!document.hidden) next(); };
@@ -5035,6 +5037,7 @@ async function askAI(more) {
       api("POST", "chat/stop", { job }).catch(() => {});
     } else ai.error = e.final ? e.message : "Lost the connection to your Brain. Check Wi-Fi, mobile data and Tailscale, then try again.";
   } finally {
+    if (!more) store.set("brain.chatJob", "");
     CHAT.busy = false; CHAT.abort = null; delete ai.began; delete ai.lost;
     for (const a of ai.team || []) if (a.state === "working" || a.state === "waiting") Object.assign(a, { state: "failed", note: "Stopped" });
     if (!ai.content && !ai.error) ai.error = "No answer came back.";
@@ -5042,6 +5045,15 @@ async function askAI(more) {
     storeChat();
     if (S.view !== "chat" && !stop.signal.aborted) toast(ai.error ? "Brain Chat couldn't answer" : "💬 Your answer is ready in Chat");
   }
+}
+
+// The app was closed (or Android dropped the page) while an answer was being written: Brain kept going, so read it now.
+function pickUpAnswer() {
+  let back; try { back = JSON.parse(store.get("brain.chatJob") || "null"); } catch { }
+  if (!back?.job || CHAT.busy) return;
+  store.set("brain.chatJob", "");
+  if (CHAT.messages.at(-1)?.role !== "user" || Date.now() - back.at > 3600e3) return;
+  store.set("brain.chatJob", JSON.stringify(back)); askAI(null, back);
 }
 
 /* ------------------------------------------------------------------ routing */
@@ -5107,7 +5119,7 @@ async function start() {
   try {
     S.info = await api("GET", "info");
     shell(); await loadNotes(); route();
-    S.ready = true;
+    S.ready = true; pickUpAnswer();
     setTimeout(async () => { for (const r of ["today", "tasks?" + q({ done: store.get("brain.showdone") === "1" ? "1" : "0" }), "study", "work"]) if (!PAGES[r]) await pull(r).catch(() => {}); }, 1200);   // ready before you open them
     pollAlerts();
     // 🌪️ the Brain Android app keeps listening for weather warnings with this login while the app is closed

@@ -2756,8 +2756,8 @@ def keep_alive(events, every: float | None = None):
         stop.set()
 
 
-CHAT_JOB_WAIT = 300     # seconds an answer keeps going with nobody listening (a phone that lost its connection)
-CHAT_JOB_KEEP = 600     # seconds a finished answer can still be picked up
+CHAT_JOB_WAIT = 900     # seconds an answer keeps going with nobody listening (a phone that lost its connection)
+CHAT_JOB_KEEP = 3600    # seconds a finished answer can still be picked up
 _chat_jobs: dict[str, "ChatJob"] = {}
 _chat_jobs_lock = threading.Lock()
 
@@ -2808,12 +2808,13 @@ class ChatJob:
 
 
 def chat_job(jid: str, start: int, make) -> ChatJob | None:
-    """The answer with this id. A new one is started with make(); None if it's gone (Brain restarted)."""
+    """The answer with this id. A new one is started with make(); None if it's gone (Brain restarted)
+    or, without make (the app was closed and opened again), if there never was one."""
     with _chat_jobs_lock:
         for k in [k for k, j in _chat_jobs.items() if j.over and time.time() - j.seen > CHAT_JOB_KEEP]:
             del _chat_jobs[k]
         job = _chat_jobs.get(jid)
-        if not job and start == 0:
+        if not job and start == 0 and make:
             job = _chat_jobs[jid] = ChatJob(make())
         return job
 
@@ -7726,9 +7727,9 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             make = lambda: (team_stream(msgs, want, web, cid, pins, work) if team else
                             chat_stream(msgs, want, web, teach, more, cid, pins, work))
             if body.get("job"):      # the web app: this answer survives a lost connection
-                job = chat_job(str(body["job"])[:64], start, make)
+                job = chat_job(str(body["job"])[:64], start, None if body.get("resume") else make)
                 if not job:
-                    return self._send(410, {"error": "Brain restarted while it was answering. Ask again."})
+                    return self._send(410, {"error": "This answer is gone: Brain restarted, or it was too long ago. Try again."})
                 events = job.read(start)
             else:                    # other apps: hanging up stops the answer
                 events = keep_alive(make())
