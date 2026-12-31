@@ -22,6 +22,8 @@ import dev.hiddenshot.core.Img
 import dev.hiddenshot.core.Level
 import dev.hiddenshot.core.Lut
 import dev.hiddenshot.core.Recipe
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
@@ -157,29 +159,45 @@ object Stills {
             put(MediaStore.Images.Media.DATE_TAKEN, taken)
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
-        val uri = files.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), about)
-            ?: throw IOException("no place to save")
+        // All of it is made here first, date included, and then written in one go. Whoever opens it gets a whole photo.
+        val whole = File.createTempFile("photo", ".jpg", context.cacheDir)
         try {
-            val ok = files.openOutputStream(uri)?.use { b.compress(Bitmap.CompressFormat.JPEG, 95, it) } ?: false
-            if (!ok) throw IOException("photo not written")
+            if (!whole.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }) throw IOException("photo not made")
+            date(whole, recipe, taken)
+            val uri = files.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), about)
+                ?: throw IOException("no place to save")
             try {
-                files.openFileDescriptor(uri, "rw")?.use {
-                    ExifInterface(it.fileDescriptor).apply {
-                        val day = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(taken))
-                        setAttribute(ExifInterface.TAG_DATETIME, day)
-                        setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, day)
-                        setAttribute(ExifInterface.TAG_SOFTWARE, "Hidden Shot, ${recipe.name}")
-                        saveAttributes()
-                    }
+                val to = files.openFileDescriptor(uri, "w") ?: throw IOException("photo not written")
+                to.use {
+                    val out = FileOutputStream(it.fileDescriptor)
+                    whole.inputStream().use { from -> from.copyTo(out) }
+                    it.fileDescriptor.sync()
                 }
+                files.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                return uri
             } catch (e: Exception) {
-                Log.w("HiddenShot", "photo saved without its date", e)
+                files.delete(uri, null, null)
+                throw e
             }
-            files.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-            return uri
+        } finally {
+            whole.delete()
+        }
+    }
+
+    /** When it was taken and what with. A photo without that is better than none. */
+    private fun date(photo: File, recipe: Recipe, taken: Long) {
+        val before = photo.readBytes()
+        try {
+            ExifInterface(photo).apply {
+                val day = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(taken))
+                setAttribute(ExifInterface.TAG_DATETIME, day)
+                setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, day)
+                setAttribute(ExifInterface.TAG_SOFTWARE, "Hidden Shot, ${recipe.name}")
+                saveAttributes()
+            }
         } catch (e: Exception) {
-            files.delete(uri, null, null)
-            throw e
+            Log.w("HiddenShot", "photo saved without its date", e)
+            photo.writeBytes(before)
         }
     }
 

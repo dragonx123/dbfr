@@ -125,6 +125,13 @@ more() {
 }
 # The newest photo, copied here.
 newest() { adb shell "ls -t '/sdcard/Pictures/Hidden Shot/'*.jpg | head -1" | tr -d '\r' | { read -r f; adb pull "$f" newest.jpg >/dev/null </dev/null; }; }
+# Every saved photo has to be there down to the two bytes that end one.
+complete() {
+  local all; all=$(adb shell 'cd "/sdcard/Pictures/Hidden Shot" && for f in *.jpg; do echo "$f $(stat -c %s "$f") $(tail -c 2 "$f" | xxd -p)"; done' </dev/null | tr -d '\r')
+  echo "$(echo "$all" | grep -c 'ffd9$') of $(echo "$all" | grep -c jpg) photos are whole"
+  echo "$all" | grep jpg | grep -v 'ffd9$' && fail "a photo isn't whole"
+  return 0
+}
 saved() { adb shell "ls '/sdcard/Pictures/Hidden Shot' 2>/dev/null" | grep -c jpg; }
 # Two fingers on a line through the middle of the picture, going from this far apart to that far. Leaves the zoom in Z.
 pinch() {
@@ -206,7 +213,8 @@ bare; shot ready; set -- $(corners); a="$*"; small=$3
 for try in 1 2; do
   adb logcat -c; adb shell input tap $((X + W / 2)) $((P + H / 2)); sleep 7; shot closer; alive closer; closer in || fail "a touch on the frame does nothing"
   set -- $(corners); echo "Touched, try $try: frame from $a to $*"
-  [ $# = 4 ] && { [ $3 -ge $((W * 8 / 10)) ] || [ $4 -ge $((H * 8 / 10)) ]; } && break
+  # Pushed to the side by a block or two it can't quite fill the screen.
+  [ $# = 4 ] && { [ $3 -ge $((W * 65 / 100)) ] || [ $4 -ge $((H * 65 / 100)) ]; } && [ $((10 * $3)) -ge $((16 * small)) ] && break
   [ $try = 1 ] || fail "it doesn't zoom in on the frame"
   # The words stay where they are, and Back always zooms out first.
   adb shell input keyevent BACK; sleep 5; sees "Clear" || fail "Back took the frame away"; shot again; set -- $(corners)
@@ -429,7 +437,7 @@ sees "Edit the photo" || fail "Back closed the photo too"
 tap "Edit the photo"; sleep 1; tap "Shadows"; sleep 1; slide "Shadows slider" end; sleep 2; adb shell input keyevent BACK; sleep 1
 tap "Back"; sleep 1; shot ask; sees "Save your edits" || fail "Back threw the edits away"
 tap "Keep editing$"; sleep 1; sees "Edit the photo" || fail "it didn't go on editing"
-tap "Back"; sleep 1; tap "Save a copy"; more "the edits weren't saved on the way out"; sleep 4
+tap "Back"; sleep 1; tap "Save a copy"; more "the edits weren't saved on the way out"; sleep 4; complete
 sees "Find a shot" && sees "Shoot by itself" || fail "the photo stayed open after it was saved"
 tap "Photos"; sleep 5; tap "(Photo taken|HiddenShot_|Media taken)"; sleep 6
 tap "Back"; sleep 4; shot camera-again; alive end
@@ -491,7 +499,7 @@ adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity; sleep
 # With every shot deleted, Photos goes back to its icon.
 last() { adb logcat -d -s HiddenShot | sed -n 's/.*Last shot: //p' | tail -1 | tr -d '\r'; }
 [ "$(last)" = shown ] || fail "Photos doesn't show the last shot"
-adb shell "rm '/sdcard/Pictures/Hidden Shot/'*.jpg"
+complete; adb shell "rm '/sdcard/Pictures/Hidden Shot/'*.jpg"
 adb shell content call --uri content://media/external/file --method scan_volume --arg external_primary >/dev/null
 adb shell input keyevent HOME; sleep 1; adb shell am start -W -n $app/.MainActivity; sleep 4; shot no-shots; alive no-shots
 [ "$(last)" = none ] || fail "Photos still shows a deleted shot"
