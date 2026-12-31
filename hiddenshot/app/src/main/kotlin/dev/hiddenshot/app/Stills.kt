@@ -52,12 +52,20 @@ object Stills {
         try {
             open(ImageDecoder.createSource(from, uri), maxPixels)
         } catch (e: ImageDecoder.DecodeException) {
-            // Sometimes only a part comes through, although the photo is whole. Then first all of it, and once more.
             if (e.error == ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA) throw e
-            Log.w("HiddenShot", "Photo: only a part came through, once more")
-            val all = from.openInputStream(uri)?.use { it.readBytes() } ?: throw e
-            open(ImageDecoder.createSource(ByteBuffer.wrap(all)), maxPixels)
+            again(from, uri, maxPixels, e)
         }
+
+    /** Sometimes only a part comes through, although the photo is whole. Then first all of it, and a few more times. */
+    private fun again(from: ContentResolver, uri: Uri, maxPixels: Double, why: Exception): Bitmap {
+        for (wait in longArrayOf(0, 300, 900, 1800)) {
+            Thread.sleep(wait)
+            val all = from.openInputStream(uri)?.use { it.readBytes() } ?: throw why
+            Log.w("HiddenShot", "Photo: only a part came through, once more after $wait ms, with ${all.size} bytes")
+            try { return open(ImageDecoder.createSource(ByteBuffer.wrap(all)), maxPixels) } catch (e: ImageDecoder.DecodeException) { }
+        }
+        throw why
+    }
 
     private fun open(source: ImageDecoder.Source, maxPixels: Double): Bitmap =
         ImageDecoder.decodeBitmap(source) { d, info, _ ->

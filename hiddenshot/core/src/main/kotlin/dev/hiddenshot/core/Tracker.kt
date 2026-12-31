@@ -66,6 +66,7 @@ class Tracker private constructor() {
     constructor(img: Img, box: Box) : this() {
         key = pyramid(img)
         last = key
+        early = key to base
         home = box
         choose(box)
         holding = px.size >= MIN_POINTS
@@ -73,7 +74,7 @@ class Tracker private constructor() {
 
     fun copy(): Tracker = Tracker().also {
         it.key = key; it.last = last; it.px = px; it.py = py; it.patches = patches
-        it.base = base; it.pose = pose; it.home = home; it.holding = holding
+        it.base = base; it.pose = pose; it.early = early; it.home = home; it.holding = holding
     }
 
     /** Follows another box, given as a place in the first picture, without losing the scene. */
@@ -149,8 +150,24 @@ class Tracker private constructor() {
             val was = Reference()
             refer(cur, pose)
             if (px.size < MIN_POINTS * 2) was.restore()
-        }
+        } else if (++count % 3 == 0) early(cur)
         return true
+    }
+
+    /** The first picture and [base] back then. Every other reference is only as good as the way it was found. */
+    private var early: Pair<Array<Level>, Pose>? = null
+    private var count = 0
+
+    /** Goes back to the first picture, once the scene looks about the same again. */
+    private fun early(cur: Array<Level>) {
+        val (first, at) = early ?: return
+        val there = base.then(pose).after(at)
+        if (key === first || there.scale !in 0.75f..1.33f || abs(there.turn) > 0.2f) return
+        val was = Reference()
+        key = first; base = at; pose = there
+        choose(place(base))
+        val found = (if (px.size >= MIN_POINTS) best(cur, listOf(there), 0.8f) else null) ?: lay(cur, listOf(there), 0.92f)
+        if (found == null) was.restore() else pose = found.pose
     }
 
     /** Has the phone really moved since the reference picture, and not just the hand shaken? */

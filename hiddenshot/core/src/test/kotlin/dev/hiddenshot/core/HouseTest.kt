@@ -5,6 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.sin
 
 /** Zooming in on a frame in a scene of a few plain blocks, where only some corners tell where it is. */
@@ -98,6 +99,25 @@ class HouseTest {
                 assertTrue("shake $shake, blocks of $size, seed $seed: $off off at $i", off < 0.075f)
             }
         }
+    }
+
+    @Test fun `zooming in and back out ends where it began`() {
+        val bad = ArrayList<String>()
+        for (size in listOf(1, 12, 17)) for (seed in 1L..3L) {
+            val r = Random(seed)
+            val zooms = List(4) { 1.4f } + List(16) { 1.4f * 1.05f.pow(it + 1) } + List(30) { 3f } + List(16) { 3f / 1.05f.pow(it + 1) } + List(8) { 1.4f }
+            var dx = 0f; var dy = 0f
+            val t = Tracker(blocky(view(1.4f, 0f, 0f, 0), size, 0), seen(b, 1.4f, 0f, 0f))
+            var lost = 0
+            for (i in 1 until zooms.size) {
+                dx = dx * 0.8f + (r.nextFloat() - 0.5f) * 0.01f; dy = dy * 0.8f + (r.nextFloat() - 0.5f) * 0.01f
+                if (!t.track(blocky(view(zooms[i], dx, dy, 0), size, i.toLong()), zooms[i] / zooms[i - 1])) lost++
+            }
+            val off = off(seen(b, 1.4f, dx, dy), t.box)
+            // One of the largest blocks is 0.07 wide.
+            if (off > 0.05f || lost > 6) bad += "blocks of $size, seed $seed: $off off, lost $lost times, ${t.box.w} wide instead of ${b.w * 1.4f}"
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
     @Test fun `another plain scene isn't taken for this one`() {

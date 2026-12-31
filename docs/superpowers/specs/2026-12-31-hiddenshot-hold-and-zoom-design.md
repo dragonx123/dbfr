@@ -8,7 +8,8 @@ Cause: every picture was compared with the one the frame was found in. Moving a 
 near slides past what's far, and soon less than a third of the spots fit. The tests only ever slid a flat, sharp picture around.
 - The tests now have a room and a desk with a keyboard, near and far things, and a hand that turns, moves, shakes and blurs the picture.
 - When the first picture doesn't fit and the phone has really moved, the last picture stands in for it: that was a moment ago.
-- The first picture stays in charge for as long as it fits. Replacing it early lets small errors add up.
+- The first picture stays in charge for as long as it fits. Replacing it early lets small errors add up. After it was replaced,
+  it takes over again once it fits, such as after zooming in and back out.
 - In a blurred picture, rougher shapes will do.
 - Something plain has too few small corners to go by, most of all from nearby. Then the whole picture is laid over the new one by its
   edges. That also finds the shot again when the camera reports its zoom late.
