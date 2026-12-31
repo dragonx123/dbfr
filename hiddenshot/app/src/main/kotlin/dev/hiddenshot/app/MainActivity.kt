@@ -659,7 +659,7 @@ class MainActivity : Activity(), CameraEngine.Listener {
 
     /** Someone tapped the frame: that gets closer to it, or back again. */
     private fun touched(x: Float, y: Float) {
-        val out = if (opened != null) frame.closeUp else approach.near
+        val out = if (opened != null) frame.closeUp else approach.near || approach.going
         if (out) farther()
         else if (opened != null) {
             // The other shots would be in the way.

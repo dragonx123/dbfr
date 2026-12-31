@@ -78,6 +78,28 @@ class HouseTest {
         }
     }
 
+    /** Each block of the picture has the colour of the scene at one spot, so some edges hop when the hand shakes, and others stay. */
+    private fun blocky(i: Img, size: Int, seed: Long): Img {
+        val r = Random(seed)
+        fun middle(k: Int, most: Int) = (k / size * size + size / 2).coerceAtMost(most - 1)
+        return Img(i.w, i.h, FloatArray(i.y.size) { i.y[middle(it / i.w, i.h) * i.w + middle(it % i.w, i.w)] + r.nextGaussian().toFloat() * 1.5f }, i.cb, i.cr)
+    }
+
+    @Test fun `edges that hop about don't make the frame slip`() {
+        for ((shake, size) in listOf(0.015f to 12, 0.015f to 17, 0.03f to 17)) for (seed in 1L..2L) {
+            val b = Box(0.39f, 0.4f, 0.98f, 0.72f)
+            val r = Random(seed)
+            var dx = 0f; var dy = 0f
+            val t = Tracker(blocky(view(1.4f, 0f, 0f, 0), size, 0), seen(b, 1.4f, 0f, 0f))
+            for (i in 1..120) {
+                dx = dx * 0.8f + (r.nextFloat() - 0.5f) * shake; dy = dy * 0.8f + (r.nextFloat() - 0.5f) * shake
+                assertTrue("shake $shake, blocks of $size, seed $seed: lost at $i", t.track(blocky(view(1.4f, dx, dy, 0), size, i.toLong())))
+                val off = off(seen(b, 1.4f, dx, dy), t.box)
+                assertTrue("shake $shake, blocks of $size, seed $seed: $off off at $i", off < 0.075f)
+            }
+        }
+    }
+
     @Test fun `another plain scene isn't taken for this one`() {
         val t = Tracker(view(3f, 0f, 0f, 1), seen(b, 3f, 0f, 0f))
         // The windows and the door, and then nothing but sky.

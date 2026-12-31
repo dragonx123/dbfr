@@ -198,7 +198,10 @@ d=$((1000 * $1 / W - 1000 * $3 / $5)); [ "${d#-}" -le 60 ] || fail "the zoomed p
 
 # A touch on the frame zooms in on it until it fills the screen, evenly, and another one goes back. First it goes to the middle.
 bare; shot sideways; set -- $(corners); [ $# = 4 ] || fail "can't see the frame"; drag $(($1 + $3 / 2)) $(($2 + $4 / 2)) $((W / 2)) $((H / 2)); sleep 2
-bare; shot middle; set -- $(corners); a="$*"; small=$3
+shot middle; set -- $(corners)
+# Small enough to have somewhere to zoom to.
+drag $(($1 + $3 - 5)) $(($2 + $4 - 5)) $(($1 + 390)) $(($2 + 490)); shot smaller; set -- $(corners); drag $(($1 + $3 / 2)) $(($2 + $4 / 2)) $((W / 2)) $((H / 2)); sleep 2
+bare; shot ready; set -- $(corners); a="$*"; small=$3
 adb logcat -c; adb shell input tap $((X + W / 2)) $((P + H / 2)); sleep 7; shot closer; alive closer; closer in || fail "a touch on the frame does nothing"
 set -- $(corners); echo "Touched: frame from $a to $*"
 [ $# = 4 ] && { [ $3 -ge $((W * 8 / 10)) ] || [ $4 -ge $((H * 8 / 10)) ]; } || fail "it doesn't zoom in on the frame"

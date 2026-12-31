@@ -144,8 +144,7 @@ class Tracker private constructor() {
         }
         pose = found.pose
         // A new reference picture before the old one looks too different to match.
-        // One that fits badly while the phone hardly moved has something moving in it. A new one would only slip a little.
-        val stale = pose.scale !in 0.8f..1.25f || abs(pose.turn) > 0.26f || found.inView < 0.6f || far(pose) && found.agree < 0.6f
+        val stale = pose.scale !in 0.8f..1.25f || abs(pose.turn) > 0.26f || found.inView < 0.6f
         if (stale && box.visible() > 0.6f) {
             val was = Reference()
             refer(cur, pose)
@@ -236,8 +235,8 @@ class Tracker private constructor() {
 
     // ---- finding them again ----
 
-    /** [inView] is how many of the patches should be in the picture, and [agree] how many of those are where they should be. */
-    private class Found(val pose: Pose, val inView: Float, val agree: Float)
+    /** [inView] is how many of the patches should be in the picture. */
+    private class Found(val pose: Pose, val inView: Float)
 
     /** Solves from every guess, and keeps the answer that lays the whole picture best over the new one. */
     private fun best(cur: Array<Level>, guesses: List<Pose>, least: Float = 0.45f): Found? {
@@ -252,7 +251,7 @@ class Tracker private constructor() {
         // Something moving inside the frame, like a playing television, drags it along. When most of the picture lines
         // up better the way it was, it's that thing that moved and not the phone.
         val f = pick ?: return null
-        return if (calmer(cur, guesses.first(), f.pose)) Found(guesses.first(), f.inView, f.agree) else f
+        return if (calmer(cur, guesses.first(), f.pose)) Found(guesses.first(), f.inView) else f
     }
 
     /** Does more of the picture line up with [still] than with [moved]? Every patch has one vote, however loud it is. */
@@ -311,7 +310,8 @@ class Tracker private constructor() {
             val m = agreement(cur, p)
             if (m > top + (if (pick == null) 0f else 0.01f)) { top = m; pick = p }
         }
-        return pick?.let { Found(it, 1f, 1f) }
+        // As with the corners: something that moves in the scene isn't the phone.
+        return pick?.let { Found(if (calmer(cur, guesses.first(), it)) guesses.first() else it, 1f) }
     }
 
     /**
@@ -421,7 +421,7 @@ class Tracker private constructor() {
         }
         val inliers = (0 until n).count { agrees(p, it) }
         if (inliers < MIN_POINTS || inliers < expected * 0.35f || p.scale !in 0.4f..2.5f) return null
-        return Found(p, expected.toFloat() / px.size, inliers.toFloat() / expected)
+        return Found(p, expected.toFloat() / px.size)
     }
 
     private fun fit(ins: List<Int>, fx: FloatArray, fy: FloatArray, qx: FloatArray, qy: FloatArray): Pose {

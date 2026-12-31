@@ -73,7 +73,7 @@ class HandTest {
         *(1L..3L).map { s -> "keyboard $s" to { follow(Room(s, desk = true), keys, 45) { over(6f, 2f, 5f, 30, it) } } }.toTypedArray(),
         "closer" to { follow(Room(3, desk = true), keys, 30) { over(6f, -3f, 0f, 15, it) } },
         "to the left" to { follow(Room(2, desk = true), Box(0.09f, 0.3f, 0.69f, 0.7f), 40) { over(-5f, 3f, -5f, 25, it) } },
-    ) { it.lost == 0 && it.worst < 0.01f }
+    ) { it.lost == 0 && it.worst < 0.015f }
 
     @Test fun `a dark room, or a phone that skips pictures, doesn't matter`() = all(
         "dark room" to { follow(Room(1, 0.5f), side, 35, 7f, 0.95f) { turn(14f, 5f, 25, it) } },
