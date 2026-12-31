@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.41.2"
+VERSION = "0.41.3"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -495,6 +495,19 @@ tell know get got want please""".split())
 
 def meaningful_words(text: str) -> list[str]:
     return [t for t in re.findall(r"\w+", text) if len(t) > 1 and t.lower() not in STOPWORDS]
+
+
+# Everyday words: a message with nothing else in it ("is time flying by fast?") is small talk, so it needs no notes
+# and no web search, and sharing one of these with a note doesn't make that note relevant.
+SMALL_TALK = set("""hello hey hi hiya bye goodbye goodnight morning afternoon evening night tonight lol haha hehe wow hmm
+fast faster quickly slow slower slowly fly flies flying flew feel feels feeling felt seem seems think thinking thought
+guess wonder wondering bored boring fun funny crazy weird sad happy life world people person everyone everybody someone
+somebody everything nothing anything something always never ever maybe really talk chat joke jokes nice cool awesome
+going gone goes went tell know get got want please some such""".split())
+
+
+def topic_words_in(text: str) -> list[str]:
+    return [t.lower() for t in meaningful_words(text) if t.lower() not in SMALL_TALK]
 
 
 def keyword_search(con, query: str, limit: int, folder: str | None) -> list[dict]:
@@ -2265,6 +2278,16 @@ def pinned_notes(paths, budget: int, level: int) -> tuple[str, list[dict], list[
     return text, [{"path": p, "title": titles[p]} for p in kept], [titles[p] for p in paths if p in titles and p in hidden]
 
 
+def common_words(words: list[str]) -> set[str]:
+    """The words that more than a tenth of all notes have (and more than 5 notes)."""
+    try:
+        con = reindex()
+        most = max(5, con.execute("SELECT count(*) FROM docs").fetchone()[0] // 10)
+        return {w for w in words if con.execute("SELECT count(*) FROM docs WHERE docs MATCH ?", (f'"{w}"*',)).fetchone()[0] > most}
+    except sqlite3.Error:
+        return set()
+
+
 def context_facts(messages: list[dict], budget: int, level: int | None = None, pinned=(),
                   folder: str | None = None) -> tuple[str, list[dict]]:
     """The time, the user's memories and the notes that matter for the newest message.
@@ -2274,7 +2297,9 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
     sources, parts, used = [], [], 0
     # A note is only sent when it's really about the question: it mentions one of its words, or is very close
     # in meaning. Every note sent has to be read first, which is slow on a computer without a graphics card.
-    words = [w.lower() for w in meaningful_words(query) if len(w) >= 3 or any(c.isdigit() for c in w)]
+    # A word that many notes have ("battery") isn't enough by itself, unless it's all there is to go on.
+    words = [w for w in dict.fromkeys(topic_words_in(query)) if len(w) >= 3 or any(c.isdigit() for c in w)]
+    common = common_words(words) if len(words) > 1 else set()
     close, sure = {}, cutoff(CHAT_SURE_SCORE, 0.65)
     if words and OLLAMA:
         try:
@@ -2286,10 +2311,13 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
         if close.get(path, 0) >= sure:
             return True
         try:
-            text = (title + "\n" + RELATED_RE.sub("", read_raw(VAULT / path))).lower()
+            text = RELATED_RE.sub("", read_raw(VAULT / path))
         except OSError:
             return False
-        return any(re.search(r"(?<![\w])" + re.escape(w), text) for w in words)
+        has = lambda w, t: re.search(r"(?<![\w])" + re.escape(w), t.lower())
+        shared = [w for w in words if has(w, title + "\n" + text)]
+        name = title or title_of(text, Path(path))
+        return len(shared) > 1 or any(w not in common or has(w, name) for w in shared)
 
     try:
         found = [h for h in search(query, 40, folder, max_level=level, min_score=cutoff(CHAT_MIN_SCORE, 0.5))
@@ -2481,6 +2509,8 @@ def chat_search_query(history: list[dict]) -> str:
     text = history[-1]["content"].replace(" /no_think", "").strip()
     if not re.search(r"[^\W\d_]{2}", text) or REPLY_RE.match(text):
         return ""
+    if not topic_words_in(text) and not WEB_ASK_RE.match(text) and not REFERS_RE.search(text) and not FOLLOW_RE.match(text):
+        return ""    # small talk ("is time flying by fast?")
     q = web_query(text)
     if REFERS_RE.search(q) and len(q.split()) <= 12:
         earlier = next((m["content"] for m in reversed(history[:-1]) if m["role"] == "user"
@@ -2726,8 +2756,8 @@ def keep_alive(events, every: float | None = None):
         stop.set()
 
 
-CHAT_JOB_WAIT = 300     # seconds an answer keeps going with nobody listening (a phone that lost its connection)
-CHAT_JOB_KEEP = 600     # seconds a finished answer can still be picked up
+CHAT_JOB_WAIT = 900     # seconds an answer keeps going with nobody listening (a phone that lost its connection)
+CHAT_JOB_KEEP = 3600    # seconds a finished answer can still be picked up
 _chat_jobs: dict[str, "ChatJob"] = {}
 _chat_jobs_lock = threading.Lock()
 
@@ -2778,12 +2808,13 @@ class ChatJob:
 
 
 def chat_job(jid: str, start: int, make) -> ChatJob | None:
-    """The answer with this id. A new one is started with make(); None if it's gone (Brain restarted)."""
+    """The answer with this id. A new one is started with make(); None if it's gone (Brain restarted)
+    or, without make (the app was closed and opened again), if there never was one."""
     with _chat_jobs_lock:
         for k in [k for k, j in _chat_jobs.items() if j.over and time.time() - j.seen > CHAT_JOB_KEEP]:
             del _chat_jobs[k]
         job = _chat_jobs.get(jid)
-        if not job and start == 0:
+        if not job and start == 0 and make:
             job = _chat_jobs[jid] = ChatJob(make())
         return job
 
@@ -7696,9 +7727,9 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             make = lambda: (team_stream(msgs, want, web, cid, pins, work) if team else
                             chat_stream(msgs, want, web, teach, more, cid, pins, work))
             if body.get("job"):      # the web app: this answer survives a lost connection
-                job = chat_job(str(body["job"])[:64], start, make)
+                job = chat_job(str(body["job"])[:64], start, None if body.get("resume") else make)
                 if not job:
-                    return self._send(410, {"error": "Brain restarted while it was answering. Ask again."})
+                    return self._send(410, {"error": "This answer is gone: Brain restarted, or it was too long ago. Try again."})
                 events = job.read(start)
             else:                    # other apps: hanging up stops the answer
                 events = keep_alive(make())
