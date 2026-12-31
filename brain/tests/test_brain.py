@@ -737,6 +737,123 @@ class TestBackups(VaultTest):
             shutil.rmtree(out, ignore_errors=True)
 
 
+class TestKeepingNotesSafe(VaultTest):
+    """Changed on two devices, backup test, wrong notes."""
+    COPY = "notes/plan.sync-conflict-20261230-101010-ABCDEFG.md"
+
+    def two(self, mine="# Plan\n\none\ntwo\n", theirs="# Plan\n\none\nthree\n"):
+        if mine is not None:
+            write(self.vault, "notes/plan.md", mine)
+        write(self.vault, self.COPY, theirs)
+        return self.brain.compare_conflict(self.COPY)
+
+    def settle(self, c, keep):
+        return self.brain.web_api("POST", "conflicts/settle", {}, {"path": self.COPY, "keep": keep, "note_hash": c["note_hash"], "copy_hash": c["copy_hash"]})
+
+    def test_compare_and_keep_one(self):
+        b, note = self.brain, self.vault / "notes/plan.md"
+        for keep, left, lost in (("note", "two", "three"), ("copy", "three", "two")):
+            c = self.two()
+            self.assertEqual([(x["note"], x["copy"]) for g in c["parts"] for x in g if not x["same"]], [(["two"], ["three"])])
+            row = b.web_api("GET", "conflicts", {}, {})["conflicts"][0]
+            self.assertEqual((row["note"], row["title"], row["same"], row["gone"]), ("notes/plan.md", "Plan", False, False))
+            self.assertEqual(self.settle(c, keep), {"path": "notes/plan.md", "left": 0})
+            self.assertIn(left, note.read_text())
+            self.assertFalse((self.vault / self.COPY).exists())
+            old = [b.version_info(v["id"])[1] for v in b.list_versions("notes/plan.md")]
+            self.assertIn(left, old[0])                              # the newest version is what the note says now
+            self.assertTrue(any(lost in t for t in old), keep)       # what wasn't kept can be restored
+        self.assertTrue(list((self.vault / ".trash").glob("*sync-conflict*")))
+
+    def test_keep_both_and_a_deleted_note(self):
+        b = self.brain
+        r = self.settle(self.two(theirs='---\ntitle: "Plan"\nprivate: true\n---\nthree\n'), "both")
+        self.assertEqual(r["path"], "notes/plan-2.md")
+        text = (self.vault / r["path"]).read_text()
+        self.assertIn('title: "Plan (second copy)"', text)
+        self.assertEqual(b.text_level(text), b.PRIVATE)                # still private
+        self.assertIn("two", (self.vault / "notes/plan.md").read_text())
+        (self.vault / "notes/plan.md").unlink()
+        c = self.two(mine=None)
+        self.assertTrue(c["gone"])
+        self.settle(c, "note")                                        # don't bring it back...
+        self.assertFalse((self.vault / "notes/plan.md").exists())
+        self.assertIn("notes/plan.md", [n["path"] for n in b.deleted_notes()])      # ...but it still can be
+        self.settle(self.two(mine=None), "copy")
+        self.assertIn("three", (self.vault / "notes/plan.md").read_text())
+
+    def test_nothing_is_settled_unseen(self):
+        b, c = self.brain, self.two()
+        write(self.vault, "notes/plan.md", "# Plan\n\nnewer\n")
+        with self.assertRaises(b.ApiError):
+            self.settle(c, "copy")
+        self.assertIn("newer", (self.vault / "notes/plan.md").read_text())
+        self.assertTrue((self.vault / self.COPY).exists())
+        for path in ("notes/plan.md", "../x.sync-conflict-20261230-101010-ABCDEFG.md", ""):     # only real conflict copies
+            with self.assertRaises(b.ApiError):
+                b.compare_conflict(path)
+
+    def backup(self, out):
+        """A backup made a minute after the notes."""
+        import datetime
+        real = self.brain.now
+        with unittest.mock.patch.object(self.brain, "now", lambda: real() + datetime.timedelta(minutes=1)):
+            return self.brain.do_backup(str(out))
+
+    def test_backup_is_tested(self):
+        b = self.brain
+        with self.assertRaises(b.ApiError):
+            b.web_api("POST", "backup/check", {}, {})
+        for i in range(30):
+            write(self.vault, f"notes/n{i}.md", f"# N{i}\n{os.urandom(400).hex()}")
+        b.write_today_note()                     # made by Brain: not counted as one of your notes
+        with tempfile.TemporaryDirectory() as out:
+            arc, status = self.backup(out), lambda: next((c for c in b.doctor() if c["name"] == "Backup test"), None)
+            self.assertIsNone(status())
+            b.auto_check_backup(lambda m: None)
+            self.assertEqual((status()["status"], b.backup_checked()["notes"], b.needs_a_look()), ("ok", 30, []))
+            (self.vault / "notes/n1.md").rename(self.vault / "notes/renamed.md")       # moved since: still in there
+            self.assertEqual(b.check_backup()["problem"], "")
+            good = arc.read_bytes()
+            for what, bad in {"cut": good[:len(good) // 2], "flipped": good[:3000] + bytes([good[3000] ^ 255]) + good[3001:],
+                              "no end": good[:-8], "empty": b""}.items():
+                arc.write_bytes(bad)
+                self.assertTrue(b.check_backup()["problem"], what)
+            self.assertEqual(status()["status"], "fail")
+            self.assertEqual(b.needs_a_look()[0]["href"], "#status")
+            arc.unlink()
+            self.assertIn("gone", b.check_backup()["problem"])
+            with tempfile.TemporaryDirectory() as two:      # notes left out
+                import tarfile
+                part = Path(two) / self.backup(two).name
+                with tarfile.open(part, "w:gz") as tar:
+                    tar.add(self.vault / "notes/n2.md", arcname="brain/notes/n2.md")
+                self.assertIn("29 notes are missing", b.check_backup()["problem"])
+
+    def test_wrong_notes_are_left_out(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA="")
+        write(self.vault, "notes/car.md", "# Car\nThe battery was changed in May. Phone the garage to charge it.")
+        write(self.vault, "notes/phone.md", "# Phone\nBattery health 91%. Charge to 80%.")
+        ask = lambda text, **k: {x["path"] for x in b.context_facts([{"role": "user", "content": text}], 14000, **k)[1]}
+        q = "how should I charge my phone battery?"
+        self.assertEqual(ask(q), {"notes/car.md", "notes/phone.md"})
+        api = lambda method, body=None, **query: b.web_api(method, "chat/wrong", {k: [v] for k, v in query.items()}, body or {})["wrong"]
+        marked = api("POST", {"messages": [{"role": "user", "content": q}], "paths": ["notes/car.md"]})
+        self.assertEqual([n["title"] for n in marked[0]["notes"]], ["Car"])
+        self.assertEqual(ask(q), {"notes/phone.md"})
+        self.assertEqual(ask("charging phone batteries, how do I charge the phone?"), {"notes/phone.md"})       # much like it
+        self.assertIn("notes/car.md", ask("when was the car battery changed?"))         # something else
+        self.assertIn("notes/car.md", ask("charge my car phone battery"))               # names the note
+        self.assertIn("notes/car.md", ask(q, marks=False))
+        self.assertEqual(b.recheck_wrong(), [(q, ["notes/car.md"])])
+        api("POST", {"messages": [{"role": "user", "content": q}], "paths": ["notes/phone.md"]})
+        self.assertEqual((len(api("GET")), ask(q)), (1, set()))                         # the same question: one mark
+        self.assertEqual(api("DELETE", id=marked[0]["id"]), [])
+        self.assertEqual(ask(q), {"notes/car.md", "notes/phone.md"})
+        with self.assertRaises(b.ApiError):
+            api("POST", {"messages": [{"role": "user", "content": q}], "paths": []})
+
+
 class TestShareVoiceMemoriesDigest(VaultTest):
     env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_NAS_MODEL": "fake-model", "BRAIN_STT_URL": AI_URL + "/v1"}
 
