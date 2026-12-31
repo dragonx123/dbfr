@@ -4421,15 +4421,24 @@ function showImport() {
 
 /* ------------------------------------------------------------------ chat */
 const CHAT = { work: store.get("brain.chatWork") === "1", pics: [], pins: JSON.parse(store.get("brain.chatPins") || "[]"), messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
-  id: store.get("brain.chatId") || null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1", team: store.get("brain.team") === "1" };
-const setChatId = id => { CHAT.id = id; store.set("brain.chatId", id || ""); };
+  id: store.get("brain.chatId") || null, ver: +store.get("brain.chatVer") || 0, saving: null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1", team: store.get("brain.team") === "1" };
+// `ver`: when the NAS last saved it, as far as this device knows. If another device saved it since, the NAS keeps what both added.
+const setChatId = (id, ver = 0) => { CHAT.id = id; CHAT.ver = ver; store.set("brain.chatId", id || ""); store.set("brain.chatVer", ver || ""); };
+const newChatId = () => new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-") + "-" + [...crypto.getRandomValues(new Uint8Array(3))].map(x => x.toString(16).padStart(2, "0")).join("");
+const fromNas = msgs => msgs.map(({ pics, ...m }) => pics ? { ...m, picCount: pics } : m);
 // Every chat is kept on the NAS (🕘 Chats), so you can reopen it on any device or delete it for good.
-async function storeChat() {
+function storeChat(job) { const before = CHAT.saving; return CHAT.saving = (async () => { await before; await saveChatNas(job); })(); }   // one at a time
+async function saveChatNas(job) {
   const msgs = CHAT.messages.filter(m => (m.content || "").trim() || m.images?.length || m.picCount)
     .map(m => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content || "").answer : m.content,
                  pics: m.images?.length || m.picCount || 0, via: m.via, sources: m.sources, error: m.error, cut: m.cut, speed: m.speed, team: m.team?.map(({ open, ...a }) => a) }));
   if (!msgs.some(m => m.role === "user")) return;
-  try { const r = await api("PUT", "chats", { id: CHAT.id, messages: msgs, backend: CHAT.backend, pins: CHAT.pins.map(p => p.path), work: CHAT.work }); setChatId(r.id); } catch { }
+  const id = CHAT.id;
+  try { const r = await api("PUT", "chats", { id, base: CHAT.ver, job, messages: msgs, backend: CHAT.backend, pins: CHAT.pins.map(p => p.path), work: CHAT.work });
+    if (CHAT.id !== id) return;       // another chat was opened meanwhile
+    setChatId(r.id, r.updated);
+    if (r.messages && !CHAT.busy) { CHAT.messages = fromNas(r.messages); saveChatLocal(); renderMsgs(); toast("Added what you wrote in this chat on another device"); }
+  } catch { }
 }
 async function showChats() {
   let chats = [];
@@ -4459,10 +4468,10 @@ async function showChats() {
       try {
         const c = await api("GET", "chats/one?" + q({ id: b.dataset.id }));
         if (CHAT.busy) CHAT.abort?.abort();
-        stopEditing(); CHAT.messages = c.messages.map(({ pics, ...m }) => pics ? { ...m, picCount: pics } : m);
+        stopEditing(); CHAT.messages = fromNas(c.messages);
         setPins((c.pins || []).map(path => ({ path, title: titleOf(path) })));
         setWork(c.work);
-        setChatId(c.id); saveChatLocal(); closeModal();
+        setChatId(c.id, c.updated); saveChatLocal(); closeModal();
         if (S.view !== "chat") go("#chat"); else { renderMsgs(); renderChatTop(); }
       } catch (e) { if (e.message !== "auth") toast(e.message); }
     });
@@ -4951,18 +4960,20 @@ async function askAI(more, back) {
   // Brain keeps writing if this connection drops. Every event has a number, so we can ask for the rest.
   const job = back?.job || [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, "0")).join("");
   let got = 0, over = false, tries = 0, lostAt = 0;
+  if (!CHAT.id) setChatId(newChatId());      // so the NAS can keep the answer, even if this phone never comes back for it
   if (!more && !back) { saveChatLocal(CHAT.messages.slice(0, -1)); store.set("brain.chatJob", JSON.stringify({ job, at: ai.began })); }
   let pending = false;
   let whole = false;        // does the message itself change, or only what the team is doing?
   const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; if (whole || !ai.team || !paintTeam(ai)) renderMsgs(); whole = false; }); } };
   const member = ev => { ai.team ||= []; let a = ai.team.find(a => a.id === (ev.agent || ev.id)); if (!a) ai.team.push(a = { id: ev.id, name: ev.name, job: ev.job, state: "waiting", text: "" }); return a; };
   try {
+    await CHAT.saving;
     const headers = { "Content-Type": "application/json" };
     if (S.token) headers.Authorization = "Bearer " + S.token;
     // only the newest message carries its pictures; older turns are text
     const sent = more ? CHAT.messages.slice() : CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const ask = JSON.stringify(back ? { job, from: 0, resume: true } : { job, messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, team: CHAT.team && !more, id: CHAT.id || "", continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work });
+    const ask = JSON.stringify(back ? { job, from: 0, resume: true } : { job, messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, team: CHAT.team && !more, id: CHAT.id || "", base: CHAT.ver, continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work });
     while (!over) {
     const link = new AbortController(), cut = () => link.abort(); let quiet;
     const alive = () => { clearTimeout(quiet); quiet = setTimeout(cut, 30000); };    // Brain says something every 10 s, so this link is dead
@@ -5042,17 +5053,25 @@ async function askAI(more, back) {
     for (const a of ai.team || []) if (a.state === "working" || a.state === "waiting") Object.assign(a, { state: "failed", note: "Stopped" });
     if (!ai.content && !ai.error) ai.error = "No answer came back.";
     saveChatLocal(); updateSendBtn(); renderMsgs(); refreshChatStatus();  // shows Wake PC if it fell back
-    storeChat();
+    if (CHAT.messages.includes(ai)) storeChat(job);      // not if another chat was opened meanwhile
     if (S.view !== "chat" && !stop.signal.aborted) toast(ai.error ? "Brain Chat couldn't answer" : "💬 Your answer is ready in Chat");
   }
 }
 
 // The app was closed (or Android dropped the page) while an answer was being written: Brain kept going, so read it now.
-function pickUpAnswer() {
+async function pickUpAnswer() {
   let back; try { back = JSON.parse(store.get("brain.chatJob") || "null"); } catch { }
   if (!back?.job || CHAT.busy) return;
   store.set("brain.chatJob", "");
-  if (CHAT.messages.at(-1)?.role !== "user" || Date.now() - back.at > 3600e3) return;
+  if (CHAT.messages.at(-1)?.role !== "user") return;
+  const id = CHAT.id, c = id && await api("GET", "chats/one?" + q({ id })).catch(() => null);
+  if (CHAT.busy || CHAT.id !== id) return;
+  if (c && c.job === back.job) {      // finished: the NAS kept it with the chat
+    CHAT.messages = fromNas(c.messages); setChatId(id, c.updated); saveChatLocal();
+    if (S.view === "chat") { renderMsgs(); renderChatTop(); } else toast("💬 Your answer is ready in Chat");
+    return;
+  }
+  if (Date.now() - back.at > 3600e3) return;
   store.set("brain.chatJob", JSON.stringify(back)); askAI(null, back);
 }
 
