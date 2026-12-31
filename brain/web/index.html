@@ -4836,7 +4836,7 @@ function showChat() {
   const grow = () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, innerHeight * 0.4) + "px"; };
   inp.oninput = grow;
   inp.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(hover: hover)").matches) { e.preventDefault(); sendChat(); } };
-  $("#composer").onsubmit = e => { e.preventDefault(); CHAT.busy ? CHAT.abort?.abort() : sendChat(); };
+  $("#composer").onsubmit = e => { e.preventDefault(); if (!CHAT.busy) sendChat(); else if (Date.now() - CHAT.sentAt > 800) CHAT.abort?.abort(); };   // a double tap on Send isn't Stop
   renderChatTop(); renderMsgs(); refreshChatStatus(); updateSendBtn();
   if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); if (CHAT.sendNow) setTimeout(() => { if (inp.isConnected && !CHAT.busy) sendChat(); }, 0); }
   CHAT.sendNow = false;
@@ -4944,7 +4944,7 @@ async function askAI(more) {
   if (more) {   // the last word may be half a word: drop it, the AI writes it again
     more.content = more.content.replace(/(\s)\S{1,40}$/, "$1"); more.cut = false; more.error = ""; lead = true;
   } else { ai = { role: "assistant", content: "", think: "", tools: [], did: [], sources: [] }; CHAT.messages.push(ai); }
-  ai.began = Date.now(); ai.lost = false;
+  ai.began = CHAT.sentAt = Date.now(); ai.lost = false;
   CHAT.busy = true; updateSendBtn(); renderMsgs();
   const stop = CHAT.abort = new AbortController();
   // Brain keeps writing if this connection drops. Every event has a number, so we can ask for the rest.
@@ -5040,6 +5040,7 @@ async function askAI(more) {
     if (!ai.content && !ai.error) ai.error = "No answer came back.";
     saveChatLocal(); updateSendBtn(); renderMsgs(); refreshChatStatus();  // shows Wake PC if it fell back
     storeChat();
+    if (S.view !== "chat" && !stop.signal.aborted) toast(ai.error ? "Brain Chat couldn't answer" : "💬 Your answer is ready in Chat");
   }
 }
 
@@ -5079,7 +5080,6 @@ async function route() {
 }
 let lastHash = location.hash;
 window.addEventListener("hashchange", e => {
-  if (CHAT.busy && !location.hash.startsWith("#chat")) CHAT.abort?.abort();
   if (S.dirty && !confirm("You have unsaved changes. Leave anyway?")) { history.replaceState(null, "", e.oldURL); return; }
   S.dirty = false; lastHash = location.hash; route();
 });

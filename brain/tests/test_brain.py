@@ -1531,6 +1531,36 @@ class TestTasks(VaultTest):
 # ------------------------------------------------------------------ HTTP server: auth, MCP, chat
 
 
+class TestWhatChatLooksUp(VaultTest):
+    def test_small_talk_brings_no_notes_and_no_web_search(self):
+        b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
+        write(self.vault, "notes/settings.md", "# Brain - settings and updates\nUpdates install fast. Fly through the list at night.")
+        ask = lambda text: list(b.chat_stream([{"role": "user", "content": text}], "auto", web=True))
+        for text in ("Is time flying by fast?", "hello, good morning!", "tell me something funny", "I feel bored tonight"):
+            SEARCH_LOG.clear()
+            events = ask(text)
+            self.assertEqual([e for e in events if e["type"] == "sources"], [], text)
+            self.assertEqual([e for e in events if e.get("name") == "web_search" and e["args"]["query"] == text], [], text)
+            self.assertNotIn(text, SEARCH_LOG)
+        for text in ("what is AI?", "how fast is a cheetah?", "look up something funny"):      # these are real questions
+            SEARCH_LOG.clear()
+            ask(text)
+            self.assertTrue(SEARCH_LOG, text)
+
+    def test_one_everyday_word_doesnt_make_a_note_relevant(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA="")
+        for i in range(12):
+            write(self.vault, f"notes/n{i}.md", f"# Gadget {i}\nThe battery of this one is okay.")
+        write(self.vault, "notes/drone.md", "# Kitchen shelf\nThe drone has a spare battery.")
+        write(self.vault, "notes/battery.md", "# Battery care\nKeep it cool.")
+        found = lambda text: {s["path"] for s in b.build_context([{"role": "user", "content": text}], 20000)[1]}
+        got = found("which battery fits the drone?")
+        self.assertIn("notes/drone.md", got)                    # has the word that matters
+        self.assertIn("notes/battery.md", got)                  # it's in the title
+        self.assertFalse({p for p in got if p.startswith("notes/n")})   # only a word that half the notes have
+        self.assertTrue(found("battery"))                       # the only word: then it counts
+
+
 class TestServer(VaultTest):
     env = {"BRAIN_TOKEN": "owner-token", "BRAIN_LOCAL_AI_TOKEN": "local-token", "BRAIN_AGENT_TOKEN": "agent-token",
            "BRAIN_BRIEFING_TIME": "off",   # the worker would write the ☀️ brief by itself in the morning
