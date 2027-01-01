@@ -331,7 +331,8 @@ drag $(($1 + $3 / 2)) $(($2 + $4 / 2)) $((W / 2)) $((H / 2)); sleep 2; shot croo
 screen | grep -q "Straighten the phone" || fail "it doesn't say that the phone is crooked"
 sleep 2; [ "$(saved)" = $K ] || fail "it took a crooked photo"
 # Looking down on a table there's no level, however it's held.
-tap "Shoot by itself"; hold 0.95:6.2:7.5; shot down; alive down; screen > down.xml; grep -q "How it works\|Another idea" down.xml || fail "can't read the screen"
+tap "Shoot by itself"; hold 0.95:6.2:7.5; for i in $(seq 8); do sees "You shoot" || break; sleep 1; done; shot down; alive down; screen > down.xml; grep -q "How it works\|Another idea" down.xml || fail "can't read the screen"
+grep -q "You shoot" down.xml && fail "the note stays"
 grep -q "Straighten the phone" down.xml && fail "it wants the phone straight while it looks down"
 hold 0.95:9.7:0.8; tap "Shoot by itself"; sleep 2; [ "$(saved)" = $K ] || fail "it took a crooked photo after all"
 # The line goes around in a second, so the phone itself takes the pictures of it, and doesn't spend time on making them small.
