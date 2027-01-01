@@ -57,8 +57,26 @@ class PlumbTest {
         assertFalse(plumb.crooked)
         hold(8f, back = -80f)
         assertFalse(plumb.crooked)
-        hold(8f, back = 45f)
+    }
+
+    @Test fun `looking down on a desk it's the things on it that should be straight, not the phone`() {
+        for (down in listOf(-38f, -50f, -65f, 38f)) {
+            hold(8f, back = down)
+            assertFalse("$down", plumb.crooked)
+            assertEquals(0f, plumb.lean, 0f)
+        }
+        // A bit down, and there's still a horizon.
+        hold(8f, back = -25f)
         assertTrue(plumb.crooked)
+    }
+
+    @Test fun `the lines don't come and go at the edge of that`() {
+        hold(8f, back = -25f)
+        hold(8f, back = -32f)
+        assertTrue(plumb.crooked)
+        hold(8f, back = -40f)
+        hold(8f, back = -32f)
+        assertFalse(plumb.crooked)
     }
 
     @Test fun `a hand that shakes doesn't make it crooked`() {

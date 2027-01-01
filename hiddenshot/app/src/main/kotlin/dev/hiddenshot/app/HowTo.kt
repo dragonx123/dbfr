@@ -47,6 +47,8 @@ class HowTo(context: Context, private val onCover: (Boolean) -> Unit, private va
         more(page, R.drawable.ic_flip, "Front camera", "For photos with you in them. Also at the top.")
         more(page, R.drawable.ic_looks, "Films and recipes", "Change the look of the whole picture. The slider says how strong.")
         more(page, R.drawable.ic_photos, "Photos", "Open one you already have: it finds the shots in it, and you can edit it. The original stays as it is.")
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        page.addView(words("Hidden Shot $version", 13f, Color.LTGRAY).apply { gravity = Gravity.CENTER; setPadding(0, dp(28), 0, 0) })
         scroll.addView(page)
         addView(scroll, LayoutParams(-1, 0, 1f))
         addView(words("Got it", 16f, Colours.INK, true).apply {

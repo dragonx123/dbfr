@@ -50,8 +50,8 @@ Needs Android 10 or newer.
 | The button with sliders | Only on an opened photo: the editing tools |
 
 - **The dot and the ring**: the dot is the middle of the shot. Once it's in the ring, the ring closes with a light buzz: shoot.
-- **The level**: two lines beside the ring when the phone is a little crooked. Bring them together. Far off, or pointing down at a table, it
-  stays out of your way.
+- **The level**: two lines beside the ring when the phone is a little crooked. Bring them together. Far off, or pointing
+  well down at a table, it stays out of your way: there it's the things on the table that should look straight.
 - **Tap inside the frame** to zoom in on it. It gets closer until the frame fills the screen, and keeps going while you turn towards a
   frame at the side. Tap it again to go back. In an opened photo it works the same, and only changes what you see.
 - **Tap the picture** where it should be sharp and well lit. For a few seconds the slider under the picture makes it lighter or darker.

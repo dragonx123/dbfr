@@ -23,6 +23,7 @@ class Plumb {
     private var y = 0f
     private var z = 0f
     private var last = 0L
+    private var steep = false
 
     /** What the phone feels along its short side, its long side, and out of its screen, at [time] in nanoseconds. */
     fun feel(x: Float, y: Float, z: Float, time: Long) {
@@ -33,8 +34,11 @@ class Plumb {
         this.y += (y - this.y) * k
         this.z += (z - this.z) * k
         val across = hypot(this.x, this.y)
-        // Pointing nearly straight up or down there's no level.
-        if (across < 0.35f * sqrt(across * across + this.z * this.z)) return none()
+        // Pointing well down or up, the horizon is out of the picture. Then it's the things on the table that should look
+        // straight, and where down is says nothing about those.
+        val all = sqrt(across * across + this.z * this.z)
+        steep = across < (if (steep) LEVEL else STEEP) * all
+        if (steep) return none()
         val turned = Math.toDegrees(atan2(-this.x, this.y).toDouble()).toFloat()
         val side = (turned / 90).roundToInt()
         lean = turned - 90 * side
@@ -48,5 +52,10 @@ class Plumb {
         crooked = false
     }
 
-    private companion object { const val MEANT = 20f }
+    private companion object {
+        const val MEANT = 20f
+        /** More than 35 degrees down or up, and less than 30 again. */
+        const val STEEP = 0.819f
+        const val LEVEL = 0.866f
+    }
 }

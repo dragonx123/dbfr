@@ -171,7 +171,8 @@ adb shell am start -W -n $app/.MainActivity
 sleep 8
 # The first time it explains itself.
 sees "How it works" || fail "no instructions the first time"
-shot how; adb shell input swipe 540 1700 540 500 400; sleep 1; shot how-more
+shot how; for i in 1 2 3; do adb shell input swipe 540 1700 540 500 300; sleep 1; done; shot how-more
+sees "Hidden Shot $(adb shell dumpsys package $app | sed -n 's/.*versionName=//p' | head -1 | tr -d '\r')" || fail "the instructions don't say which version this is"
 tap "Got it"; sleep 2; sees "Got it" && fail "the instructions stay"
 shot open; alive open
 sees "Find a shot" || fail "no Find a shot button"
@@ -329,6 +330,10 @@ if [ $# != 4 ]; then shot by-itself; set -- $(corners); fi
 drag $(($1 + $3 / 2)) $(($2 + $4 / 2)) $((W / 2)) $((H / 2)); sleep 2; shot crooked; alive crooked
 screen | grep -q "Straighten the phone" || fail "it doesn't say that the phone is crooked"
 sleep 2; [ "$(saved)" = $K ] || fail "it took a crooked photo"
+# Looking down on a table there's no level, however it's held.
+tap "Shoot by itself"; hold 0.95:6.2:7.5; shot down; alive down; screen > down.xml; grep -q "How it works\|Another idea" down.xml || fail "can't read the screen"
+grep -q "Straighten the phone" down.xml && fail "it wants the phone straight while it looks down"
+hold 0.95:9.7:0.8; tap "Shoot by itself"; sleep 2; [ "$(saved)" = $K ] || fail "it took a crooked photo after all"
 # The line goes around in a second, so the phone itself takes the pictures of it, and doesn't spend time on making them small.
 # The one with the most white around the ring counts.
 adb shell 'date +%s.%N; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do screencap /data/local/tmp/still$i; done; date +%s.%N' & sleep 0.5
