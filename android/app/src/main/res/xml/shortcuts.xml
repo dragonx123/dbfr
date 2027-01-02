@@ -3,6 +3,18 @@
     <shortcut
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"
+        android:shortcutId="clean_up"
+        android:shortcutShortLabel="@string/clean_up">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="dev.brain.app.MainActivity"
+            android:targetPackage="dev.brain.app">
+            <extra android:name="page" android:value="#cleanup" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
         android:shortcutId="change_address"
         android:shortcutShortLabel="@string/change_address">
         <intent

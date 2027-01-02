@@ -57,7 +57,8 @@ class SetupActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         val hint = TextView(this).apply {
-            text = "On a device that's logged in, open Status, then Add a device, and scan the code. Or type the address you open your brain at, e.g. https://yourname.ts.net:8443"
+            text = "Type the address you open your brain at, e.g. https://yourname.ts.net:8443 or your NAS's number at home. If you turned on No login at home or on Tailscale, that's all you need there.\n\n" +
+                "Otherwise scan a code: on a device that's logged in, open Status, then Add a device."
             setTextColor(Color.LTGRAY)
             setPadding(0, pad / 3, 0, pad / 2)
         }

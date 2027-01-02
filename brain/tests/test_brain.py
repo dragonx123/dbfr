@@ -2035,6 +2035,7 @@ class TestServer(VaultTest):
         self.assertEqual(home(), 200)
         self.assertEqual(self.call("/api/notes")[0], 401)                        # the page has to ask for it
         self.assertEqual(json.loads(self.call("/api/login/home")[1]), {"home": True})
+        self.assertEqual(home("/api/alerts/events?wait=0&chats=1"), 200)         # the Android app's notifications
         for path in ("/mcp", "/api/login/code"):                                 # AI apps, and codes that work everywhere
             self.assertIn(home(path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), (401, 403), path)
         for _ in range(12):

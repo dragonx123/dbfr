@@ -9,9 +9,11 @@ Your brain's web app as an Android app, plus **Share to Brain**:
 1. On the phone, open this repo's **Releases** page and the **Brain for Android** release, then tap **Brain.apk**.
 2. Open the downloaded file. If Android asks, allow your browser to **install unknown apps**.
 3. On a device that's already logged in, open **Status → Add a device**.
-4. Open **Brain** on the phone, tap **Scan a code** and scan it. That sets the address and logs you in. (Or type the address, e.g. `https://yourname.ts.net:8443`, and your token.)
+4. Open **Brain** on the phone, tap **Scan a code** and scan it. That sets the address and logs you in. (Or type the address, e.g. `https://yourname.ts.net:8443`, and your token. With **No login at home or on Tailscale** turned on in Status, the address is enough there.)
 
 **Updating:** download the new `Brain.apk` and open it. It installs over the old one, and your login stays.
+
+**Clean up old notes:** long-press the Brain icon → **Clean up notes**.
 
 **Change the address:** long-press the Brain icon → **Change brain address**.
 

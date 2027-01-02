@@ -15,6 +15,19 @@ class AddressTest {
 
     @Test fun keepsHttp() = assertEquals("http://192.0.2.1:8080/", Address.normalize("http://192.0.2.1:8080"))
 
+    @Test fun homeAndTailscaleNumbersUseHttp() {
+        assertEquals("http://192.168.0.10:8765/", Address.normalize("192.168.0.10:8765"))
+        assertEquals("http://192.168.0.10:8765/", Address.normalize(" 192.168.0.10/ "))
+        assertEquals("http://100.101.102.103:8765/", Address.normalize("100.101.102.103"))
+        assertEquals("http://10.1.2.3:9000/", Address.normalize("10.1.2.3:9000/#chat"))
+        assertEquals("http://172.20.0.4:8765/", Address.normalize("172.20.0.4"))
+        assertEquals("https://192.168.0.10/", Address.normalize("https://192.168.0.10"))     // said so: kept
+        assertEquals("https://203.0.113.9/", Address.normalize("203.0.113.9"))
+        assertEquals("https://100.1.2.3/", Address.normalize("100.1.2.3"))
+        assertEquals("https://172.32.0.1/", Address.normalize("172.32.0.1"))
+        assertEquals("https://10.1.2.3.example.net/", Address.normalize("10.1.2.3.example.net"))
+    }
+
     @Test fun rejectsBadInput() {
         assertNull(Address.normalize("ftp://a.b"))
         assertNull(Address.normalize(""))
