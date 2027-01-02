@@ -668,8 +668,9 @@ div.today .hero h1 { font-size: clamp(38px, 5vw, 60px); line-height: 1; letter-s
 .ask button:hover { transform: translateX(2px); }
 .hero-foot { position: absolute; right: 0; bottom: 6px; display: flex; align-items: center; gap: 10px; }
 .hero-form { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 11px; min-height: 40px; border: 1px solid var(--border); border-radius: 20px; background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; transition: border-color .2s, transform .16s var(--out); }
-.hero-form:hover { border-color: var(--accent); } .hero-form:active { transform: scale(.95); } .hero-form svg, .forms svg { width: 19px; height: 19px; flex: none; color: var(--accent); }
-.forms { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px; margin-bottom: 8px; } .forms .btn { display: flex; align-items: center; gap: 9px; justify-content: flex-start; min-height: 44px; } .forms .active svg { color: inherit; }
+.hero-form:hover { border-color: var(--accent); } .hero-form:active { transform: scale(.95); } .hero-form svg { width: 19px; height: 19px; flex: none; color: var(--accent); }
+.forms { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; } .forms .btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; min-width: 0; font-size: 14px; }
+.forms .btn:first-child { grid-column: 1 / -1; } .forms canvas { width: 100%; height: 64px; display: block; pointer-events: none; }
 .hero-map { color: var(--muted); font-size: 14px; text-decoration: none; padding: 8px 4px; }
 .hero-map:hover { color: var(--accent); }
 .brain-tip { position: absolute; z-index: 2; pointer-events: none; transform: translate(-50%, calc(-100% - 14px)); max-width: 230px; padding: 6px 12px; border-radius: 14px; background: var(--text); color: var(--bg); font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .15s; }
@@ -726,7 +727,7 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 /* opens and closes softly (browsers without this just show and hide it) */
 .modal-bg { background: rgba(0,0,0,.6); opacity: 0; pointer-events: none; transition: opacity .18s, display .18s allow-discrete; } .modal-bg.open { opacity: 1; pointer-events: auto; }
 @starting-style { .modal-bg.open { opacity: 0; } }
-.modal { border-radius: 20px; padding: 24px; transition: transform .18s ease-in; will-change: transform; } .modal-bg.open .modal { animation: pop .26s var(--out); } .modal-bg:not(.open) .modal { transform: translateY(12px); } .modal h3 { font-size: 22px; }
+.modal { border-radius: 20px; padding: 24px; max-height: calc(90dvh - 16px); overflow-y: auto; transition: transform .18s ease-in; will-change: transform; } .modal-bg.open .modal { animation: pop .26s var(--out); } .modal-bg:not(.open) .modal { transform: translateY(12px); } .modal h3 { font-size: 22px; }
 .field { padding: 12px 14px; border-radius: 14px; border-color: transparent; }
 .toast { border-radius: 14px; padding: 11px 18px; font-size: 15px; transform: translate(-50%, 14px); transition: opacity .25s, transform .45s var(--spring); } .toast.show { transform: translate(-50%, 0); }
 @media (max-width: 600px) {
@@ -1861,9 +1862,75 @@ const FORMS = {
   cube: { name: "Hypercube", make: cubePoints, turn: t => t * .09 + .5, tilt: .32, roll: 0, spin: [[0, 1, 0], .05], place: round(.92), svg: '<path d="M3 7l13-3 5 4v11l-13 2-5-4zM3 7l5 4 13-3M8 11v10M9.500 9l5-1 2.500 2v4.500l-5 1-2.500-2z"/>' },
   brain: { name: "Brain", make: brainPoints, turn: t => .3 + Math.sin(t * .16) * .55, tilt: .16, roll: 0, place: (f, rnd) => { const u = noteDir(f, rnd); return { p: cortex(...u).slice(0, 3).map(x => x * 1.025), n: u }; }, svg: '<path d="M12 4a3 3 0 0 0-5 1 3.500 3.500 0 0 0-3 5 3.500 3.500 0 0 0 1 6 3.500 3.500 0 0 0 7 1zM12 4a3 3 0 0 1 5 1 3.500 3.500 0 0 1 3 5 3.500 3.500 0 0 1-1 6 3.500 3.500 0 0 1-7 1z"/>' },
 };
+/* Like a hologram, a form now and then comes apart in pieces, floats, and builds itself again behind a rising line of light.
+   x: seconds since that began → [how far it has come apart, how far it is back]. The shader has the same sums as inPieces. */
+const PART = { out: 1.5, hold: 2.9, back: 2.5, every: 15 };
+const partNow = x => x < 0 || x > PART.hold + PART.back ? [0, 0] : [Math.min(1, x / PART.out), Math.max(0, (x - PART.hold) / PART.back)];
+const partZoom = ([o, b]) => 1 - .3 * smooth(0, 1, o) * (1 - smooth(.1, 1, b));
+const partLine = ([o, b]) => b > 0 && b < 1 ? -1.25 + 2.5 * b : o > 0 && o < 1 ? 1.25 - 2.5 * o : -9;
+const inPieces = (p, [o, b]) => {
+  if (!o) return p; const c = p.map(x => Math.floor(x * 2 + .5) / 2), q = Math.sin(c[0] * 12.9 + c[1] * 78.2 + c[2] * 37.7) * 43.7, h = q - Math.floor(q);
+  const k = smooth(0, 1, o * 1.5 - h * .5) * (1 - smooth(0, 1, b * 1.6 - Math.min(1, Math.max(0, c[1] * .5 + .5)) * .45 - h * .15)), a = k * (h - .5) * 3, co = Math.cos(a), si = Math.sin(a), x = p[0] - c[0], z = p[2] - c[2];
+  return [c[0] + x * co + z * si + (c[0] + (h - .5) * .5) * .45 * k, p[1] + (c[1] - (h - .5) * .4) * .45 * k, c[2] - x * si + z * co + (c[2] + (h - .5) * .6) * .45 * k];
+};
 const formIcon = f => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FORMS[f].svg}</svg>`;
 const formPick = () => { const f = store.get("brain.form"); return FORMS[f] ? f : null; };      // null: a different one every time
 const nextForm = f => { const all = Object.keys(FORMS); return all[(all.indexOf(f) + 1) % all.length]; };
+/* The small live ones in 🎨 Appearance: the same points as the big form, far fewer, drawn flat (a phone only allows a few WebGL
+   canvases). "mix" keeps turning into the next form. Stops by itself when the window closes. */
+const MINI = 800, miniPoints = {};
+function miniForms(box) {
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, root = document.documentElement, ids = Object.keys(FORMS), steps = 12;
+  const bg = cssRGB("--bg", root), dark = bg[0] + bg[1] + bg[2] < 1.2, A = cssRGB("--accent", root), B = cssRGB("--f-memory", root), ink = dark ? [1, 1, 1] : [.13, .1, .25];
+  const shades = Array.from({ length: steps * 2 + 1 }, (_, i) => { const t = i / steps, a = A.map((x, j) => x + (B[j] - x) * Math.min(1, t)); return `rgb(${a.map((x, j) => Math.round(255 * (x + (ink[j] - x) * Math.max(0, t - 1))))})`; });
+  const points = id => miniPoints[id] ||= [...FORMS[id].make(MINI)].slice(0, MINI);
+  const turned = (x, y, z, k, a) => { const c = Math.cos(a), s = Math.sin(a), d = (k[0] * x + k[1] * y + k[2] * z) * (1 - c); return [x * c + (k[1] * z - k[2] * y) * s + k[0] * d, y * c + (k[2] * x - k[0] * z) * s + k[1] * d, z * c + (k[0] * y - k[1] * x) * s + k[2] * d]; };
+  // where every point of a form is right now: [x, y, z, how bright] (the same sums as the big one's shader)
+  const live = (id, t, part) => {
+    const f = FORMS[id], M = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(v => turned(...turned(...turned(...v, [0, 1, 0], f.turn(t)), [1, 0, 0], f.tilt), [0, 0, 1], f.roll));
+    const on = (x, y, z) => [0, 1, 2].map(i => M[0][i] * x + M[1][i] * y + M[2][i] * z), r = t * .32, s = t * .21, cr = Math.cos(r), sr = Math.sin(r), cs = Math.cos(s), ss = Math.sin(s);
+    return points(id).map(([x, y, z, a, b, c, light, g]) => {
+      let w; if (part[0] && !(g > 15 && g < 25)) [x, y, z] = inPieces([x, y, z], part);
+      if (!g) { w = on(x, y, z); if (a || b || c) { const d = on(a, b, c); light *= .04 + smooth(-.3, .4, d[2]) * (.3 + .7 * Math.max(0, d[1] * .62 + d[2] * .7 - d[0] * .36)); } else light *= .5; }
+      else {
+        if (g < 10) w = on(...turned(x, y, z, [a, b, c], t * g));
+        else if (g < 25) w = [x, y, z];
+        else if (g < 35) { const q = x * cr - a * sr, e = x * sr + a * cr, p = y * cs - z * ss, o = y * ss + z * cs, k = 1.75 / (2.15 - e); w = on(q * k, p * k, o * k); light *= .55 + .45 * smooth(-.7, .7, e); }
+        else { const u = (t * .11 + a) % 1; w = on(x, y + (b - y) * u, z); light *= Math.sin(u * Math.PI); }
+        light *= .25 + .55 * smooth(-1, .7, w[2]);
+      }
+      if (f.hole && w[2] < 0 && Math.hypot(w[0], w[1]) < f.hole) light = 0;
+      return [w[0], w[1], w[2], light];
+    });
+  };
+  const all = [...box.querySelectorAll("[data-form]")].map(b => ({ id: b.dataset.form, c: b.querySelector("canvas") }));
+  const draw = now => {
+    const t = calm ? 3 : now / 1000, dpr = Math.min(devicePixelRatio || 1, 2);
+    for (const [n, { id, c }] of all.entries()) {
+      const w = c.clientWidth, h = c.clientHeight, g = c.getContext("2d"); if (!w || !h || !g) continue;
+      if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      let a = id, to = id, m = 0; const part = calm || id === "mix" ? [0, 0] : partNow((t + n * 2.6) % 9 - 3), zoom = partZoom(part), line = partLine(part);
+      if (id === "mix") { const at = t / 2.6, i = Math.floor(at); a = ids[i % ids.length]; to = ids[(i + 1) % ids.length]; m = calm ? 0 : smooth(.5, 1, at - i); }
+      const P = live(a, t, part), Q = m ? live(to, t, part) : P, pa = points(a), pb = points(to), s = Math.min(w / 2.5, h / 2.05) * dpr * zoom, mid = Math.sin(m * Math.PI), size = 1.15 * dpr;
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.globalCompositeOperation = dark ? "lighter" : "source-over";
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], q = Q[i] || p, light = (p[3] + (q[3] - p[3]) * m) * 1.25 * (1 + 2 * Math.exp(-(((p[1] - line) * 9) ** 2))); if (light < .04) continue;
+        let x = p[0] + (q[0] - p[0]) * m, y = p[1] + (q[1] - p[1]) * m; const z = p[2] + (q[2] - p[2]) * m, k = 3.6 / (3.6 - z);
+        if (mid) { const r = mid * (.7 + i % 7 / 7), co = Math.cos(r), si = Math.sin(r); [x, y] = [x * co - y * si, x * si + y * co]; }
+        const tint = pa[i][8] + ((pb[i] || pa[i])[8] - pa[i][8]) * m, d = size * k * (light > 1 ? 1.35 : 1);
+        g.globalAlpha = Math.min(1, light); g.fillStyle = shades[Math.max(0, Math.min(steps * 2, Math.round(tint * steps)))];
+        g.fillRect(c.width / 2 + x * s * k - d / 2, c.height / 2 - (y + .04) * s * k - d / 2, d, d);
+      }
+    }
+  };
+  let last = 0;
+  const frame = now => {
+    if (!all[0].c.isConnected || !$("#modal").classList.contains("open")) return;
+    if (now - last > 30) { last = now; draw(now); }          // about 30 a second is enough at this size
+    requestAnimationFrame(frame);                            // (the browser pauses this by itself in the background)
+  };
+  draw(performance.now()); if (!calm) requestAnimationFrame(frame);
+}
 const cssRGB = (name, el) => { const m = getComputedStyle(el).getPropertyValue(name).trim().match(/^#([0-9a-f]{6})$/i), n = m ? parseInt(m[1], 16) : 0x9d8df5; return [n >> 16, n >> 8 & 255, n & 255].map(v => v / 255); };
 
 function mountBrain(canvas, first) {
@@ -1874,7 +1941,16 @@ function mountBrain(canvas, first) {
   const program = (vertex, names) => {
     const prog = gl.createProgram(), shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s); };
     shader(gl.VERTEX_SHADER, `
-    uniform mat3 M0, M1; uniform vec3 ca, cb, ink; uniform vec2 fit, hole; uniform float t, px, born, m; varying vec4 v; varying float hard;
+    uniform mat3 M0, M1; uniform vec3 ca, cb, ink; uniform vec2 fit, hole, part; uniform float t, px, born, m, line; varying vec4 v; varying float hard;
+    // coming apart: pieces of the form, each at its own moment, and back from the bottom up. w: how far this one is out
+    vec4 pieces(vec3 p) {
+      if (part.x <= 0.) return vec4(p, 0.);
+      vec3 c = floor(p * 2. + .5) / 2.; float h = fract(sin(dot(c, vec3(12.9, 78.2, 37.7))) * 43.7);
+      float k = smoothstep(0., 1., part.x * 1.5 - h * .5) * (1. - smoothstep(0., 1., part.y * 1.6 - clamp(c.y * .5 + .5, 0., 1.) * .45 - h * .15)), a = k * (h - .5) * 3.;
+      vec3 d = p - c; d.xz = vec2(d.x * cos(a) + d.z * sin(a), d.z * cos(a) - d.x * sin(a));
+      return vec4(c + d + (c + (h - .5) * vec3(.5, -.4, .6)) * .45 * k, k);
+    }
+    float lit(vec3 w) { return exp(-pow((w.y - line) * 15., 2.)); }      // the line of light that takes it apart and builds it
     // from one form to the next: every point leaves at its own moment and swirls a little on the way
     float going(float seed) { float s = clamp(m * 1.6 - seed * .6, 0., 1.); return s * s * (3. - 2. * s); }
     vec3 onway(vec3 a, vec3 b, float s, float seed) {
@@ -1897,7 +1973,7 @@ function mountBrain(canvas, first) {
     }`);
     names.forEach((n, i) => gl.bindAttribLocation(prog, i, n)); gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.warn(gl.getShaderInfoLog(gl.getAttachedShaders(prog)[0]) || gl.getProgramInfoLog(prog)); return null; }
-    const at = {}; for (const n of ["M0", "M1", "ca", "cb", "ink", "fit", "hole", "t", "px", "born", "m", "hot", "glow"]) at[n] = gl.getUniformLocation(prog, n);
+    const at = {}; for (const n of ["M0", "M1", "ca", "cb", "ink", "fit", "hole", "t", "px", "born", "m", "part", "line", "hot", "glow"]) at[n] = gl.getUniformLocation(prog, n);
     return { prog, at };
   };
   const dust = program(`
@@ -1905,7 +1981,7 @@ function mountBrain(canvas, first) {
     vec3 around(vec3 p, vec3 k, float a) { return p * cos(a) + cross(k, p) * sin(a) + k * dot(k, p) * (1. - cos(a)); }
     // where a point of a form is right now, and how bright
     vec4 live(vec3 p, vec3 n, vec3 e, mat3 M, float hid) {
-      float g = e.y, a = e.x; vec3 w;
+      float g = e.y, a = e.x; vec3 w; if (g < 20. || g > 25.) p = pieces(p).xyz;
       if (abs(g) < .001) {
         w = M * p; vec3 d = M * n; float solid = step(.1, dot(n, n));
         float lit = .52 + .72 * max(0., dot(d, vec3(-.36, .62, .7))), front = smoothstep(-.3, .4, d.z);
@@ -1930,20 +2006,21 @@ function mountBrain(canvas, first) {
       float wave = pow(max(0., sin(dot(w, vec3(2.1, 1.3, .6)) + sin(w.y * 3. + t * .23) * 1.2 - t * .8)), 14.);
       put(w); hard = 0.;
       v = vec4(mix(mix(ca, cb, clamp(tint, 0., 1.)), ink, clamp(tint - 1., 0., 1.) * (1. - mid * .7)), light * (.85 + wave * 1.2) * arrived(seed));
-      gl_PointSize = (1.35 + .9 * force + wave * .8 + mid * .5) * persp(w) * px;
+      float beam = lit(w); v.rgb = mix(v.rgb, ink, beam * .6); v.a = v.a * (1. + beam * 2.) + beam * .12;
+      gl_PointSize = (1.35 + beam * 1.3 + .9 * force + wave * .8 + mid * .5) * persp(w) * px;
     }`, ["p0", "n0", "e0", "p1", "n1", "e1", "seed"]);
   const stars = dust && program(`
     attribute vec3 p0, n0, p1, n1, c; attribute vec4 k; uniform float hot;      // k: kind (1 note, 2 link), strength, seed, place along the link
     float facing(vec3 w, vec3 n, mat3 M) { return dot(n, n) > .1 ? smoothstep(-.3, .4, (M * n).z) : smoothstep(-1.1, .4, w.z); }
     void main() {
-      vec3 a = M0 * p0, b = M1 * p1; float s = going(k.z), front = mix(facing(a, n0, M0) * behind(a, hole.x), facing(b, n1, M1) * behind(b, hole.y), s);
+      vec4 pa = pieces(p0), pb = pieces(p1); vec3 a = M0 * pa.xyz, b = M1 * pb.xyz; float s = going(k.z), front = mix(facing(a, n0, M0) * behind(a, hole.x), facing(b, n1, M1) * behind(b, hole.y), s);
       vec3 w = onway(a, b, s, k.z), col = c; float light, size; hard = 0.;
       if (k.x < 1.5) {
         float beat = .5 + .5 * sin(t * 1.6 + k.z * 40.), on = step(abs(k.w - hot), .5);
         light = mix(.13, 1., front); size = 9. + 5. * k.y + beat * 2. + on * 9.; hard = 1.; col = mix(col, vec3(1.), on * .25);
       } else {
         float run = fract(t * .16 + k.z), near = exp(-pow((run - k.w) * 13., 2.));
-        light = (.1 + near * .95) * mix(.12, 1., front); size = 1.5 + near * 3.6;
+        light = (.1 + near * .95) * mix(.12, 1., front) * (1. - .85 * mix(pa.w, pb.w, s)); size = 1.5 + near * 3.6;
       }
       put(w); v = vec4(col, light * arrived(k.z)); gl_PointSize = size * persp(w) * px;
     }`, ["p0", "n0", "p1", "n1", "c", "k"]);
@@ -1988,7 +2065,7 @@ function mountBrain(canvas, first) {
     for (const { prog, at } of [dust, stars]) { gl.useProgram(prog); gl.uniform3fv(at.ca, cssRGB("--accent", el)); gl.uniform3fv(at.cb, cssRGB("--f-memory", el)); gl.uniform3fv(at.ink, dark ? [1, 1, 1] : [.13, .1, .25]); gl.uniform1f(at.glow, dark ? .55 : 1); }
     gl.blendFunc(gl.ONE, dark ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
   };
-  let w = 0, h = 0, fit = [1, 1], px = 1, raf = 0, seen = true, dead = false, t0 = performance.now(), last = 0, used = t0, turn = 0, push = 0, tilt = 0, want = 0, hot = null, drag = null, L = null, level = 0, slow = 0, beats = 0, prev = 0;
+  let w = 0, h = 0, fit = [1, 1], px = 1, raf = 0, seen = true, dead = false, t0 = performance.now(), last = 0, used = t0, turn = 0, push = 0, tilt = 0, want = 0, hot = null, drag = null, L = null, level = 0, slow = 0, beats = 0, prev = 0, partAt = 0, partNext = t0 + 5500, part = [0, 0], zoom = 1;
   const size = () => {
     const dpr = Math.min(devicePixelRatio || 1, [2, 1.5, 1.15][level]); w = canvas.clientWidth; h = canvas.clientHeight; if (!w || !h) return;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); } gl.viewport(0, 0, canvas.width, canvas.height);
@@ -2001,10 +2078,12 @@ function mountBrain(canvas, first) {
   const draw = now => {
     const t = calm ? 3 : (now - t0) / 1000; push *= .95; if (!drag) turn += push; tilt += (want - tilt) * .06;
     if (morph < 1) { morph = Math.min(1, (now - morphAt) / 1900); if (morph === 1) { from = to; build(); } }
+    if (!calm && now > partNext) { if (morph < 1 || drag || hot) partNext = now + 1500; else { partAt = now; partNext = now + PART.every * 1000; } }      // not while you're turning it or reading a name
+    part = partAt ? partNow((now - partAt) / 1000) : [0, 0]; zoom = partZoom(part);
     const a = ready[from], b = ready[to]; L = view(to, t, true);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     const set = ({ prog, at }, notes) => {
-      gl.useProgram(prog); gl.uniformMatrix3fv(at.M0, false, view(from, t, notes)); gl.uniformMatrix3fv(at.M1, false, notes ? L : view(to, t)); gl.uniform2fv(at.fit, fit); gl.uniform2f(at.hole, FORMS[from].hole || 0, FORMS[to].hole || 0);
+      gl.useProgram(prog); gl.uniformMatrix3fv(at.M0, false, view(from, t, notes)); gl.uniformMatrix3fv(at.M1, false, notes ? L : view(to, t)); gl.uniform2f(at.fit, fit[0] * zoom, fit[1] * zoom); gl.uniform2fv(at.part, part); gl.uniform1f(at.line, partLine(part)); gl.uniform2f(at.hole, FORMS[from].hole || 0, FORMS[to].hole || 0);
       gl.uniform1f(at.t, t); gl.uniform1f(at.px, px); gl.uniform1f(at.born, calm ? 1 : Math.min(1, t / 1.9)); gl.uniform1f(at.m, morph);
     };
     set(dust); gl.enableVertexAttribArray(6);
@@ -2017,14 +2096,14 @@ function mountBrain(canvas, first) {
     }
     if (hot && tip) { const s = spot(hot); tip.style.left = slot.offsetLeft + s[0] + "px"; tip.style.top = slot.offsetTop + s[1] + "px"; tip.classList.toggle("below", s[1] < 60); }
   };
-  const spot = d => { const on = q => [0, 1, 2].map(i => L[i] * q[0] + L[3 + i] * q[1] + L[6 + i] * q[2]), v = on(d.p), k = 3.6 / (3.6 - v[2]), r = FORMS[to].hole;
+  const spot = d => { const on = q => [0, 1, 2].map(i => L[i] * q[0] + L[3 + i] * q[1] + L[6 + i] * q[2]), v = on(inPieces(d.p, part)), k = zoom * 3.6 / (3.6 - v[2]), r = FORMS[to].hole;
     const shown = r && v[2] < 0 && Math.hypot(v[0], v[1]) < r ? -1 : d.n[0] || d.n[1] || d.n[2] ? on(d.n)[2] : 1;
     return [(v[0] * fit[0] * k + 1) * w / 2, (1 - (v[1] + .07) * fit[1] * k) * h / 2, shown]; };
   const frame = now => {
     raf = 0; if (dead || !seen || document.hidden) return;
     if (!canvas.isConnected) return;
     raf = requestAnimationFrame(frame);
-    if ($("#modal")?.classList.contains("open")) { prev = 0; return; }        // it holds still behind a dialog
+    if ($("#modal")?.classList.contains("open")) { prev = 0; if (partAt) partAt += now - last; last = now; return; }        // it holds still behind a dialog
     // a phone that can't keep up gets a slightly simpler brain instead of a stuttering one
     if (prev && ready[to].whole && level < 2) { beats++; if (now - prev > 24) slow++; if (beats >= 60) { if (slow > 24) { level++; size(); } beats = slow = 0; } }
     prev = now;
@@ -2059,7 +2138,7 @@ function mountBrain(canvas, first) {
       if (self.want === id) return; self.want = id; light(null);
       prepare(id, () => { if (self.want !== id || to === id && morph === 1) return; if (morph < .5) to = from; from = to; to = id; morph = calm ? 1 : 0; morphAt = performance.now(); if (calm) from = to; look(); used = morphAt; go(); });
     }, prepare,
-    into(el, o) { light(null); drag = null; slot = el; tip = o.tip || null; onNote = o.onNote; onMap = o.onMap; if (canvas.parentNode !== el) el.replaceChildren(canvas); seen = true; size(); go(); },
+    into(el, o) { light(null); drag = null; slot = el; tip = o.tip || null; onNote = o.onNote; onMap = o.onMap; if (canvas.parentNode !== el) el.replaceChildren(canvas); seen = true; partNext = Math.max(partNext, performance.now() + 4000); size(); go(); },
     notes(all) { self.of = all; list = all.filter(n => !AI_ONLY.includes(folderOf(n.path))).sort((a, b) => b.mtime - a.mtime).slice(0, 170); look(); }, links(all) { edges = all; look(); },
   };
   build(); prepare(first); ro.observe(canvas); io.observe(canvas);
@@ -4210,7 +4289,7 @@ function showLook() {
         <label class="swatch ${ACCENTS[a] ? "" : "on"}" title="Pick any colour" style="background:${ACCENTS[a] ? "conic-gradient(red,yellow,lime,cyan,blue,magenta,red)" : a}"><input type="color" id="accentPick" value="${ACCENTS[a] ? "#6d3be0" : a}"></label></div>
       <p class="hint">Saved on this device. Buttons, links and the graph follow it.</p>
       <div class="look-label">What your notes look like on Today and Chat</div>
-      <div class="forms">${[["mix", "Surprise me"], ...Object.entries(FORMS).map(([id, f]) => [id, f.name])].map(([id, name]) => `<button class="btn ${(formPick() || "mix") === id ? "active" : ""}" data-form="${id}">${id === "mix" ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>' : formIcon(id)}<span>${name}</span></button>`).join("")}</div>
+      <div class="forms">${[["mix", "Surprise me"], ...Object.entries(FORMS).map(([id, f]) => [id, f.name])].map(([id, name]) => `<button class="btn ${(formPick() || "mix") === id ? "active" : ""}" aria-pressed="${(formPick() || "mix") === id}" data-form="${id}"><canvas aria-hidden="true"></canvas><span>${name}</span></button>`).join("")}</div>
       <p class="hint">“Surprise me” becomes a different one each time you open Today or a new chat.</p>
       <div class="row"><button class="btn primary" id="lookDone">Done</button></div>`;
     $("#modal").querySelectorAll("[data-t]").forEach(b => b.onclick = e => {
@@ -4221,6 +4300,7 @@ function showLook() {
     });
     $("#modal").querySelectorAll("[data-a]").forEach(b => b.onclick = () => { store.set("brain.accent", b.dataset.a); applyLook(); paint(); });
     $("#modal").querySelectorAll("[data-form]").forEach(b => b.onclick = () => { changeForm(b.dataset.form); paint(); });
+    miniForms($("#modal .forms"));
     $("#accentPick").oninput = e => { store.set("brain.accent", e.target.value); applyLook(); };
     $("#accentPick").onchange = () => paint();
     $("#lookDone").onclick = closeModal;
