@@ -161,7 +161,7 @@ class MainActivity : Activity() {
 
     /** The page to open, if this came from a notification or a scanned code. Only ever a part of the brain's own web app. */
     private fun page(intent: Intent?): String =
-        (intent?.getStringExtra(EXTRA_PAGE) ?: "").takeIf { Regex("#(chat|chat=[a-z0-9-]{6,41}|login=[A-Z0-9-]{8,9})").matches(it) } ?: ""
+        (intent?.getStringExtra(EXTRA_PAGE) ?: "").takeIf { Regex("#(chat|cleanup|chat=[a-z0-9-]{6,41}|login=[A-Z0-9-]{8,9})").matches(it) } ?: ""
 
     override fun onStart() {
         super.onStart()
