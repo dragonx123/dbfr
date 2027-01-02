@@ -53,5 +53,6 @@ kotlin {
 
 dependencies {
     // Android has org.json built in, so don't bundle a second copy.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")      // scan a login code; needs no camera permission
     implementation(project(":core")) { exclude(group = "org.json", module = "json") }
 }

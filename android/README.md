@@ -8,8 +8,8 @@ Your brain's web app as an Android app, plus **Share to Brain**:
 
 1. On the phone, open this repo's **Releases** page and the **Brain for Android** release, then tap **Brain.apk**.
 2. Open the downloaded file. If Android asks, allow your browser to **install unknown apps**.
-3. Open **Brain** and type your brain's address: the one you open it at in the browser, e.g. `https://yourname.ts.net:8443`.
-4. Log in with your token, the same as in the web app.
+3. On a device that's already logged in, open **Status → Add a device**.
+4. Open **Brain** on the phone, tap **Scan a code** and scan it. That sets the address and logs you in. (Or type the address, e.g. `https://yourname.ts.net:8443`, and your token.)
 
 **Updating:** download the new `Brain.apk` and open it. It installs over the old one, and your login stays.
 
@@ -32,6 +32,10 @@ For it to work at night:
 - Keep **Tailscale** on, so the phone can reach your brain away from home.
 
 Your phone's own Wireless Emergency Alerts are still the fastest; keep them on too.
+
+## Chat answers
+
+Leave the app while Brain Chat is still writing and you get a notification when the answer is ready; tap it to open that chat. It uses the same connection as the weather alerts, so it works while "Watching for weather warnings" is on. To turn off only these: Android Settings → Apps → Brain → Notifications → **Chat answers**.
 
 ## For developers
 
