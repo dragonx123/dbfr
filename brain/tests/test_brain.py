@@ -4337,6 +4337,43 @@ class TestAiWithAKey(VaultTest):
         self.b.AI_PROVIDERS[provider]["base"] = CLOUD_URL + "/v1"
         return self.b.web_api("POST", "connections/ai", {}, {"provider": provider, "key": key, "models": list(models)})
 
+    def ask_with(self, *replies):
+        self.use("nvidia")
+        FakeCloud.log.clear()
+        FakeCloud.replies[:] = [(200, x) for x in replies]
+        events = list(self.b.chat_stream([{"role": "user", "content": "what do my notes say about the garden?"}], "conn:nvidia:smart-1"))
+        return events, "".join(e["text"] for e in events if e["type"] == "text"), [e["message"] for e in events if e["type"] == "error"]
+
+    def sent(self):
+        return [x["body"] for x in FakeCloud.log if "body" in x and x["body"].get("stream")]
+
+    def test_an_ai_that_keeps_looking_things_up_still_has_to_answer(self):
+        look = lambda n: [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": f"c{n}", "function": {
+            "name": "search_brain", "arguments": json.dumps({"query": f"garden {n}"})}}]}, "finish_reason": "tool_calls"}]}]
+        say = [{"choices": [{"delta": {"content": "Roses."}, "finish_reason": "stop"}]}]
+        n = self.b.LOOKS_CLOUD
+        events, text, errors = self.ask_with(*[look(i) for i in range(n - 1)], say)
+        self.assertEqual((text, errors), ("Roses.", []))
+        last = self.sent()[-1]
+        self.assertEqual(last["tool_choice"], "none")                # the last round is for the answer
+        self.assertIn(self.b.ANSWER_NOW, last["messages"][-1]["content"])
+        self.assertNotIn("tool_choice", self.sent()[0])
+        events, text, errors = self.ask_with(*[look(i) for i in range(n)], say)      # it looks anyway: told once more, without tools
+        self.assertEqual((text, errors), ("Roses.", []))
+        self.assertNotIn("tools", self.sent()[-1])
+        events, text, errors = self.ask_with(*[look(i) for i in range(n + 3)])       # never answers: says so, and stops
+        self.assertEqual((text, errors), ("", [self.b.NO_ANSWER]))
+
+    def test_an_answer_that_goes_missing_is_asked_for_once_or_explained(self):
+        think = [{"choices": [{"delta": {"reasoning_content": "hmm"}, "finish_reason": "stop"}]}]
+        say = [{"choices": [{"delta": {"content": "Roses."}, "finish_reason": "stop"}]}]
+        self.assertEqual(self.ask_with(think, say)[1:], ("Roses.", []))
+        self.assertEqual(len(self.sent()), 2)
+        self.assertEqual(self.ask_with(think, think)[1:], ("", [self.b.NO_ANSWER]))
+        errors = self.ask_with([{"error": {"message": "Overloaded", "code": 503}}])[2]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Overloaded", errors[0])
+
     def chats(self):
         return [x["body"] for x in FakeCloud.log if "body" in x]
 

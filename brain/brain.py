@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.45.0"
+VERSION = "0.45.1"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -3233,6 +3233,9 @@ def start_brief(force: bool = False) -> dict:
 CONTINUE_ASK = ("Your last answer was cut off. Continue it from exactly where it stops: start with the next word, and don't "
                 "repeat anything, apologise or add an introduction.")
 WORK_CLOUD = "Work mode only uses your own AIs, so work notes stay at home. Pick Auto or one of your own at the top."
+LOOKS, LOOKS_CLOUD = 5, 8     # rounds of looking things up before the AI has to write its answer
+ANSWER_NOW = "(Stop looking things up now. Write your answer to my message with what you found, and say what you couldn't find.)"
+NO_ANSWER = "The AI finished without writing an answer. Try again, or pick another AI at the top."
 CUT_EMPTY = "The AI ran out of room before it could answer. Start a new chat, or ask for something shorter."
 
 
@@ -3407,13 +3410,16 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     convo = [{"role": "system", "content": system}] + history
 
     asked_at, first_at, pieces, writing, own_tps = time.time(), 0.0, 0, 0.0, 0.0   # ⚡ for the speed shown under the answer
-    no_effort = False
-    for _round in range(6 if chosen.get("cloud") else 5):  # model may call brain tools a few times before answering
+    no_effort = told = False
+    looks = LOOKS_CLOUD if chosen.get("cloud") else LOOKS
+    for _round in range(looks + 4):  # model may call brain tools a few times before answering (a few more for a refused request)
         payload = {"model": chosen["model"], "messages": convo, "stream": True, "temperature": 0.6}
         if chosen["no_think"]:
             payload["think"] = False   # Ollama: skip thinking for any model that can (other servers ignore it)
         if use_tools:
             payload["tools"] = tools
+            if looks <= 1:
+                payload["tool_choice"] = "none"      # the last round is for the answer
         if no_effort:
             payload["reasoning_effort"] = "none"
         try:
@@ -3434,7 +3440,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             _health.pop(chosen["name"], None)
             yield {"type": "error", "message": f'Lost connection to the {chosen["label"]} AI: {e}'}
             return
-        text, calls, finish, began = "", {}, None, 0.0
+        text, calls, finish, began, broke = "", {}, None, 0.0, ""
         with resp:
             for raw in resp:
                 line = raw.decode("utf-8", errors="replace").strip()
@@ -3447,6 +3453,8 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                     ev = json.loads(data)
                     if isinstance(ev.get("timings"), dict):    # llama.cpp measures it itself
                         own_tps = float(ev["timings"].get("predicted_per_second") or 0)
+                    if ev.get("error") and not ev.get("choices"):      # it broke off in the middle of the answer
+                        broke = ai_error(chosen, int(ev["error"].get("code") or 0) if isinstance(ev["error"], dict) and str(ev["error"].get("code")).isdigit() else 500, data)
                     ch = ev["choices"][0]
                 except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                     continue
@@ -3473,7 +3481,22 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                     c["args"] += fn.get("arguments") or ""
                 finish = ch.get("finish_reason") or finish
         writing += time.time() - began if began else 0
-        if not calls:
+        if broke:
+            yield {"type": "error", "message": broke}
+            return
+        if not text.strip() and finish != "length" and (not calls or looks <= 1):    # only thought, or wants to go on looking: ask once more
+            if told:
+                if not agent:      # a team copes with one of its agents finding nothing
+                    yield {"type": "error", "message": NO_ANSWER}
+                break
+            told, looks = True, 1
+            use_tools = use_tools and not calls
+            if convo[-1]["role"] == "user" and isinstance(convo[-1]["content"], str):
+                convo[-1] = dict(convo[-1], content=convo[-1]["content"] + "\n\n" + ANSWER_NOW)
+            else:
+                convo.append({"role": "user", "content": ANSWER_NOW})
+            continue
+        if not calls or looks <= 1:
             if first_at and text.strip():
                 tps = own_tps or (pieces / writing if pieces >= 20 and writing > 0.2 else 0)   # too short to tell: leave it out
                 yield {"type": "speed", "first": round(first_at - asked_at, 1), "tps": round(min(tps, 9999), 1)}
@@ -3512,6 +3535,12 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             left = room - tools_chars - sum(_msg_chars(m) for m in convo)
             cap = max(1000, min(12000 if c["name"] == "read_page" else 6000, left - 1500))
             convo.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:cap]})
+        looks -= 1
+        if looks == 1:
+            convo[-1]["content"] += "\n\n" + ANSWER_NOW
+    else:
+        if not agent:
+            yield {"type": "error", "message": NO_ANSWER}
     yield {"type": "done"}
 
 
