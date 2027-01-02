@@ -101,7 +101,7 @@ Always use the variables, never a new hex value. Every colour has a light, a dar
 
 ## Motion
 
-- Something moves because you did something, or because it's alive (the shape on Today, the drop). Nothing else loops, apart from "working" signs.
+- Something moves because you did something, or because it's alive (the shape on Today and its small versions in Appearance, which now and then make a move: spin up, come apart, a tornado, shockwaves, a glitch, falling like sand. Every move ends where it began; and the one in Brain Chat, which shows what the AI is doing: thinking, looking things up, writing or idle, the drop). Nothing else loops, apart from "working" signs.
 - `--out` for things arriving, `--spring` for small things reacting to a tap. 150 to 300 ms; only the drop takes longer.
 - Move with `transform` and `opacity`. A page is on screen within about 100 ms of a tap: never make someone wait for an animation.
 - Everything still works with reduced motion turned on.

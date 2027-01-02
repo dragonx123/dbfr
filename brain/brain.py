@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.42.1"
+VERSION = "0.43.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1911,15 +1911,106 @@ def chat_backends() -> list[dict]:
     return out
 
 
+# 🔑 AI services that only need a key (🔌 Connections → Add an AI). All speak the OpenAI chat format. `ctx` is how much
+# of a chat to send at most (it's paid for, or counted, by the token); `extra` goes into every request.
+AI_PROVIDERS = {
+    "nvidia": {"name": "Nvidia", "base": "https://integrate.api.nvidia.com/v1", "keys": "https://build.nvidia.com",
+               "note": "A free trial key with a limit on requests a minute. Nvidia may use what you send to improve its products."},
+    "gemini": {"name": "Google Gemini", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "keys": "https://aistudio.google.com/apikey",
+               "note": "Has a free tier. On the free tier, Google may use what you send to improve its products, and people may read it."},
+    "openrouter": {"name": "OpenRouter", "base": "https://openrouter.ai/api/v1", "keys": "https://openrouter.ai/keys",
+                   "note": "One key for models from many companies. Names ending in :free cost nothing (a limited number a day)."},
+    "groq": {"name": "Groq", "base": "https://api.groq.com/openai/v1", "keys": "https://console.groq.com/keys", "ctx": 8192,
+             "note": "Very fast. The free tier only takes short chats, so Brain sends less of a long one."},
+    "openai": {"name": "OpenAI", "base": "https://api.openai.com/v1", "keys": "https://platform.openai.com/api-keys",
+               "note": "Paid by use, separate from a ChatGPT subscription. Its newest models may answer without using Brain's tools."},
+    "deepseek": {"name": "DeepSeek", "base": "https://api.deepseek.com", "keys": "https://platform.deepseek.com/api_keys",
+                 "extra": {"thinking": {"type": "disabled"}},   # with tools it wants all its earlier thinking sent back, or it refuses
+                 "note": "Paid by use. Brain turns its thinking off, so it can use Brain's tools."},
+    "mistral": {"name": "Mistral", "base": "https://api.mistral.ai/v1", "keys": "https://console.mistral.ai/api-keys",
+                "note": "Has a free plan. It may train on what you send unless you turn that off in Mistral's Admin → Privacy."},
+    "xai": {"name": "xAI Grok", "base": "https://api.x.ai/v1", "keys": "https://console.x.ai", "note": "Paid by use."},
+}
+CLOUD_CTX = 32768
+NOT_CHAT_RE = re.compile(r"embed|bge|minilm|\be5-|gte-|rerank|whisper|transcri|tts|speech|audio|realtime|moderation|guard|safety|reward|"
+                         r"image|dall-e|sora|veo|imagen|lyria|video|stable-diffusion|ocr|parse|retriev|\blive\b|-instruct-0914|babbage|davinci", re.I)
+
+
+def ai_provider(base: str) -> str:
+    """Which AI service an address belongs to ("" = none we know), also for one that was typed in by hand."""
+    host = urllib.parse.urlparse(base or "").hostname
+    return next((p for p, a in AI_PROVIDERS.items() if urllib.parse.urlparse(a["base"]).hostname == host), "")
+
+
+def ai_connection(a: dict) -> dict:
+    cloud = ai_provider(a.get("base", ""))
+    own = bool(a.get("own")) and not cloud       # a company's service is never "my own computer"
+    return {"name": "conn-" + a["id"], "label": a["name"], "url": a["base"].rstrip("/"), "model": "", "key": a.get("key", ""),
+            "tools": True, "budget": 14000, "no_think": False, "level": CHAT_LEVEL if own else PUBLIC, "conn": a["id"],
+            "own": own, "auto": bool(own and a.get("auto", True)), "cloud": cloud, "picked": a.get("models") or []}
+
+
 def ai_connections() -> list[dict]:
-    """AI servers saved in 🔌 Connections (an OpenAI-style address ending in /v1, e.g. a Qwen server on another
-    computer): extra AIs to pick in Brain Chat. We can't tell whose computer it is, so like Claude they only get
-    normal notes, never local or private ones, unless the user ticked "this is my own computer": then local notes
+    """AI servers saved in 🔌 Connections (a service from AI_PROVIDERS, or any OpenAI-style address ending in /v1, e.g. a
+    Qwen server on another computer): extra AIs to pick in Brain Chat. We can't tell whose computer it is, so like Claude they
+    only get normal notes, never local or private ones, unless the user ticked "this is my own computer": then local notes
     too, like the PC (private ones never). Auto only picks the user's own ones, and first: they had to be turned on."""
-    return [{"name": "conn-" + a["id"], "label": a["name"], "url": a["base"].rstrip("/"), "model": "", "key": a.get("key", ""),
-             "tools": True, "budget": 14000, "no_think": False, "level": CHAT_LEVEL if a.get("own") else PUBLIC, "conn": a["id"],
-             "own": bool(a.get("own")), "auto": bool(a.get("own") and a.get("auto", True))}
-            for a in load_conn()["apis"] if re.search(r"/v1/?$", a.get("base", ""))]
+    return [ai_connection(a) for a in load_conn()["apis"]
+            if ai_provider(a.get("base", "")) or re.search(r"/v1/?$", a.get("base", ""))]
+
+
+def ai_body(b: dict, body: dict) -> dict:
+    """A chat request as this AI wants it. Cloud services refuse or count differently: many new models turn down
+    `temperature` and `max_tokens`, and a small limit can be used up by thinking before the answer starts."""
+    if not b.get("cloud"):
+        return body
+    return {k: v for k, v in body.items() if k not in ("temperature", "max_tokens", "think")} | AI_PROVIDERS[b["cloud"]].get("extra", {})
+
+
+def ai_error(b: dict, code: int, text: str) -> str:
+    """What a cloud AI's error means, in plain words, with what it said itself (never the key)."""
+    try:
+        d = json.loads(text)
+        d = d[0] if isinstance(d, list) and d else d
+        e = d.get("error") or d.get("detail") or d.get("message") or ""
+        text = str(e.get("message") or e) if isinstance(e, dict) else str(e)
+    except (ValueError, AttributeError):
+        text = re.sub(r"<[^>]+>", " ", text)
+    if b.get("key"):
+        text = text.replace(b["key"], "…")
+    text = re.sub(r"\s+", " ", text).strip()[:200]
+    why = {401: "the key is wrong or was removed", 402: "there's no credit left on that account", 403: "the key isn't allowed to use this",
+           404: "this model isn't available for your key", 413: "the chat is too long for your plan: start a new one",
+           429: "you've reached its limit: wait a bit, or pick another AI"}.get(code)
+    if not why and "key" in text.lower() and "valid" in text.lower():    # Google says 400 for a wrong key
+        why = "the key is wrong or was removed"
+    return f"{b['label']}: " + (why or f"error {code}") + (f" ({text})" if text else "") + "."
+
+
+def cloud_models(b: dict) -> list[dict]:
+    """The chat models a cloud AI lists: [{id, ctx}]. Raises urllib's errors."""
+    found = http_json(b["url"] + "/models", key=b["key"], timeout=10)
+    out = {}
+    for m in (found.get("data") if isinstance(found, dict) else found) or []:
+        mid = re.sub(r"^models/", "", str(m.get("id") or ""))      # Google puts models/ in front
+        if mid and not NOT_CHAT_RE.search(mid):
+            ctx = next((int(m[k]) for k in ("context_length", "context_window", "max_context_length") if str(m.get(k) or "").isdigit()), 0)
+            out[mid] = {"id": mid, "ctx": ctx}
+    return list(out.values())
+
+
+def try_ai(b: dict, model: str) -> tuple[bool, str]:
+    """One tiny real question: the only sure test of a key (some services list their models without one)."""
+    try:
+        r = http_json(b["url"] + "/chat/completions", ai_body(b, {"model": model, "stream": False, "messages": [
+            {"role": "user", "content": "Reply with the word OK."}]}), b["key"], timeout=45)
+        if r.get("choices"):
+            return True, f"{b['label']} answered with {model}. Pick it in Brain Chat's model menu (🔌)."
+        return False, f"{b['label']} sent an empty answer with {model}. Try another model."
+    except urllib.error.HTTPError as e:
+        return False, ai_error(b, e.code, e.read(2000).decode(errors="replace"))
+    except (OSError, ValueError) as e:
+        return False, f"Couldn't reach {b['label']}: {getattr(e, 'reason', e)}"
 
 
 _ctx_cache: dict[tuple[str, str], tuple[float, int]] = {}
@@ -1933,6 +2024,10 @@ def backend_ctx(b: dict) -> int:
     env = os.environ.get(f"BRAIN_CHAT_{b['name'].upper()}_CTX", "").strip()
     if env.isdigit() and int(env) >= 1024:
         return int(env)
+    if b.get("cloud"):
+        most = AI_PROVIDERS[b["cloud"]].get("ctx", CLOUD_CTX)
+        known = (_health.get(b["name"], (0, {}))[1].get("ctx") or {}).get(b.get("model")) or most
+        return max(1024, min(most, known))
     key = (b["url"], b.get("model") or "")
     hit = _ctx_cache.get(key)
     if hit and time.time() < hit[0]:
@@ -2063,9 +2158,26 @@ def http_json(url: str, payload=None, key: str = "", timeout: float = 5.0, strea
 def backend_status(b: dict, fresh: bool = False) -> dict:
     """Is this model server up, and which model will it use? Cached for 10 s."""
     hit = _health.get(b["name"])
+    if hit and b.get("cloud") and time.time() - hit[0] < (600 if hit[1]["up"] else 20):
+        return hit[1]      # a company's model list hardly changes: don't ask for it with every message
     if hit and not fresh and time.time() - hit[0] < 10:
         return hit[1]
     st = {"name": b["name"], "label": b["label"], "up": False, "model": b["model"]}
+    if b.get("cloud"):
+        try:
+            found = cloud_models(b)
+            ids = [m["id"] for m in found]
+            st["models"] = [m for m in b["picked"] if m in ids] or ids[:12]
+            st["ctx"] = {m["id"]: m["ctx"] for m in found if m["ctx"]}
+            st["up"], st["model"] = bool(st["models"]), (st["models"] or [""])[0]
+            if not st["up"]:
+                st["note"] = "it listed no chat models"
+        except urllib.error.HTTPError as e:
+            st["note"] = "wrong or missing key" if e.code in (400, 401, 403) else f"error {e.code}"
+        except (OSError, ValueError, AttributeError):
+            st["note"] = "offline"
+        _health[b["name"]] = (time.time(), st)
+        return st
     try:
         models = [m["id"] for m in http_json(b["url"] + "/models", key=b["key"], timeout=2).get("data", [])]
         # when choosing by itself, skip embedding models (they can't chat), e.g. nomic-embed-text, bge-m3
@@ -2144,7 +2256,7 @@ def switch_ai(name: str, on) -> dict:
 def chat_status() -> dict:
     ok, why = claude_ready()
     return {"backends": [dict(backend_status(b), switch=switch_state(b)) for b in chat_backends()], "wake": bool(WOL_MAC),
-            "conns": [dict(backend_status(b), conn=b["conn"], own=b["level"] >= CHAT_LEVEL, auto=b["auto"], switch=switch_state(b)) for b in ai_connections()],
+            "conns": [dict(backend_status(b), conn=b["conn"], own=b["level"] >= CHAT_LEVEL, auto=b["auto"], cloud=b["cloud"], switch=switch_state(b)) for b in ai_connections()],
             "claude": {"up": ok, "note": why, "models": [{"id": m, "name": CLAUDE_NAMES.get(m, m)} for m in CLAUDE_MODELS] if ok else []},
             "reranker": {"switch": rerank_state()}}
 
@@ -2565,7 +2677,7 @@ def chat_complete(messages: list[dict], want: str = "auto", max_tokens: int = 90
     body = {"model": b["model"], "messages": msgs, "stream": False, "temperature": 0.4, "max_tokens": max_tokens}
     if b["no_think"]:
         body["think"] = False   # Ollama: skip thinking for any model that can (other servers ignore it)
-    r = http_json(b["url"] + "/chat/completions", body, b["key"], timeout=timeout)
+    r = http_json(b["url"] + "/chat/completions", ai_body(b, body), b["key"], timeout=timeout)
     text = (r.get("choices") or [{}])[0].get("message", {}).get("content") or ""
     return re.sub(r"<think>.*?(</think>|$)", "", text, flags=re.S).strip()
 
@@ -2694,7 +2806,7 @@ def write_search_query(b: dict, history: list[dict], fallback: str) -> str:
     if b["no_think"] and "qwen4" not in b["model"].lower():   # qwen4 with thinking off once wrote the whole answer instead
         payload["think"] = False
     try:
-        ch = http_json(b["url"] + "/chat/completions", payload, b["key"], timeout=15)["choices"][0]
+        ch = http_json(b["url"] + "/chat/completions", ai_body(b, payload), b["key"], timeout=15)["choices"][0]
     except Exception:
         return fallback
     if ch.get("finish_reason") == "length":
@@ -3281,18 +3393,27 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     convo = [{"role": "system", "content": system}] + history
 
     asked_at, first_at, pieces, writing, own_tps = time.time(), 0.0, 0, 0.0, 0.0   # ⚡ for the speed shown under the answer
-    for _round in range(5):  # model may call brain tools a few times before answering
+    no_effort = False
+    for _round in range(6 if chosen.get("cloud") else 5):  # model may call brain tools a few times before answering
         payload = {"model": chosen["model"], "messages": convo, "stream": True, "temperature": 0.6}
         if chosen["no_think"]:
             payload["think"] = False   # Ollama: skip thinking for any model that can (other servers ignore it)
         if use_tools:
             payload["tools"] = tools
+        if no_effort:
+            payload["reasoning_effort"] = "none"
         try:
-            resp = http_json(chosen["url"] + "/chat/completions", payload, chosen["key"], timeout=300, stream=True)
+            resp = http_json(chosen["url"] + "/chat/completions", ai_body(chosen, payload), chosen["key"], timeout=300, stream=True)
         except urllib.error.HTTPError as e:
-            if use_tools and e.code in (400, 422, 500):  # server/model doesn't do tools: retry without
-                use_tools = False
+            if use_tools and e.code == 400 and chosen.get("cloud") == "openai" and not no_effort:
+                no_effort = True       # some of its models only use tools here with thinking off
                 continue
+            if use_tools and e.code in (400, 422, 500):  # server/model doesn't do tools: retry without
+                use_tools = no_effort = False
+                continue
+            if chosen.get("cloud"):
+                yield {"type": "error", "message": ai_error(chosen, e.code, e.read(2000).decode(errors="replace"))}
+                return
             yield {"type": "error", "message": f'{chosen["label"]} AI error {e.code}: {e.read()[:300].decode(errors="replace")}'}
             return
         except Exception as e:
@@ -3327,8 +3448,12 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                     text += d["content"]
                     yield {"type": "text", "text": d["content"]}
                 for tc in d.get("tool_calls") or []:
-                    c = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
+                    at = tc.get("index")
+                    if at is None:       # Google leaves the number out: a new id is a new call
+                        at = next((i for i, c in calls.items() if c["id"] == tc.get("id")), len(calls)) if tc.get("id") else max(len(calls) - 1, 0)
+                    c = calls.setdefault(at, {"id": "", "name": "", "args": "", "extra": None})
                     c["id"] = tc.get("id") or c["id"]
+                    c["extra"] = tc.get("extra_content") or c["extra"]     # Google's signature: it must come back with the call
                     fn = tc.get("function") or {}
                     c["name"] += fn.get("name") or ""
                     c["args"] += fn.get("arguments") or ""
@@ -3343,6 +3468,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             break
         convo.append({"role": "assistant", "content": text or None, "tool_calls": [
             {"id": c["id"] or f"call_{i}", "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
+            | ({"extra_content": c["extra"]} if c["extra"] else {})
             for i, c in sorted(calls.items())]})
         for i, c in sorted(calls.items()):
             try:
@@ -6081,7 +6207,9 @@ def public_conn() -> dict:
     """Connections for the web app: keys are never sent back, only whether one is saved."""
     c = load_conn()
     return {"live": c["live"], "units": c["units"], "location": c["location"],
-            "apis": [{k: v for k, v in a.items() if k != "key"} | {"has_key": bool(a.get("key"))} for a in c["apis"]]}
+            "providers": [{"id": p, "name": a["name"], "keys": a["keys"], "note": a["note"]} for p, a in AI_PROVIDERS.items()],
+            "apis": [{k: v for k, v in a.items() if k != "key"} | {"has_key": bool(a.get("key")), "provider": ai_provider(a.get("base", ""))}
+                     for a in c["apis"]]}
 
 
 def get_json(url: str, headers: dict | None = None, timeout: float = 12, data: bytes | None = None):
@@ -6657,7 +6785,7 @@ def call_api(name: str, path: str = "", params: dict | None = None, body: dict |
     A GET, or a POST with a JSON body when the user allowed POST on that path."""
     import fnmatch
     a = next((x for x in load_conn()["apis"] if x["id"] == name or x["name"].lower() == str(name).lower()), None)
-    if not a:
+    if not a or ai_provider(a.get("base", "")):     # an AI service is for chatting with, not a tool (it could cost money)
         return f"No connection called {name!r}."
     path = str(path or "").strip()
     if "://" in path or ".." in path or path.startswith("//") or any(ch in path for ch in "\r\n"):
@@ -6990,7 +7118,7 @@ def live_tools() -> list[dict]:
                                                            "currency": {"type": "string", "description": "e.g. usd, eur"}}, "required": ["coins"]}},
     ]
     video = video_connection()
-    apis = [a for a in c["apis"] if not (video and a["id"] == video["id"])]   # videos: use video_to_note instead
+    apis = [a for a in c["apis"] if not (video and a["id"] == video["id"]) and not ai_provider(a.get("base", ""))]   # videos: use video_to_note instead
     if apis:
         listing = "; ".join(f"{a['id']}: {a.get('desc') or a['name']} (base {a['base']}"
                             + (f"; POST allowed on {', '.join(post_paths(a))}" if post_paths(a) else "") + ")" for a in apis)
@@ -7038,7 +7166,47 @@ def run_live_tool(name: str, a: dict) -> str:
     return f"unknown tool {name}"
 
 
+def ai_key_api(route: str, body: dict) -> dict:
+    """🔑 Add an AI with a key, or change one. connections/ai/models: what the key can use (saves nothing).
+    connections/ai: save it with the picked models, then ask the first one a tiny question."""
+    with _conn_lock:
+        old = next((a for a in load_conn()["apis"] if a["id"] == body.get("id")), None) if body.get("id") else None
+    provider = ai_provider(old["base"]) if old else str(body.get("provider") or "")
+    if provider not in AI_PROVIDERS:
+        raise ApiError(400, "Pick one of the AI services.")
+    p = AI_PROVIDERS[provider]
+    key = str(body.get("key") or "").strip() or (old or {}).get("key", "")
+    if not key:
+        raise ApiError(400, "Paste the key first.")
+    if re.search(r"[^\x21-\x7e]", key):
+        raise ApiError(400, "That doesn't look like a key: it has spaces or odd characters in it. Copy it again.")
+    entry = dict(old or {"id": provider, "name": p["name"], "desc": "", "header": "Authorization", "prefix": "Bearer", "param": "", "post": "",
+                         "own": False, "auto": False}, base=p["base"], key=key)
+    b = ai_connection(entry)
+    if route == "connections/ai/models":
+        try:
+            found = [m["id"] for m in cloud_models(b)]
+        except urllib.error.HTTPError as e:
+            raise ApiError(400, ai_error(b, e.code, e.read(2000).decode(errors="replace")))
+        except (OSError, ValueError, AttributeError) as e:
+            raise ApiError(502, f"Couldn't reach {p['name']}: {getattr(e, 'reason', e)}")
+        return {"models": found, "picked": [m for m in entry.get("models") or [] if m in found]}
+    models = body.get("models")
+    if not isinstance(models, list) or not models or not all(isinstance(m, str) and 0 < len(m) <= 200 for m in models):
+        raise ApiError(400, "Pick at least one model.")
+    entry["models"] = list(dict.fromkeys(models))[:20]
+    with _conn_lock:
+        c = load_conn()
+        c["apis"] = [x for x in c["apis"] if x["id"] != entry["id"]] + [entry]
+        save_conn(c)
+    _health.pop(b["name"], None)
+    ok, result = try_ai(b, entry["models"][0])
+    return {"id": entry["id"], "ok": ok, "result": result, "conn": public_conn()}
+
+
 def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
+    if route in ("connections/ai", "connections/ai/models") and method == "POST":
+        return ai_key_api(route, body)
     with _conn_lock:
         c = load_conn()
         if route == "connections" and method == "GET":
@@ -7078,8 +7246,11 @@ def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
                      "key": str(body["key"]).strip() if body.get("key") else old.get("key", ""),
                      "own": bool(body["own"]) if "own" in body else bool(old.get("own")),    # 🏠 the user's own computer
                      "auto": bool(body["auto"]) if "auto" in body else bool(old.get("auto", True))}      # may Auto pick it?
+            if old.get("models"):
+                entry["models"] = old["models"]
             c["apis"] = [x for x in c["apis"] if x["id"] != aid] + [entry]
             save_conn(c)
+            _health.pop("conn-" + aid, None)
             return public_conn()
         if route == "connections/api" and method == "DELETE":
             aid = (q.get("id") or [""])[0]
@@ -7088,6 +7259,10 @@ def conn_api(method: str, route: str, body: dict, q: dict) -> dict:
             return public_conn()
         if route == "connections/test" and method == "POST":
             ai = next((x for x in ai_connections() if x["conn"] == body.get("id")), None)
+            if ai and ai["cloud"]:
+                st = backend_status(ai, fresh=True)
+                ok, out = try_ai(ai, st["model"]) if st["up"] else (False, f"Couldn't reach {ai['label']}: {st.get('note') or 'offline'}")
+                return {"ok": ok, "result": out}
             if ai and not body.get("path"):   # an AI server: the bare /v1 address has nothing, so ask for its models
                 st = backend_status(ai, fresh=True)
                 return {"ok": st["up"], "result": (f"AI server answering. Models: {', '.join(st.get('models') or [st['model']])}. "
