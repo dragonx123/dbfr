@@ -67,3 +67,10 @@
 .brain-pin { display: inline-flex; align-items: center; gap: 4px; font-size: var(--font-ui-smaller); border: 1px solid var(--background-modifier-border); border-radius: 99px; padding: 0 4px 0 8px; }
 .brain-thumbs .brain-pin button { position: static; background: none; box-shadow: none; color: var(--text-muted); height: 22px; width: 22px; padding: 0; }
 .brain-find { width: 100%; margin-bottom: 8px; }
+/* Icons: a line in the colour of the words, over a soft shape in the theme's accent colour. */
+.brain-ico { width: 1.25em; height: 1.25em; flex: none; display: inline-block; fill: currentColor; stroke: none; vertical-align: -.26em; }
+.brain-ico .brain-soft { fill: var(--interactive-accent); opacity: .45; }
+button .brain-ico { pointer-events: none; }
+.brain-web.is-on .brain-soft, .brain-bubble .brain-soft { fill: currentColor; opacity: .3; }
+.brain-ico.is-check-circle { color: var(--color-green); } .brain-ico.is-x-circle, .brain-ico.is-warning { color: var(--color-red); }
+.brain-ico.is-check-circle .brain-soft, .brain-ico.is-x-circle .brain-soft, .brain-ico.is-warning .brain-soft { fill: currentColor; opacity: .25; }

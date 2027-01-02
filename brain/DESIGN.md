@@ -97,6 +97,7 @@ Always use the variables, never a new hex value. Every colour has a light, a dar
 
 - One set: [Phosphor](https://phosphoricons.com) duotone (MIT). A line in the colour of the words over a soft violet shape; on violet the soft shape follows the words.
 - Write the emoji in the code as before: `drawIcons` turns it into the icon. A new emoji needs a line in `DRAWN` and its `<symbol>` at the top of the page (a test checks).
+- The Obsidian plugin has its own copy of the ones it uses (`ART` in `obsidian/main.js`), with the theme's accent colour.
 - What the user or the AI wrote keeps its emoji. Green and red icons only for fine and wrong.
 - A button with only an icon needs a `title`. In a drop-down list the emoji is left out, so the words must be enough.
 

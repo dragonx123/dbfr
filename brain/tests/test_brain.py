@@ -3254,9 +3254,12 @@ class TestDesign(unittest.TestCase):
         drawn = dict(re.findall(r'"([\w-]+)": "([^"]+)"', re.search(r"const DRAWN = .*", page)[0]))
         there = set(re.findall(r'<symbol id="i-([\w-]+)"', page))
         self.assertEqual((set(drawn) | set(re.findall(r'ico\("([\w-]+)"', page))) - there, set())
-        emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u23E9-\u23FA\u20BF]")
+        emoji = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u23E9-\u23FA\u20BF]")
         used = set(emoji.findall(page)) | set(emoji.findall((brain / "brain.py").read_text(encoding="utf-8")))
         self.assertEqual(used - set("".join(drawn.values())), set())
+        plugin = (brain / "obsidian" / "main.js").read_text(encoding="utf-8")
+        drawn = "".join(re.findall(r'(?m)^  "([^"]+)": \["[\w-]+", "', plugin))
+        self.assertEqual(set(emoji.findall(plugin)) - set(drawn), set())
 
     def test_colours_are_readable_and_match_the_design_file(self):
         brain = Path(__file__).parents[1]
