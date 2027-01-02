@@ -802,6 +802,63 @@ class TestKeepingNotesSafe(VaultTest):
         with unittest.mock.patch.object(self.brain, "now", lambda: real() + datetime.timedelta(minutes=1)):
             return self.brain.do_backup(str(out))
 
+    def test_night_shift(self):
+        import datetime as D
+        b = self.brain
+        at = lambda day, h, m=0: unittest.mock.patch.object(b, "now", lambda: D.datetime(2027, 1, day, h, m).astimezone())
+        write(self.vault, "notes/plan.md", "# Plan\n- [ ] gate 📅 2027-01-03 ⏰ 02:00\n- [ ] shop 📅 2027-01-02\n- [ ] bank 📅 2027-01-03 ⏰ 14:00\n")
+        b.reindex()
+        today = lambda: {k: sorted(t["text"][:4] for t in v) for k, v in b.today_overview()["tasks"].items() if k != "open"}
+        with at(3, 1):
+            self.assertEqual(b.my_today().isoformat(), "2027-01-03")                    # off: the day ends at midnight
+            self.assertEqual(today(), {"overdue": ["shop"], "today": ["bank", "gate"], "soon": []})
+        for bad in ({"start": "06:00", "end": "18:00"}, {"start": "18:00", "end": "18:00"}, {"brief": "20:00"}, {"start": "6pm"}, {"end": None}):
+            with self.assertRaises(b.ApiError):
+                b.web_api("POST", "shift", {}, {"on": True, **bad})
+        self.assertFalse(b.shift()["on"])
+        self.addCleanup(b.SHIFT_FILE.unlink, missing_ok=True)
+        self.assertEqual(b.web_api("POST", "shift", {}, {"on": True}), {"on": True, "start": "18:00", "end": "06:00", "brief": "16:00", "nights": [], "first": ""})
+        with at(3, 1):
+            self.assertEqual(today(), {"overdue": [], "today": ["gate", "shop"], "soon": ["bank"]})
+            self.assertEqual(b.rel(b.do_journal("halfway")), "journal/2027-01-02.md")
+            self.assertEqual(b.brief_day(), "2027-01-02")
+            self.assertIn("work nights, 18:00 to 06:00", b.brief_facts())
+            self.assertFalse(b.briefing_window())
+        with at(3, 5, 59):
+            self.assertEqual(b.my_today().isoformat(), "2027-01-02")
+        with at(3, 6):
+            self.assertEqual(today(), {"overdue": ["gate", "shop"], "today": ["bank"], "soon": []})
+            self.assertEqual(b.brief_day(), "2027-01-02")                               # the last brief stays up...
+        with at(3, 16, 5):
+            self.assertEqual(b.brief_day(), "2027-01-03")                               # ...until the next one is due
+            self.assertTrue(b.briefing_window())
+        # a rotation: nights of the 2nd, 3rd and, in the other week, the 10th. Two weeks from Sunday December 27.
+        nights = [False] * 14
+        for i in (0, 6, 7):
+            nights[i] = True                                                           # Jan 2, Jan 3, and Dec 27 = Jan 10
+        for bad in ([True] * 7, ["x"] * 14):
+            with self.assertRaises(b.ApiError):
+                b.web_api("POST", "shift", {}, {"on": True, "nights": bad, "first": "2026-12-27"})
+        b.web_api("POST", "shift", {}, {"on": True, "nights": nights, "first": "2026-12-27"})
+        D_ = D.date
+        self.assertEqual([d for d in range(1, 29) if b.works(D_(2027, 1, d), b.shift())], [2, 3, 10, 16, 17, 24])
+        with at(4, 1):
+            self.assertEqual(b.my_today().isoformat(), "2027-01-03")                    # at work
+        with at(5, 1):
+            self.assertEqual(b.my_today().isoformat(), "2027-01-05")                    # a night off ends at midnight
+            self.assertEqual(b.brief_day(), "2027-01-04")
+        with at(4, 9):
+            self.assertEqual((b.brief_time(), b.brief_day()), (b.BRIEFING_TIME, "2027-01-04"))   # off: in the morning
+            self.assertIn("off tonight. My next shift starts Sunday at 18:00", b.brief_facts())
+        with at(3, 16, 5):
+            self.assertIn("I work tonight, 18:00 to 06:00", b.brief_facts())
+        self.assertEqual(b.task_day("x ⏰ 02:00", "2027-01-04", b.shift()), "2027-01-03")
+        self.assertEqual(b.task_day("x ⏰ 02:00", "2027-01-05", b.shift()), "2027-01-05")
+        b.web_api("POST", "shift", {}, {"on": False})
+        self.assertEqual(b.shift()["nights"], nights)                                   # kept for when it's turned on again
+        with at(3, 1):
+            self.assertEqual((b.my_today().isoformat(), b.brief_day()), ("2027-01-03", "2027-01-03"))
+
     def test_backup_is_tested(self):
         b = self.brain
         with self.assertRaises(b.ApiError):

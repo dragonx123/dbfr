@@ -44,7 +44,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.51.2"
+VERSION = "0.52.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -154,6 +154,90 @@ except ImportError:
 
 def now() -> dt.datetime:
     return dt.datetime.now().astimezone()
+
+
+# 🌙 Night shift (Status): "today" lasts until the shift ends, and the brief is written before it starts. The nights can follow
+# a rotation that repeats every two weeks; a night off is a normal day.
+SHIFT_FILE = VAULT / ".brain" / "shift.json"
+CLOCK_RE = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+
+
+def rotation_ok(nights, first) -> bool:
+    try:
+        return isinstance(nights, list) and len(nights) == 14 and all(isinstance(x, bool) for x in nights) and any(nights) and bool(dt.date.fromisoformat(first))
+    except (TypeError, ValueError):
+        return False
+
+
+def shift() -> dict:
+    """{on, start, end, brief, nights, first}: times as HH:MM; nights = 14 x true/false from the day `first`, [] = every night."""
+    out = {"on": False, "start": "18:00", "end": "06:00", "brief": "16:00", "nights": [], "first": ""}
+    try:
+        d = json.loads(SHIFT_FILE.read_text(encoding="utf-8"))
+        out.update({k: d[k] for k in ("start", "end", "brief") if CLOCK_RE.fullmatch(str(d.get(k)))}, on=d.get("on") is True)
+        if rotation_ok(d.get("nights"), d.get("first")):
+            out.update(nights=d["nights"], first=d["first"])
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def set_shift(body: dict) -> dict:
+    new = {**shift(), **{k: body[k] for k in ("start", "end", "brief") if k in body}, "on": body.get("on") is True}
+    if not all(CLOCK_RE.fullmatch(str(new[k])) for k in ("start", "end", "brief")):
+        raise ApiError(400, "Times look like 18:00.")
+    if new["on"] and not new["end"] < new["start"]:
+        raise ApiError(400, "This is for a shift that ends the next morning, like 18:00 to 06:00.")
+    if new["on"] and not new["end"] <= new["brief"] <= new["start"]:
+        raise ApiError(400, "Pick a brief time between the end of one shift and the start of the next.")
+    if "nights" in body:
+        picked = isinstance(body["nights"], list) and any(body["nights"])
+        if picked and not rotation_ok(body["nights"], body.get("first")):
+            raise ApiError(400, "Pick your nights again.")
+        new.update(nights=body["nights"] if picked else [], first=body["first"] if picked else "")
+    SHIFT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SHIFT_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(new), encoding="utf-8")
+    os.replace(tmp, SHIFT_FILE)
+    return new
+
+
+def works(day: dt.date, sh: dict) -> bool:
+    """Does a shift start in the evening of this day?"""
+    return sh["on"] and (not sh["nights"] or sh["nights"][(day - dt.date.fromisoformat(sh["first"])).days % 14])
+
+
+def my_today() -> dt.date:
+    """Today. The hours after midnight of a night at work still belong to the day the shift started."""
+    t, sh = now(), shift()
+    before = t.date() - dt.timedelta(days=1)
+    return before if works(before, sh) and f"{t:%H:%M}" < sh["end"] else t.date()
+
+
+def task_day(raw: str, due: str | None, sh: dict) -> str | None:
+    """The day a task belongs to: one at 02:00 in a night at work belongs to the evening before."""
+    m = TIME_RE.search(raw) if due and sh["on"] else None
+    if m and f"{int(m.group(1)):02d}:{m.group(2)}" < sh["end"]:
+        try:
+            before = dt.date.fromisoformat(due) - dt.timedelta(days=1)
+        except ValueError:
+            return due
+        return before.isoformat() if works(before, sh) else due
+    return due
+
+
+def brief_time(day: dt.date | None = None) -> str:
+    sh = shift()
+    return sh["brief"] if works(day or now().date(), sh) else BRIEFING_TIME
+
+
+def brief_day() -> str:
+    """Which day's brief to show. With night shift on, each one stays until the next is due."""
+    t = now()
+    if not shift()["on"]:
+        return t.date().isoformat()
+    due = brief_time(t.date())
+    return (t.date() - dt.timedelta(days=1) if f"{t:%H:%M}" < (due if CLOCK_RE.fullmatch(due) else "08:00") else t.date()).isoformat()
 
 
 def slugify(text: str, limit: int = 60) -> str:
@@ -1304,7 +1388,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
                 "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends()), "speak": bool(TTS_URL),
                 "vision": bool(CHAT_PC_URL or CHAT_LAPTOP_URL),
                 "web_search": bool(SEARCH_URL), "video_notes": bool(video_connection()), "reminders": ntfy_ready(), "ntfy_topic": NTFY_TOPIC if ntfy_ready() else "",
-                "updates": update_ready(), "home_login": home_login.on, "login": bool(os.environ.get("BRAIN_TOKEN"))}
+                "updates": update_ready(), "shift": shift(), "home_login": home_login.on, "login": bool(os.environ.get("BRAIN_TOKEN"))}
     if route == "notes" and method == "GET":
         con = reindex()
         mt = dict(con.execute("SELECT path, mtime FROM files"))
@@ -1490,6 +1574,8 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
             return {"path": rel(save_review(int(body.get("offset", 0)), body.get("reflection", "")))}
     if route == "today" and method == "GET":
         return {**today_overview(), "look": needs_a_look()}
+    if route == "shift" and method == "POST":      # 🌙 night shift
+        return set_shift(body)
     if route == "brief" and method == "GET":   # ☀️ today's brief, written in the background the first time it's asked for
         st = brief_state()
         return start_brief() if st["status"] == "none" and not st["error"] and chat_backends() else st
@@ -3610,6 +3696,14 @@ def brief_facts(level: int = CHAT_LEVEL) -> str:
         return _task_label(t, lv) + (f" at {int(m.group(1)):02d}:{m.group(2)}" if m else "")
     T = ov["tasks"]
     out = [f"Today: {ov['weekday']} {ov['date']}"]
+    if (sh := shift())["on"]:
+        day = my_today()
+        if not works(day, sh):
+            ahead = next(n for n in range(1, 15) if works(day + dt.timedelta(days=n), sh))
+            out.append(f"I work night shifts and I'm off tonight. My next shift starts {day + dt.timedelta(days=ahead):%A} at {sh['start']}.")
+        else:
+            out.append((f"I work tonight, {sh['start']} to {sh['end']}." if sh["nights"] else f"I usually work nights, {sh['start']} to {sh['end']}. Don't assume I work tonight.")
+                       + " My day starts in the afternoon and ends after midnight, so greet me for that, never with good morning.")
     wl = weather_line()
     out += [f"Weather: {wl}"] if wl else []
     out += [f"Overdue: {task(t)} (was due {t['due']})" for t in T["overdue"][:8]]
@@ -3640,7 +3734,7 @@ _brief_lock, _brief_writing = threading.Lock(), {"date": None}
 
 def brief_state() -> dict:
     """Today's ☀️ brief for the Today page: ready (with its text), writing, or none (maybe with an error)."""
-    today = now().date().isoformat()
+    today = brief_day()
     row = last_job("brief")
     info = json.loads(row[1]) if row else {}
     if info.get("date") != today:
@@ -3654,7 +3748,7 @@ def brief_state() -> dict:
 
 def write_brief(force: bool = False) -> None:
     """Have the local AI write today's brief (PC if it's on, else the mini PC or NAS) and keep it for the day."""
-    today = now().date().isoformat()
+    today = brief_day()
     with _brief_lock:
         if _brief_writing["date"] == today or (not force and brief_state()["status"] == "ready"):
             return
@@ -3664,8 +3758,8 @@ def write_brief(force: bool = False) -> None:
             b, why = pick_backend("auto")
             if not b:
                 raise RuntimeError(f"no AI is on right now ({why})")
-            text = chat_complete([{"role": "system", "content": "You write a person's short, friendly morning brief."},
-                                  {"role": "user", "content": BRIEF_PROMPT.format(facts=brief_facts(CHAT_LEVEL))}],
+            text = chat_complete([{"role": "system", "content": "You write a person's short, friendly brief for the day ahead."},
+                                  {"role": "user", "content": (BRIEF_PROMPT.replace("morning brief", "brief") if shift()["on"] else BRIEF_PROMPT).format(facts=brief_facts(CHAT_LEVEL))}],
                                  max_tokens=500)
             if not text:
                 raise RuntimeError("the AI sent back an empty answer")
@@ -3681,7 +3775,7 @@ def write_brief(force: bool = False) -> None:
 
 def start_brief(force: bool = False) -> dict:
     threading.Thread(target=write_brief, args=(force,), daemon=True).start()
-    return {"status": "writing", "date": now().date().isoformat()}
+    return {"status": "writing", "date": brief_day()}
 
 
 CONTINUE_ASK = ("Your last answer was cut off. Continue it from exactly where it stops: start with the next word, and don't "
@@ -4624,10 +4718,10 @@ def do_remember(fact: str, tags=None, privacy=None) -> Path:
 
 
 def do_journal(text: str) -> Path:
-    p = VAULT / "journal" / f"{now():%Y-%m-%d}.md"
+    p = VAULT / "journal" / f"{my_today()}.md"
     p.parent.mkdir(parents=True, exist_ok=True)
     if not p.exists():
-        p.write_text(f"# {now():%A, %B %d %Y}\n", encoding="utf-8")
+        p.write_text(f"# {my_today():%A, %B %d %Y}\n", encoding="utf-8")
     with p.open("a", encoding="utf-8") as fh:
         fh.write(f"\n- **{now():%H:%M}** {text.strip()}\n")
     return p
@@ -4683,7 +4777,7 @@ def list_tasks(include_done: bool = False, max_level: int = OWNER) -> list[dict]
     con = reindex()
     hidden = hidden_from(con, max_level)
     titles = dict(con.execute("SELECT path, title FROM docs"))
-    out = []
+    out, sh = [], shift()
     for p in all_notes():
         r = rel(p)
         if r in hidden or r.startswith(SKILLS + "/"):      # checklists in a skill are for the AI, not your tasks
@@ -4700,6 +4794,7 @@ def list_tasks(include_done: bool = False, max_level: int = OWNER) -> list[dict]
             due = DUE_RE.search(t)
             out.append({"path": r, "title": titles.get(r, p.stem), "index": idx, "done": done,
                         "text": DONE_RE.sub("", t).strip(), "raw": t, "due": due.group(1) if due else None,
+                        "day": task_day(t, due.group(1) if due else None, sh),
                         "mtime": p.stat().st_mtime})
     out.sort(key=lambda x: (x["done"], x["due"] or "9999", -x["mtime"]))
     return out
@@ -4761,12 +4856,12 @@ def today_overview() -> dict:
     con = reindex()
     titles = dict(con.execute("SELECT path, title FROM docs"))
     lv = levels(con)
-    today = now().date()
+    today = my_today()
     tasks = list_tasks()
     week = (today + dt.timedelta(days=7)).isoformat()
-    t_over = [t for t in tasks if t["due"] and t["due"] < today.isoformat()]
-    t_today = [t for t in tasks if t["due"] == today.isoformat()]
-    t_soon = [t for t in tasks if t["due"] and today.isoformat() < t["due"] <= week]
+    t_over = [t for t in tasks if t["day"] and t["day"] < today.isoformat()]
+    t_today = [t for t in tasks if t["day"] == today.isoformat()]
+    t_soon = [t for t in tasks if t["day"] and today.isoformat() < t["day"] <= week]
     notes = []
     for p in all_notes():
         r = rel(p)
@@ -5583,7 +5678,7 @@ def schedule(st: dict | None, grade: int, today: dt.date) -> dict:
 
 
 def study_overview() -> dict:
-    today = now().date().isoformat()
+    today = my_today().isoformat()
     d = load_study()
     lv = levels(reindex())
     decks, seen = [], set()
@@ -5601,7 +5696,7 @@ def study_overview() -> dict:
         decks.append({"path": path, "title": title_of_path(path), "level": lv.get(path, 0),
                       "total": len(cards), "due": due, "new": new})
     log = d.get("log", {})
-    streak, day = 0, now().date()
+    streak, day = 0, my_today()
     if not log.get(today):
         day -= dt.timedelta(days=1)          # today not done yet: the streak still counts up to yesterday
     while log.get(day.isoformat()):
@@ -5622,7 +5717,7 @@ def title_of_path(path: str) -> str:
 
 def study_cards(path: str = "", folder: str = "", cram: bool = False) -> list[dict]:
     """Cards to review now: everything due, then some new ones. `cram`: every card, due or not."""
-    today = now().date().isoformat()
+    today = my_today().isoformat()
     d = load_study()
     due, new, rest, seen = [], [], [], set()
     for p, cards in all_cards().items():
@@ -5634,7 +5729,7 @@ def study_cards(path: str = "", folder: str = "", cram: bool = False) -> list[di
             seen.add(c["id"])
             st = d["cards"].get(c["id"])
             item = dict(c, path=p, title=title_of_path(p), state=st,   # next: days until it comes back, per grade
-                        next={str(g): schedule(st, g, now().date())["ivl"] for g in (1, 2, 3, 4)})
+                        next={str(g): schedule(st, g, my_today())["ivl"] for g in (1, 2, 3, 4)})
             (new if not st else due if st["due"] <= today else rest).append(item)
     due.sort(key=lambda c: c["state"]["due"])
     out = due + new[:NEW_PER_SESSION]
@@ -5644,7 +5739,7 @@ def study_cards(path: str = "", folder: str = "", cram: bool = False) -> list[di
 def grade_card(cid: str, grade: int) -> dict:
     if not re.fullmatch(r"[0-9a-f]{16}", cid or "") or grade not in (1, 2, 3, 4):
         raise ApiError(400, "bad card or grade")
-    today = now().date()
+    today = my_today()
     with _study_lock:
         d = load_study()
         d["undo"] = {"id": cid, "prev": d["cards"].get(cid), "day": today.isoformat()}  # ↩ the last grade can be taken back
@@ -5801,7 +5896,7 @@ ROUND_SIZE = 4
 def work_specs(d: dict | None = None) -> tuple[list[dict], list[dict]]:
     """(specs, other notes in work/). A spec: {path, title, state, missed, due}."""
     d = d or load_study()
-    saved, today = d.get("specs") or {}, now().date().isoformat()
+    saved, today = d.get("specs") or {}, my_today().isoformat()
     con = reindex()
     specs, other = [], []
     for path, title in con.execute("SELECT path, title FROM docs WHERE path LIKE ? ORDER BY title COLLATE NOCASE", (WORK + "/%",)):
@@ -5850,7 +5945,7 @@ def _work_note(path: str) -> str:
 
 def grade_spec(path: str, got: bool) -> dict:
     p = _work_note(path)
-    today = now().date()
+    today = my_today()
     with _study_lock:
         d = load_study()
         e = d.setdefault("specs", {}).setdefault(p, {})
@@ -6801,11 +6896,11 @@ def housekeeping_worker(interval: int = 20) -> None:
     while True:
         run("history", history_scan)
         run("reminders", reminder_scan)
-        if chat_backends() and briefing_window() and brief_state() == {"status": "none", "date": now().date().isoformat(), "error": ""}:
+        if chat_backends() and briefing_window() and brief_state() == {"status": "none", "date": brief_day(), "error": ""}:
             start_brief()   # ☀️ have today's brief ready on the Today page
         if ntfy_ready() and BRIEFING_TIME.lower() not in ("off", "no", "none", ""):
             last = last_job("briefing")
-            if _due(BRIEFING_TIME, last[0] if last else None, 20) and briefing_window():
+            if _due(brief_time(), last[0] if last else None, 8 if shift()["on"] else 20) and briefing_window():
                 run("briefing", send_briefing)
         run("voice", lambda: voice_scan(log))
         if RERANK_SWITCH:
@@ -7665,7 +7760,7 @@ def watch_alert(w: dict, message: str) -> None:
     """Tell the user: a task due today (shows on the Today page) and, with phone reminders on, a notification."""
     name = w.get("title") or re.sub(r"^https?://(www\.)?", "", w["url"])[:60]
     with _lock:
-        add_task(inert(f"👁 {name}: {message}")[:300] + f" {w['url']}", due=now().date().isoformat())
+        add_task(inert(f"👁 {name}: {message}")[:300] + f" {w['url']}", due=my_today().isoformat())
     if ntfy_ready():
         try:
             notify(name, message, 4, click=w["url"])
@@ -8238,7 +8333,8 @@ def briefing_text() -> tuple[str, str]:
     if ov["inbox_count"]:
         lines.append(f"• {ov['inbox_count']} note{'s' if ov['inbox_count'] != 1 else ''} in your inbox to sort")
     n = len(tasks["today"]) + len(tasks["overdue"])
-    title = f"Good morning: {n} task{'s' if n != 1 else ''} today" if n else "Good morning: nothing due today"
+    hello = "Before your shift" if works(now().date(), shift()) else "Good morning"
+    title = f"{hello}: {n} task{'s' if n != 1 else ''} today" if n else f"{hello}: nothing due today"
     return title, "\n".join(lines) or "Nothing due. Enjoy your day!"
 
 
@@ -8246,7 +8342,7 @@ def briefing_window(t: dt.datetime | None = None, hours: float = 3) -> bool:
     """Only send the morning briefing within a few hours of its time (not at 6 pm after a restart)."""
     t = t or now()
     try:
-        h, m = (int(x) for x in BRIEFING_TIME.split(":"))
+        h, m = (int(x) for x in brief_time().split(":"))
     except ValueError:
         return False
     at = t.replace(hour=h, minute=m, second=0, microsecond=0)
@@ -8504,7 +8600,7 @@ def doctor() -> list[dict]:
             try:
                 urllib.request.urlopen(NTFY_URL + "/v1/health", timeout=5).read()
                 last = last_job("briefing")
-                when = "off" if BRIEFING_TIME.lower() in ("off", "no", "none", "") else f"daily at {BRIEFING_TIME}"
+                when = "off" if BRIEFING_TIME.lower() in ("off", "no", "none", "") else f"daily at {brief_time()}"
                 add("Phone reminders", "ok", f"ntfy, topic {NTFY_TOPIC} · morning briefing {when}"
                     + (f" · last sent {dt.datetime.fromtimestamp(last[0]):%a %H:%M}" if last else ""))
             except Exception as e:
@@ -8769,7 +8865,7 @@ def call_tool(name: str, a: dict, level: int = PUBLIC) -> str:
         made = build_wiki(a["path"])
         return ("Wiki pages written: " + ", ".join(made)) if made else "No wiki pages came out of that note."
     if name == "journal":
-        guard(VAULT / "journal" / f"{now():%Y-%m-%d}.md")
+        guard(VAULT / "journal" / f"{my_today()}.md")
         return f"Logged -> {rel(do_journal(a['text']))}"
     raise ValueError(f"unknown tool: {name}")
 
