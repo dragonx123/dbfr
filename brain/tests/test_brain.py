@@ -3248,6 +3248,16 @@ class TestDesign(unittest.TestCase):
         self.assertEqual(off("font-size", {12, 13, 14, 15, 16, 18, 20, 22, 28, 34, 40}), [])
         self.assertEqual(off("border-radius", {3, 6, 10, 14, 20, 28, 99}), [])
 
+    def test_every_emoji_has_an_icon(self):
+        brain = Path(__file__).parents[1]
+        page = (brain / "web" / "index.html").read_text(encoding="utf-8")
+        drawn = dict(re.findall(r'"([\w-]+)": "([^"]+)"', re.search(r"const DRAWN = .*", page)[0]))
+        there = set(re.findall(r'<symbol id="i-([\w-]+)"', page))
+        self.assertEqual((set(drawn) | set(re.findall(r'ico\("([\w-]+)"', page))) - there, set())
+        emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u23E9-\u23FA\u20BF]")
+        used = set(emoji.findall(page)) | set(emoji.findall((brain / "brain.py").read_text(encoding="utf-8")))
+        self.assertEqual(used - set("".join(drawn.values())), set())
+
     def test_colours_are_readable_and_match_the_design_file(self):
         brain = Path(__file__).parents[1]
         page = (brain / "web" / "index.html").read_text(encoding="utf-8")

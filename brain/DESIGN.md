@@ -93,6 +93,13 @@ Always use the variables, never a new hex value. Every colour has a light, a dar
 - **Lists:** rows with space between them, not a card per row. Buttons for a row sit on its right, or below it on a phone.
 - **Chips** (`.chip`, `.due`): small pills for facts such as a date. Not for buttons.
 
+## Icons
+
+- One set: [Phosphor](https://phosphoricons.com) duotone (MIT). A line in the colour of the words over a soft violet shape; on violet the soft shape follows the words.
+- Write the emoji in the code as before: `drawIcons` turns it into the icon. A new emoji needs a line in `DRAWN` and its `<symbol>` at the top of the page (a test checks).
+- What the user or the AI wrote keeps its emoji. Green and red icons only for fine and wrong.
+- A button with only an icon needs a `title`. In a drop-down list the emoji is left out, so the words must be enough.
+
 ## Phones
 
 - 900 px and narrower: the side menu slides in, and the dock appears at the bottom. 600 px and narrower: one column.
