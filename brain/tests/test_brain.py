@@ -2025,6 +2025,60 @@ class TestServer(VaultTest):
         time.sleep(0.2)
         self.assertEqual(exits, [0])                                 # once
 
+    def test_no_login_at_home_only_when_turned_on(self):
+        b = self.brain
+        home = lambda path="/api/notes", body=None, method=None: self.call(path, "home", body, method)[0]
+        self.assertEqual(home(), 401)                                            # off by default
+        self.assertEqual(home("/api/login/home", {"on": True}), 401)
+        code, out = self.call("/api/login/home", "owner-token", {"on": True})
+        self.assertEqual((code, json.loads(out)["here"]), (200, True))
+        self.assertEqual(home(), 200)
+        self.assertEqual(self.call("/api/notes")[0], 401)                        # the page has to ask for it
+        self.assertEqual(json.loads(self.call("/api/login/home")[1]), {"home": True})
+        for path in ("/mcp", "/api/login/code"):                                 # AI apps, and codes that work everywhere
+            self.assertIn(home(path, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), (401, 403), path)
+        for _ in range(12):
+            self.call("/mcp", "home", {})
+        self.assertEqual(home(), 200)                                            # not counted as wrong tokens
+        self.assertEqual(self.mcp_search("agent-token")[0], 200)                 # an agent lives here: the token again
+        self.assertEqual(home(), 401)
+        self.assertEqual(self.call("/api/notes", "owner-token")[0], 200)
+        again = type(b.home_login)()
+        self.assertTrue(again.on)                                                # kept after a restart
+        self.assertFalse(again.near("127.0.0.1", self.heads()))
+
+    def heads(self, host="192.168.0.10:8765", **more):
+        import email.message
+        m = email.message.Message(); m["Host"] = host
+        for k, v in more.items():
+            m[k.replace("_", "-")] = v
+        return m
+
+    def test_who_is_at_home(self):
+        b = self.brain
+        h = type(b.home_login)()
+        h.gateway = lambda: "172.18.0.1"
+        near = lambda peer, *a, **k: h.near(peer, self.heads(*a, **k))
+        for peer in ("192.168.0.50", "10.1.2.3", "100.101.102.103", "::ffff:192.168.0.50", "fd7a:115c:a1e0::5"):
+            self.assertTrue(near(peer), peer)
+        for peer in ("203.0.113.9", "172.18.0.1", "172.18.0.7", "100.1.2.3", "2001:db8::1", "x", ""):
+            self.assertFalse(near(peer), peer)
+        lan = "192.168.0.50"
+        for name in ("nas:8765", "nas.local", "box.tail1.ts.net:8443", "[fd7a:115c:a1e0::5]:8765"):
+            self.assertTrue(near(lan, name), name)
+        for name in ("evil.example", "evil.example:8765", "203.0.113.9", "", "[x"):        # a website's own name pointed at the brain
+            self.assertFalse(near(lan, name), name)
+        self.assertFalse(near(lan, Origin="http://evil.example"))
+        self.assertFalse(near(lan, Origin="http://localhost")); self.assertFalse(near(lan, Origin="null"))
+        self.assertTrue(near(lan, Origin="http://192.168.0.10:8765"))
+        self.assertFalse(near(lan, X_Forwarded_For="203.0.113.9")); self.assertFalse(near(lan, CF_Connecting_IP="203.0.113.9"))
+        self.assertFalse(near(lan, X_Forwarded_For="192.168.0.9, 203.0.113.9"))
+        ts = dict(host="box.tail1.ts.net:8443", X_Forwarded_For="100.101.102.103")
+        self.assertTrue(near("172.18.0.1", **ts, Tailscale_User_Login="me"))                  # tailscale serve
+        self.assertFalse(near("172.18.0.1", **ts))
+        self.assertFalse(near("172.18.0.1", **ts, Tailscale_User_Login="me", Tailscale_Funnel_Request="?1"))
+        self.assertFalse(near("172.18.0.1", "box.tail1.ts.net", X_Forwarded_For="203.0.113.9", Tailscale_User_Login="me"))
+
     def test_log_in_with_a_code(self):
         b = self.brain
         self.assertEqual(self.call("/api/login/code", None, {})[0], 401)

@@ -44,7 +44,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.49.1"
+VERSION = "0.50.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1304,7 +1304,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
                 "folders": FOLDERS, "chat": bool(chat_backends()), "wake": bool(WOL_MAC), "voice": bool(stt_backends()), "speak": bool(TTS_URL),
                 "vision": bool(CHAT_PC_URL or CHAT_LAPTOP_URL),
                 "web_search": bool(SEARCH_URL), "video_notes": bool(video_connection()), "reminders": ntfy_ready(), "ntfy_topic": NTFY_TOPIC if ntfy_ready() else "",
-                "updates": update_ready()}
+                "updates": update_ready(), "home_login": home_login.on, "login": bool(os.environ.get("BRAIN_TOKEN"))}
     if route == "notes" and method == "GET":
         con = reindex()
         mt = dict(con.execute("SELECT path, mtime FROM files"))
@@ -8315,7 +8315,7 @@ def doctor() -> list[dict]:
     free = shutil.disk_usage(VAULT).free / 2**30
     add("Disk space", "ok" if free > 2 else "warn", f"{free:.1f} GB free", "" if free > 2 else "Free up space on the NAS.")
     add("Login token", "ok" if os.environ.get("BRAIN_TOKEN") else "warn",
-        "set" if os.environ.get("BRAIN_TOKEN") else "not set: anyone on your network could open the brain",
+        ("set" + ("; not asked at home or on Tailscale" if home_login.on else "")) if os.environ.get("BRAIN_TOKEN") else "not set: anyone on your network could open the brain",
         "" if os.environ.get("BRAIN_TOKEN") else "Set BRAIN_TOKEN (install.sh does this for you).")
     n, where = login_guard.summary()
     if n:
@@ -8770,6 +8770,105 @@ class LoginGuard:
 login_guard = LoginGuard()
 
 
+class HomeLogin:
+    """🏠 No login at home or on Tailscale, if the user turned it on. It's for people: AI apps (/mcp) always need their key,
+    and a device an agent connects from keeps needing the token, because the web app shows private notes too."""
+    NETS = ("10.0.0.0/8", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "::1/128", "fe80::/10", "fd7a:115c:a1e0::/48")
+
+    def __init__(self):
+        self.lock, self.file, self.known = threading.Lock(), None, {}
+
+    def _load(self) -> dict:
+        f = VAULT / ".brain" / "home-login.json"
+        if self.file != f:
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                d = {}
+            self.known = {"on": d.get("on") is True, "agents": [str(a) for a in d.get("agents") or []][-50:]} if isinstance(d, dict) else {"on": False, "agents": []}
+            self.file = f
+        return self.known
+
+    def _save(self) -> None:
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.known), encoding="utf-8")
+        os.replace(tmp, self.file)
+
+    @property
+    def on(self) -> bool:
+        with self.lock:
+            return self._load()["on"]
+
+    def set(self, on: bool) -> None:
+        with self.lock:
+            self._load()["on"] = on
+            self._save()
+
+    def agent_at(self, who: str) -> None:
+        """An agent connects from this address."""
+        ip = self._ip(who)
+        with self.lock:
+            if ip and str(ip) not in self._load()["agents"]:
+                self.known["agents"] = (self.known["agents"] + [str(ip)])[-50:]
+                self._save()
+
+    @staticmethod
+    def _ip(text: str):
+        import ipaddress
+        try:
+            ip = ipaddress.ip_address(text.strip().strip("[]").split("%")[0])
+        except ValueError:
+            return None
+        return getattr(ip, "ipv4_mapped", None) or ip
+
+    @staticmethod
+    def gateway() -> str:
+        """In Docker, things the NAS itself passes on arrive from this address, whoever sent them."""
+        try:
+            for ln in Path("/proc/net/route").read_text().splitlines()[1:]:
+                f = ln.split()
+                if f[1] == "00000000" and f[2] != "00000000":
+                    return socket.inet_ntoa(bytes.fromhex(f[2])[::-1])
+        except (OSError, ValueError, IndexError):
+            pass
+        return ""
+
+    def _near(self, text: str) -> bool:
+        import ipaddress
+        ip = self._ip(text)
+        with self.lock:
+            agents = self._load()["agents"]
+        return bool(ip) and str(ip) not in agents and any(ip.version == n.version and ip in n for n in map(ipaddress.ip_network, self.NETS))
+
+    def _own_name(self, host: str) -> bool:
+        """The address typed in the browser is this brain's. Otherwise a website could point its own name at the brain and read it."""
+        host = urllib.parse.urlsplit("//" + host).hostname or ""
+        mine = (urllib.parse.urlsplit(PUBLIC_URL).hostname or "") if PUBLIC_URL else ""
+        return bool(host) and (self._near(host) or host == mine or "." not in host and ":" not in host
+                               or host.endswith((".ts.net", ".local", ".lan", ".home.arpa")))
+
+    def near(self, peer: str, headers) -> bool:
+        """This request comes from a device at home or on Tailscale, and straight from the brain's own page."""
+        try:
+            origin = headers.get("Origin", "")
+            if not self._own_name(headers.get("Host", "")) or origin and urllib.parse.urlsplit(origin).netloc != headers.get("Host"):
+                return False
+        except ValueError:
+            return False
+        if headers.get("Tailscale-Funnel-Request") or any(headers.get(h) for h in ("Forwarded", "CF-Connecting-IP", "X-Real-IP", "Via")):
+            return False
+        sent_by = [x for h in headers.get_all("X-Forwarded-For") or [] for x in h.split(",")]
+        if not all(self._near(x) for x in sent_by):       # passed on by something at home, but it came from outside
+            return False
+        if peer == self.gateway():                        # passed on by the NAS: only Tailscale says who it was
+            return bool(sent_by and headers.get("Tailscale-User-Login"))
+        return self._near(peer)
+
+
+home_login = HomeLogin()
+
+
 class LoginCode:
     """A short code to log in a new device (as a QR code, or typed in). It works once, for 5 minutes, and
     only one exists at a time. 5 wrong tries, from anywhere, end it."""
@@ -8893,8 +8992,12 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
             fwd = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()[:64]   # Tailscale serve / a proxy
             return f"{ip} via {fwd}" if fwd else ip
 
-        def _authed(self) -> bool:
-            if not token:
+        def _at_home(self) -> bool:
+            """No token needed: turned on, and the web app asks for it ("Bearer home", which another website can't send)."""
+            return self.headers.get("Authorization") == "Bearer home" and home_login.on and home_login.near(self.client_address[0], self.headers)
+
+        def _authed(self, home: bool = True) -> bool:
+            if not token or home and self._at_home():
                 return True
             who = self._client()
             wait = login_guard.blocked(who)
@@ -8904,7 +9007,7 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 return False
             if hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}"):
                 return True
-            if self.headers.get("Authorization"):
+            if self.headers.get("Authorization") not in (None, "", "Bearer home"):
                 login_guard.failed(who)
             self._send(401, {"error": "missing or wrong token"})
             return False
@@ -8917,10 +9020,20 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
 
         def _api(self, method):
             u = urlsplit(self.path)
+            if u.path == "/api/login/home" and method == "GET":      # the login page asks: is a login needed here?
+                return self._send(200, {"home": bool(token) and home_login.on and home_login.near(self.client_address[0], self.headers)})
             if not self._authed():
                 return
             try:
                 body = self._body() if method in ("POST", "PUT") else {}
+                real = not token or not self._at_home()
+                if u.path == "/api/login/home" and method == "POST":
+                    if body.get("on") is True and not real:
+                        raise ApiError(403, "Log in with the token to change this.")
+                    home_login.set(body.get("on") is True)
+                    return self._send(200, {"on": home_login.on, "here": home_login.near(self.client_address[0], self.headers), "seen": self._client()})
+                if u.path == "/api/login/code" and method == "POST" and not real:      # a code is worth the token, and that works everywhere
+                    raise ApiError(403, "This device is open without a login, so it can't log in others. At home or on Tailscale, just open Brain's address on the new device.")
                 self._send(200, web_api(method, u.path[len("/api/"):], parse_qs(u.query), body))
             except ApiError as e:
                 self._send(e.code, {"error": str(e), **e.extra})
@@ -9076,7 +9189,8 @@ def mcp_http(host: str, port: int, token: str | None) -> None:
                 level = LOCAL       # an AI running on your own hardware
             elif AGENT_TOKEN and hmac.compare_digest(auth, f"Bearer {AGENT_TOKEN}"):
                 level = PUBLIC      # an agent: normal notes only, and this key can't open the web app
-            elif self._authed():
+                home_login.agent_at(self.headers.get("X-Forwarded-For", "").split(",")[0].strip() or self.client_address[0])
+            elif self._authed(home=False):
                 level = PUBLIC      # any other AI app (could be a cloud AI): normal notes only
             else:
                 return
