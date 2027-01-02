@@ -5274,7 +5274,8 @@ function showChat() {
   if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); if (CHAT.sendNow) setTimeout(() => { if (inp.isConnected && !CHAT.busy) sendChat(); }, 0); }
   CHAT.sendNow = false;
   const addPics = async files => {
-    for (const f of files.filter(f => f.type.startsWith("image/")).slice(0, 4 - CHAT.pics.length)) {
+    const cloud = (CHAT.status?.conns || []).some(c => c.cloud && CHAT.backend.startsWith(`conn:${c.conn}:`));      // no limit for a cloud AI
+    for (const f of files.filter(f => f.type.startsWith("image/")).slice(0, cloud ? 99 : 4 - CHAT.pics.length)) {
       try { CHAT.pics.push(await shrinkImage(f)); } catch (e) { toast(e.message); }
     }
     renderThumbs();

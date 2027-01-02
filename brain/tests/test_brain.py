@@ -4347,22 +4347,58 @@ class TestAiWithAKey(VaultTest):
     def sent(self):
         return [x["body"] for x in FakeCloud.log if "body" in x and x["body"].get("stream")]
 
-    def test_an_ai_that_keeps_looking_things_up_still_has_to_answer(self):
-        look = lambda n: [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": f"c{n}", "function": {
-            "name": "search_brain", "arguments": json.dumps({"query": f"garden {n}"})}}]}, "finish_reason": "tool_calls"}]}]
-        say = [{"choices": [{"delta": {"content": "Roses."}, "finish_reason": "stop"}]}]
-        n = self.b.LOOKS_CLOUD
-        events, text, errors = self.ask_with(*[look(i) for i in range(n - 1)], say)
+    LOOK = staticmethod(lambda n: [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": f"c{n}", "function": {
+        "name": "search_brain", "arguments": json.dumps({"query": f"garden {n}"})}}]}, "finish_reason": "tool_calls"}]}])
+    SAY = [{"choices": [{"delta": {"content": "Roses."}, "finish_reason": "stop"}]}]
+
+    def test_a_cloud_ai_can_look_things_up_as_often_as_it_likes(self):
+        events, text, errors = self.ask_with(*[self.LOOK(i) for i in range(30)], self.SAY)
         self.assertEqual((text, errors), ("Roses.", []))
-        last = self.sent()[-1]
-        self.assertEqual(last["tool_choice"], "none")                # the last round is for the answer
-        self.assertIn(self.b.ANSWER_NOW, last["messages"][-1]["content"])
-        self.assertNotIn("tool_choice", self.sent()[0])
-        events, text, errors = self.ask_with(*[look(i) for i in range(n)], say)      # it looks anyway: told once more, without tools
+        self.assertEqual(len([e for e in events if e["type"] == "tool"]), 30)
+        self.assertNotIn("tool_choice", self.sent()[-1])
+        # the very same lookup again and again: it has to answer now
+        events, text, errors = self.ask_with(*[self.LOOK(1)] * self.b.SAME_LOOKS, self.SAY)
         self.assertEqual((text, errors), ("Roses.", []))
-        self.assertNotIn("tools", self.sent()[-1])
-        events, text, errors = self.ask_with(*[look(i) for i in range(n + 3)])       # never answers: says so, and stops
+        self.assertEqual(self.sent()[-1]["tool_choice"], "none")
+        self.assertIn(self.b.ANSWER_NOW, self.sent()[-1]["messages"][-1]["content"])
+        events, text, errors = self.ask_with(*[self.LOOK(1)] * 9)          # never answers: says so, and stops
         self.assertEqual((text, errors), ("", [self.b.NO_ANSWER]))
+
+    def test_your_own_ai_answers_after_its_last_lookup(self):
+        self.b.AI_PROVIDERS["nvidia"]["base"] = "http://elsewhere.invalid/v1"
+        self.b.web_api("POST", "connections/api", {}, {"name": "box", "base": CLOUD_URL + "/v1", "key": "good-key"})
+        FakeCloud.replies[:] = [(200, self.LOOK(i)) for i in range(self.b.LOOKS - 1)] + [(200, self.SAY)]
+        ev = list(self.b.chat_stream([{"role": "user", "content": "what do my notes say about the garden?"}], "conn:box:smart-1"))
+        self.assertEqual("".join(e["text"] for e in ev if e["type"] == "text"), "Roses.")
+        self.assertEqual(self.sent()[-1]["tool_choice"], "none")
+
+    def test_a_busy_or_full_cloud_ai_is_asked_again(self):
+        self.b.BUSY_WAITS = (0, 0)
+        self.use("nvidia")
+        said = lambda ev: ("".join(e["text"] for e in ev if e["type"] == "text"), [e["message"] for e in ev if e["type"] == "error"])
+        ask = lambda text, *replies: (FakeCloud.log.clear(), FakeCloud.replies.__setitem__(slice(None), list(replies)),
+                                      said(list(self.b.chat_stream([{"role": "user", "content": text}], "conn:nvidia:smart-1"))))[2]
+        busy, full = (429, {"error": {"message": "Too many requests"}}), (400, {"error": {"message": "maximum context length is 9000 tokens"}})
+        self.assertEqual(ask("hello garden", busy, busy), ("Hello there.", []))
+        self.assertIn("limit", ask("hello garden", busy, busy, busy)[1][0])
+        self.assertIn("limit", ask("hello garden", (429, {"error": {"message": "Daily quota used up"}}))[1][0])
+        self.assertEqual(ask("garden " * 2000, full, full), ("Hello there.", []))
+        a, b, c = (len(json.dumps(x["messages"])) for x in self.sent())
+        self.assertTrue(a > b > c)
+        self.assertEqual(len({x["messages"][0]["content"] for x in self.sent()}), 1)      # the rules stay whole
+
+    def test_a_cloud_ai_gets_the_whole_chat_but_never_private_notes(self):
+        write(self.vault, "notes/garden.md", "---\nprivate: true\n---\n# Garden\nsecret garden flamingo")
+        write(self.vault, "notes/garden2.md", "---\nprivate: local\n---\n# Garden two\nlocal garden walrus")
+        self.use("nvidia", models=("fast-1",))
+        FakeCloud.log.clear()
+        FakeCloud.replies[:] = [(200, self.LOOK(1)), (200, self.SAY)]
+        long = [{"role": r, "content": f"{r} {i} " + "x" * 2000} for i in range(40) for r in ("user", "assistant")]
+        list(self.b.chat_stream(long + [{"role": "user", "content": "what do my notes say about the garden?"}], "conn:nvidia:fast-1"))
+        told = json.dumps(self.sent()[-1])
+        self.assertIn("user 0 xxx", told)
+        self.assertNotIn("flamingo", told)
+        self.assertNotIn("walrus", told)
 
     def test_an_answer_that_goes_missing_is_asked_for_once_or_explained(self):
         think = [{"choices": [{"delta": {"reasoning_content": "hmm"}, "finish_reason": "stop"}]}]
@@ -4445,6 +4481,7 @@ class TestAiWithAKey(VaultTest):
         out = self.ask(provider="openai")
         self.assertEqual([("tools" in c, c.get("reasoning_effort")) for c in self.chats()[-3:]], [(True, None), (True, "none"), (False, None)])
         self.assertEqual(out[-1]["type"], "done")
+        b.BUSY_WAITS = ()
         FakeCloud.replies.append((429, {"error": {"message": "Slow down"}}))
         self.assertIn("reached its limit", self.ask(provider="openai")[-1]["message"])
 

@@ -146,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(p.query)
         url = (q.get("url") or [""])[0]
         try:
-            max_chars = max(1000, min(int((q.get("max") or ["30000"])[0]), 100000))
+            max_chars = max(1000, min(int((q.get("max") or ["30000"])[0]), 400000))
         except ValueError:
             max_chars = 30000
         self._send(200, BROWSER.read(url, max_chars))
