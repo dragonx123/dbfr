@@ -1700,6 +1700,30 @@ let text = ''; p.chatStream([{ role: 'user', content: 'hi' }], e => text += e.te
         self.assertEqual((got["text"], got["asked"]), ("one two three", 1))
         self.assertEqual(got["rest"], [{"job": "job-9", "from": 2}] * 2)
 
+    def test_web_search_only_brings_notes_that_fit_well(self):
+        b = load_brain(self.vault, BRAIN_OLLAMA="", BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL="http://127.0.0.1:9")
+        about = {"map": "Vault map", "have": "Brain features I have", "study": "Guide - Studying with the Brain", "todo": "Brain to-dos"}
+        for name, title in about.items():
+            write(self.vault, f"notes/{name}.md", f"# {title}\nBrain can browse the web and use local models. New models come out often.")
+        write(self.vault, "notes/printer.md", "# Ender printer\nNozzle 0.4 mm.")
+        write(self.vault, "notes/desk.md", "# Desk\nThe monitor is a Dell with a VESA mount.")
+        b.web_search = lambda *a, **k: "1. A page"
+        b.write_search_query = lambda c, h, q: q
+
+        def used(text, web=True, scores=None):
+            b.rerank = lambda q, docs: [next((v for k, v in (scores or {}).items() if d.startswith(k)), 0.1) for d in docs] if scores is not None else None
+            evs = b.chat_stream([{"role": "user", "content": text}], "auto", web)
+            return {x["path"][6:-3] for e in evs if e["type"] == "sources" for x in e["items"]}
+        ask = "which local models are best to browse the web in 2027?"
+        for scores in (None, {}):                                                # without and with the reranker
+            self.assertEqual(used(ask, scores=scores), set())
+            self.assertEqual(used(ask, web=False, scores=scores), set(about))    # without 🌐 the notes are what it answers from
+            self.assertEqual(used("which nozzle fits an Ender printer?", scores=scores), {"printer"})      # it's what the note is called
+            self.assertEqual(used("find a VESA arm for my Dell monitor", scores=scores), {"desk"})         # about the user's own things
+            self.assertEqual(used("what do my notes say about local models?", scores=scores), set(about))   # asked for
+        self.assertEqual(used(ask, scores={"Vault map": .9}), {"map"})
+        self.assertLessEqual(len(used(ask, scores={t: .9 for t in about.values()})), 2)
+
     def test_sync_conflict_copies_show_up_in_status(self):
         b = self.brain
         name = "Sync conflicts"

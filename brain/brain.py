@@ -43,7 +43,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.42.0"
+VERSION = "0.42.1"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -2424,10 +2424,15 @@ def common_words(words: list[str]) -> set[str]:
         return set()
 
 
+NOTES_ASK_RE = re.compile(r"\b(?:my|our|the) (?:\w+ )?(?:notes?|journal|vault|memories)\b|\bin my brain\b|\b(?:did|have|had) i (?:write|written|note|noted|save|saved)\b", re.I)
+WEB_NOTES_MAX, WEB_RERANK_MIN = 2, 0.5      # 🌐 on: fewer notes, and only ones that fit well
+
+
 def context_facts(messages: list[dict], budget: int, level: int | None = None, pinned=(),
-                  folder: str | None = None, marks: bool = True) -> tuple[str, list[dict]]:
+                  folder: str | None = None, marks: bool = True, web: bool = False) -> tuple[str, list[dict]]:
     """The time, the user's memories and the notes that matter for the newest message.
-    `marks`: leave out what the user marked with "Wrong notes".
+    `marks`: leave out what the user marked with "Wrong notes". `web`: the web is searched for this message, so that's where
+    the answer should come from: a note only comes along if it's clearly about the same thing, or the user asks for their notes.
     `level`: the AI's clearance (cloud AIs only get normal notes). `folder`: only notes from here, and no memories."""
     level = CHAT_LEVEL if level is None else level
     query = notes_query(messages)
@@ -2444,15 +2449,24 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
         except Exception:
             close = {}
 
-    def relevant(path: str, title: str = "") -> bool:
-        if close.get(path, 0) >= sure:
-            return True
+    has = lambda w, t: re.search(r"(?<![\w])" + re.escape(w), t.lower())
+
+    def shared_words(path: str, title: str) -> tuple[list[str], str]:
         try:
             text = RELATED_RE.sub("", read_raw(VAULT / path))
         except OSError:
-            return False
-        has = lambda w, t: re.search(r"(?<![\w])" + re.escape(w), t.lower())
-        shared = [w for w in words if has(w, title + "\n" + text)]
+            return [], ""
+        return [w for w in words if has(w, title + "\n" + text)], text
+
+    def fits_web(h: dict, score: float | None) -> bool:
+        if score is not None and score >= WEB_RERANK_MIN or any(w not in common and has(w, h["title"]) for w in words):
+            return True
+        return bool(PERSONAL_RE.search(query)) and len([w for w in shared_words(h["path"], h["title"])[0] if w not in common]) > 1
+
+    def relevant(path: str, title: str = "") -> bool:
+        if close.get(path, 0) >= sure:
+            return True
+        shared, text = shared_words(path, title)
         name = title or title_of(text, Path(path))
         return len(shared) > 1 or any(w not in common or has(w, name) for w in shared)
 
@@ -2463,7 +2477,10 @@ def context_facts(messages: list[dict], budget: int, level: int | None = None, p
     except Exception:
         found = []
     scores = rerank(query, [h["title"] + "\n" + read_snippet(h["path"], 1200) for h in found]) if found else None
-    if scores:   # the reranker read each note with the question: keep the ones it thinks answer it, best first
+    if web and not folder and not NOTES_ASK_RE.search(query):
+        ranked = sorted(zip(scores or [None] * len(found), range(len(found)), found), key=lambda t: (-(t[0] or 0), t[1]))
+        hits = [h for sc, _, h in ranked if fits_web(h, sc)][:WEB_NOTES_MAX]
+    elif scores:   # the reranker read each note with the question: keep the ones it thinks answer it, best first
         hits = [h for sc, _, h in sorted(zip(scores, range(len(found)), found), key=lambda t: (-t[0], t[1])) if sc >= RERANK_MIN][:6]
     else:
         hits = [h for h in found if relevant(h["path"], h.get("title", ""))][:6]
@@ -3181,7 +3198,8 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
         yield {"type": "pins_hidden", "titles": unseen}
     system += pin_text
     facts, more = context_facts(history[:-2] if cont else history, max(600, notes_room - len(pin_text)), level,
-                                [x["path"] for x in sources], WORK if work else None)
+                                [x["path"] for x in sources], WORK if work else None,
+                                web=bool(web and not images and not cont and chat_search_query(history)))
     sources += more
     if sources:
         yield {"type": "sources", "items": sources}
