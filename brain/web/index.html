@@ -773,6 +773,8 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
 .agent .said { font-size: 15px; padding: 8px 0 6px; color: var(--muted); max-height: 320px; overflow-y: auto; }
 .modes { display: grid; gap: 8px; } .mode.btn { display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: center; text-align: left; padding: 14px; white-space: normal; height: auto; } .mode .mi { font-size: 22px; text-align: center; } .mode small { display: block; margin-top: 3px; color: var(--muted); font-size: 14px; line-height: 1.400; font-weight: 400; }
 .thinking { display: flex; align-items: center; gap: 12px; min-height: 28px; color: var(--muted); font-size: 15px; } .thinking .secs { font-size: 13px; font-variant-numeric: tabular-nums; }
+.buddy { max-width: 760px; margin: 0 auto 10px; display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 15px; } .buddy canvas { width: 64px; height: 54px; flex: none; margin-left: -6px; transition: width .35s var(--out), height .35s var(--out); } .buddy.busy canvas { width: 108px; height: 90px; } .buddy .secs { font-size: 13px; font-variant-numeric: tabular-nums; }
+body.live-on .buddy { display: none; }
 .beads { display: inline-flex; gap: 6px; } .beads i { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--p1), var(--p2)); animation: bead 1.5s ease-in-out infinite; }
 @keyframes bead { 0%, 60%, 100% { transform: none; opacity: .4; } 25% { transform: translateY(-6px) scale(1.15); opacity: 1; } } @keyframes glow { 0%, 60%, 100% { opacity: .25; } 25% { opacity: 1; } }
 
@@ -1893,17 +1895,19 @@ const inPieces = (p, [o, b]) => {
 const formIcon = f => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FORMS[f].svg}</svg>`;
 const formPick = () => { const f = store.get("brain.form"); return FORMS[f] ? f : null; };      // null: a different one every time
 const nextForm = f => { const all = Object.keys(FORMS); return all[(all.indexOf(f) + 1) % all.length]; };
-/* The small live ones in 🎨 Appearance: the same points as the big form, far fewer, drawn flat (a phone only allows a few WebGL
-   canvases). "mix" keeps turning into the next form. Stops by itself when the window closes. */
+/* Small live ones, in 🎨 Appearance and under the newest chat message: the same points as the big form, far fewer, drawn flat (a phone
+   only allows a few WebGL canvases). miniArt() reads the colours and gives back draw(canvas, form, next form, how far between them, time,
+   how it moves, how the next one moves). A move is { part, whirl, move, line }. */
 const MINI = 800, miniPoints = {};
-function miniForms(box) {
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, root = document.documentElement, ids = Object.keys(FORMS), steps = 12;
+const STILL = { part: [0, 0], whirl: 0, move: 0, line: -9 };
+function miniArt() {
+  const root = document.documentElement, steps = 12;
   const bg = cssRGB("--bg", root), dark = bg[0] + bg[1] + bg[2] < 1.2, A = cssRGB("--accent", root), B = cssRGB("--f-memory", root), ink = dark ? [1, 1, 1] : [.13, .1, .25];
   const shades = Array.from({ length: steps * 2 + 1 }, (_, i) => { const t = i / steps, a = A.map((x, j) => x + (B[j] - x) * Math.min(1, t)); return `rgb(${a.map((x, j) => Math.round(255 * (x + (ink[j] - x) * Math.max(0, t - 1))))})`; });
   const points = id => miniPoints[id] ||= [...FORMS[id].make(MINI)].slice(0, MINI);
   const turned = (x, y, z, k, a) => { const c = Math.cos(a), s = Math.sin(a), d = (k[0] * x + k[1] * y + k[2] * z) * (1 - c); return [x * c + (k[1] * z - k[2] * y) * s + k[0] * d, y * c + (k[2] * x - k[0] * z) * s + k[1] * d, z * c + (k[0] * y - k[1] * x) * s + k[2] * d]; };
   // where every point of a form is right now: [x, y, z, how bright] (the same sums as the big one's shader)
-  const live = (id, t, part, whirl, move) => {
+  const live = (id, t, { part, whirl, move }) => {
     const f = FORMS[id], sway = move ? 0 : .13 * whirlOn(whirl), sa = whirl * WHIRL * 4.5, M = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(v => turned(...turned(...turned(...v, [0, 1, 0], f.turn(t)), [1, 0, 0], f.tilt + sway * Math.sin(sa)), [0, 0, 1], f.roll + sway * Math.cos(sa)));
     const on = (x, y, z) => [0, 1, 2].map(i => M[0][i] * x + M[1][i] * y + M[2][i] * z), r = t * .32, s = t * .21, cr = Math.cos(r), sr = Math.sin(r), cs = Math.cos(s), ss = Math.sin(s);
     return points(id).map(([x, y, z, a, b, c, light, g], i) => {
@@ -1921,24 +1925,32 @@ function miniForms(box) {
       return [w[0], w[1], w[2], light];
     });
   };
+  return (c, a, to, m, t, now, next = now) => {
+    const dpr = Math.min(devicePixelRatio || 1, 2), w = c.clientWidth, h = c.clientHeight, g = c.getContext("2d"); if (!w || !h || !g) return;
+    if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const P = live(a, t, now), Q = m ? live(to, t, next) : P, pa = points(a), pb = points(to), zoom = partZoom(now.part) * (1 - m) + partZoom(next.part) * m;
+    const s = Math.min(w / 2.5, h / 2.05) * dpr * zoom, mid = a === to ? 0 : Math.sin(m * Math.PI), size = 1.15 * dpr, line = m > .5 ? next.line : now.line;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.globalCompositeOperation = dark ? "lighter" : "source-over";
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i], q = Q[i] || p, light = (p[3] + (q[3] - p[3]) * m) * 1.25 * (1 + 2 * Math.exp(-(((p[1] - line) * 9) ** 2))); if (light < .04) continue;
+      let x = p[0] + (q[0] - p[0]) * m, y = p[1] + (q[1] - p[1]) * m; const z = p[2] + (q[2] - p[2]) * m, k = 3.6 / (3.6 - z);
+      if (mid) { const r = mid * (.7 + i % 7 / 7), co = Math.cos(r), si = Math.sin(r); [x, y] = [x * co - y * si, x * si + y * co]; }
+      const tint = pa[i][8] + ((pb[i] || pa[i])[8] - pa[i][8]) * m, d = size * k * (light > 1 ? 1.35 : 1);
+      g.globalAlpha = Math.min(1, light); g.fillStyle = shades[Math.max(0, Math.min(steps * 2, Math.round(tint * steps)))];
+      g.fillRect(c.width / 2 + x * s * k - d / 2, c.height / 2 - (y + .04) * s * k - d / 2, d, d);
+    }
+  };
+}
+// The ones you pick from in 🎨 Appearance. "Surprise me" keeps turning into the next form. Stops by itself when the window closes.
+function miniForms(box) {
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, ids = Object.keys(FORMS), art = miniArt();
   const all = [...box.querySelectorAll("[data-form]")].map(b => ({ id: b.dataset.form, c: b.querySelector("canvas") }));
   const draw = now => {
-    const t = calm ? 3 : now / 1000, dpr = Math.min(devicePixelRatio || 1, 2);
+    const t = calm ? 3 : now / 1000;
     for (const [n, { id, c }] of all.entries()) {
-      const w = c.clientWidth, h = c.clientHeight, g = c.getContext("2d"); if (!w || !h || !g) continue;
-      if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
-      let a = id, to = id, m = 0; const x = calm || id === "mix" ? -1 : (t + n * 2.6) % 16 - 1.5, part = partNow(x), whirl = whirlNow(x - 7.5), move = (Math.floor((t + n * 2.6) / 16) + n) % 5, zoom = partZoom(part), line = partLine(part);
-      if (id === "mix") { const at = t / 2.6, i = Math.floor(at); a = ids[i % ids.length]; to = ids[(i + 1) % ids.length]; m = calm ? 0 : smooth(.5, 1, at - i); }
-      const P = live(a, t, part, whirl, move), Q = m ? live(to, t, part, whirl, move) : P, pa = points(a), pb = points(to), s = Math.min(w / 2.5, h / 2.05) * dpr * zoom, mid = Math.sin(m * Math.PI), size = 1.15 * dpr;
-      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.globalCompositeOperation = dark ? "lighter" : "source-over";
-      for (let i = 0; i < P.length; i++) {
-        const p = P[i], q = Q[i] || p, light = (p[3] + (q[3] - p[3]) * m) * 1.25 * (1 + 2 * Math.exp(-(((p[1] - line) * 9) ** 2))); if (light < .04) continue;
-        let x = p[0] + (q[0] - p[0]) * m, y = p[1] + (q[1] - p[1]) * m; const z = p[2] + (q[2] - p[2]) * m, k = 3.6 / (3.6 - z);
-        if (mid) { const r = mid * (.7 + i % 7 / 7), co = Math.cos(r), si = Math.sin(r); [x, y] = [x * co - y * si, x * si + y * co]; }
-        const tint = pa[i][8] + ((pb[i] || pa[i])[8] - pa[i][8]) * m, d = size * k * (light > 1 ? 1.35 : 1);
-        g.globalAlpha = Math.min(1, light); g.fillStyle = shades[Math.max(0, Math.min(steps * 2, Math.round(tint * steps)))];
-        g.fillRect(c.width / 2 + x * s * k - d / 2, c.height / 2 - (y + .04) * s * k - d / 2, d, d);
-      }
+      if (id === "mix") { const at = t / 2.6, i = Math.floor(at); art(c, ids[i % ids.length], ids[(i + 1) % ids.length], calm ? 0 : smooth(.5, 1, at - i), t, STILL); continue; }
+      const x = calm ? -1 : (t + n * 2.6) % 16 - 1.5, part = partNow(x);
+      art(c, id, id, 0, t, { part, line: partLine(part), whirl: whirlNow(x - 7.5), move: (Math.floor((t + n * 2.6) / 16) + n) % 5 });
     }
   };
   let last = 0;
@@ -1949,6 +1961,45 @@ function miniForms(box) {
   };
   draw(performance.now()); if (!calm) requestAnimationFrame(frame);
 }
+/* 🫧 The one in Brain Chat, under the newest message: you can see what the AI is doing. think: it spins up and becomes a tornado, over and
+   over. look: a line scans through it. write: it pulses. idle: it drifts and makes a move now and then, and rests when nobody has
+   touched the page for a while. From one to the next it always flows. */
+const BUDDY = { el: null, mode: "", was: "", at: 0, wasAt: 0, t: 0, last: 0, raf: 0, art: null, used: 0 };
+const BUDDY_MOVES = {
+  think: x => ({ ...STILL, whirl: x % 5 / 5, move: [0, 2][Math.floor(x / 5) % 2] }),
+  look: x => ({ ...STILL, line: -1.15 * Math.cos(x * 2.6) }),
+  write: x => ({ ...STILL, whirl: x % 4 / 4, move: 1 }),
+  idle: x => { const n = Math.floor(x / 13), y = x % 13 - 5, move = MOVES[n % MOVES.length], part = move === "apart" ? partNow(y) : [0, 0]; return { part, line: partLine(part), whirl: move === "apart" ? 0 : whirlNow(y), move: +move || 0 }; },
+};
+const buddyOn = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+function buddy() {
+  const inner = $("#msgsInner"), ai = CHAT.messages.at(-1); if (!inner || !buddyOn()) return;
+  if (!CHAT.messages.length) { $("#buddy")?.remove(); return; }
+  if (!$("#buddy")) { inner.insertAdjacentHTML("afterend", `<div class="buddy" id="buddy"><canvas aria-hidden="true"></canvas><span role="status"></span><span class="secs" aria-hidden="true"></span></div>`); BUDDY.mode = ""; BUDDY.art = null; }
+  const el = BUDDY.el = $("#buddy"), busy = CHAT.busy && ai?.role === "assistant", writing = busy && splitThink(ai.content || "").answer;
+  const mode = !busy ? "idle" : ai.lost ? "think" : ai.now === "look" ? "look" : writing ? "write" : "think";
+  const says = !busy ? "" : ai.lost ? "Reconnecting" : ai.team?.length && !writing ? "Your team is working" : { look: "Looking things up", write: "Writing", think: "Thinking" }[mode];
+  const text = el.children[1]; if (text.textContent !== says) text.textContent = says;
+  const secs = el.children[2], began = busy && mode !== "write" ? String(ai.began || "") : ""; if (secs.dataset.began !== began) { secs.dataset.began = began; secs.textContent = began ? secsText(Date.now() - began) : ""; }
+  el.classList.toggle("busy", busy);
+  if (BUDDY.mode !== mode) { const now = performance.now(); Object.assign(BUDDY, { was: BUDDY.mode || mode, wasAt: BUDDY.mode ? BUDDY.at : now, mode, at: now, used: now }); }
+  buddyGo();
+}
+const buddyGo = () => { if (!BUDDY.raf && BUDDY.el?.isConnected) { BUDDY.last = performance.now(); BUDDY.raf = requestAnimationFrame(buddyFrame); } };
+function buddyFrame(now) {
+  const B = BUDDY, c = B.el?.firstElementChild; B.raf = 0; if (!c?.isConnected) return;
+  const idle = B.mode === "idle", next = BUDDY_MOVES[B.mode]((now - B.at) / 1000), m = Math.min(1, (now - B.at) / 700);
+  if (idle && m === 1 && now - B.used > 60000 && !next.whirl && !next.part[0]) return;         // asleep: see the listener below
+  B.raf = requestAnimationFrame(buddyFrame);
+  if (now - B.last < (idle ? 45 : 30)) return;
+  B.t += Math.min(.1, (now - B.last) / 1000) * (idle ? .8 : 2); B.last = now;
+  const box = c.getBoundingClientRect(); if (box.bottom < 0 || box.top > innerHeight) return;    // scrolled away
+  const id = formPick() || (FORMS[store.get("brain.lastform")] ? store.get("brain.lastform") : "core"); B.art ||= miniArt();
+  B.art(c, id, id, B.was === B.mode ? 0 : smooth(0, 1, m), B.t, m < 1 && B.was !== B.mode ? BUDDY_MOVES[B.was]((now - B.wasAt) / 1000) : next, next);
+  if (m === 1) B.was = B.mode;
+}
+for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, () => { BUDDY.used = performance.now(); buddyGo(); }, { passive: true });
+addEventListener("brain-look", () => { BUDDY.art = null; buddyGo(); });
 const cssRGB = (name, el) => { const m = getComputedStyle(el).getPropertyValue(name).trim().match(/^#([0-9a-f]{6})$/i), n = m ? parseInt(m[1], 16) : 0x9d8df5; return [n >> 16, n >> 8 & 255, n & 255].map(v => v / 255); };
 
 function mountBrain(canvas, first) {
@@ -4906,6 +4957,7 @@ async function liveLoop() {
 // Dots that keep their rhythm when the message is drawn again, and a clock, so you can see it's still busy.
 const THINK_BEAT = 1500;
 function thinking(m) {
+  if (buddyOn()) return "";      // the small form under the message shows it
   const ms = Date.now() - (m.began || Date.now());
   return `<div class="thinking" role="status"><span class="beads" aria-hidden="true">${[0, 1, 2].map(i => `<i style="animation-delay:${i * 180 - ms % THINK_BEAT - THINK_BEAT}ms"></i>`).join("")}</span>${m.lost ? "Reconnecting" : "Thinking"}<span class="secs" data-began="${m.began || ""}" aria-hidden="true">${secsText(ms)}</span></div>`;
 }
@@ -4942,6 +4994,7 @@ function renderMsgs(scroll = true) {
   if (!CHAT.busy && CHAT.messages.length >= 2 && (CHAT.memAsked || 0) < CHAT.messages.length && CHAT.messages.at(-1).content)
     $("#msgsInner").insertAdjacentHTML("beforeend", `<div class="mem-ask"><button class="btn" id="memAsk">💡 Remember anything from this chat?</button></div>`);
   if ($("#chatBrain")) showBrain($("#chatBrain"));
+  buddy();
   $("#memAsk") && ($("#memAsk").onclick = suggestMemories);
   $("#msgsInner").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ({ edit: editLast, retry: retryLast, continue: continueLast, copy: () => copyMsg(+b.dataset.i), note: () => saveAnswer(+b.dataset.i, b), wrong: () => wrongNotes(+b.dataset.i) })[b.dataset.act]());
   $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
@@ -5228,7 +5281,7 @@ async function askAI(more, back) {
   if (!more && !back) { saveChatLocal(CHAT.messages.slice(0, -1)); store.set("brain.chatJob", JSON.stringify({ job, at: ai.began })); }
   let pending = false;
   let whole = false;        // does the message itself change, or only what the team is doing?
-  const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; if (whole || !ai.team || !paintTeam(ai)) renderMsgs(); whole = false; }); } };
+  const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; if (whole || !ai.team || !paintTeam(ai)) renderMsgs(); else buddy(); whole = false; }); } };
   const member = ev => { ai.team ||= []; let a = ai.team.find(a => a.id === (ev.agent || ev.id)); if (!a) ai.team.push(a = { id: ev.id, name: ev.name, job: ev.job, state: "waiting", text: "" }); return a; };
   try {
     await CHAT.saving;
@@ -5262,6 +5315,7 @@ async function askAI(more, back) {
         if (ev.n) got = ev.n;
         if (ev.type === "end") { over = true; continue; }
         if (!["agent", "agent_text", "plan"].includes(ev.type) && !ev.agent) whole = true;
+        if (!ev.agent && ["tool", "think", "text"].includes(ev.type)) ai.now = { tool: "look", think: "think", text: "write" }[ev.type];
         if (ev.type === "agent") Object.assign(member(ev), { state: ev.state, note: ev.note || "", doing: "" });
         else if (ev.type === "agent_text") member(ev).text += ev.text;
         else if (ev.type === "plan") ev.agents.forEach(member);
@@ -5313,7 +5367,7 @@ async function askAI(more, back) {
     } else ai.error = e.final ? e.message : "Lost the connection to your Brain. Check Wi-Fi, mobile data and Tailscale, then try again.";
   } finally {
     if (!more) store.set("brain.chatJob", "");
-    CHAT.busy = false; CHAT.abort = null; delete ai.began; delete ai.lost;
+    CHAT.busy = false; CHAT.abort = null; delete ai.began; delete ai.lost; delete ai.now;
     for (const a of ai.team || []) if (a.state === "working" || a.state === "waiting") Object.assign(a, { state: "failed", note: "Stopped" });
     if (!ai.content && !ai.error) ai.error = "No answer came back.";
     saveChatLocal(); updateSendBtn(); renderMsgs(); refreshChatStatus();  // shows Wake PC if it fell back
