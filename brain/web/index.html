@@ -1083,7 +1083,12 @@ async function api(method, route, body, signal) {
   const going = fetch("api/" + route, opt);
   if (method !== "GET" && QUICK.test(route)) { SAVING.add(going); pagesAge++; for (const k in PAGES) PAGES[k].old = true; for (const k in PULLS) delete PULLS[k]; const end = () => SAVING.delete(going); going.then(end, end); }
   const r = await going;
-  if (r.status === 401) { showLogin(S.token ? "That token didn't work." : ""); throw new Error("auth"); }
+  if (r.status === 401) {
+    if (S.token !== "home" && await tryHome()) return api(method, route, body, signal);
+    const msg = S.token === "home" ? "Turn on Tailscale or use your home Wi-Fi, or log in here." : S.token ? "That token didn't work." : "";
+    if (S.token === "home") S.token = "";
+    showLogin(msg); throw new Error("auth");
+  }
   const data = await r.json().catch(() => ({}));
   if (r.status === 429) { showLogin(data.error || "Too many wrong tokens. Try again later."); throw new Error("auth"); }
   if (method !== "GET" && !/^(chats?\b|brief|listen|speak)/.test(route)) pagesChanged();
@@ -3830,12 +3835,24 @@ async function showStatus() {
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
       <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}${c.go ? `<a class="btn" style="margin-top:8px;text-decoration:none" href="${esc(c.go.href)}">${esc(c.go.label)}</a>` : ""}</div></div>`).join("")}</div>
     <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="addDevice">📱 Add a device</button><button class="btn" id="backupNow">💾 Back up now</button><button class="btn" id="backupTest">🧪 Test the backup</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
+    ${S.info.login ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🏠 No login at home or on Tailscale</b>
+      <p class="hint" style="margin:6px 0 10px">${S.info.home_login ? "On. Devices on your home network or your Tailscale open Brain straight away. Anywhere else still needs the token." : "Off. Turn it on to open Brain without a code or token on your home network and your Tailscale. Everyone on your Wi-Fi can then read all your notes, private ones too, and so can programs on your computers."}</p>
+      <div class="row" style="justify-content:flex-start"><button class="btn" id="homeLogin">${S.info.home_login ? "Turn off" : "Turn on"}</button></div></div>` : ""}
     ${S.info.reminders ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🔔 Phone reminders</b>
       <p class="hint" style="margin:6px 0 10px">On each phone: install the free <b>ntfy</b> app → ＋ → <i>Use another server</i>: <code>http://&lt;NAS Tailscale IP&gt;:8090</code> → topic <code>${esc(S.info.ntfy_topic || "")}</code>. Give a task a date and a ⏰ time to get a reminder, plus a morning briefing each day.</p>
       <div class="row" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn" id="testNotify">🔔 Test reminder</button><button class="btn" id="briefNow">🌅 Send today's briefing now</button></div></div>` : ""}
     <p class="empty" style="margin-top:14px">Same check from the NAS: <code>sudo docker exec brain-server python3 /brain/brain.py doctor</code></p></div>`;
   $("#recheck").onclick = e => { e.preventDefault(); showStatus(); };
   $("#lookBtn").onclick = showLook; $("#addDevice").onclick = addDevice;
+  if ($("#homeLogin")) $("#homeLogin").onclick = async e => {
+    const b = e.target, on = !S.info.home_login; b.disabled = true;
+    try {
+      const r = await api("POST", "login/home", { on }); S.info.home_login = r.on;
+      toast(!r.on ? "Brain asks for the token everywhere again" : r.here ? "On. No login needed here any more" : `On, but not for this device: Brain sees it as ${r.seen}, which isn't a home or Tailscale address`);
+      if (S.token === "home" && !r.on) return start();
+      if (S.view === "status") showStatus();
+    } catch (x) { b.disabled = false; if (x.message !== "auth") toast(x.message); }
+  };
   for (const [id, route] of [["testNotify", "notify/test"], ["briefNow", "notify/briefing"]]) {
     const b = $("#" + id); if (!b) continue;
     b.onclick = async () => { b.disabled = true; try { toast((await api("POST", route)).message); } catch (e) { if (e.message !== "auth") toast(e.message); } b.disabled = false; };
@@ -5753,8 +5770,14 @@ function showLogin(msg = "") {
     S.token = said; store.set("brain.token", S.token); start();
   };
 }
+// 🏠 At home or on Tailscale no login is needed, if that's turned on in Status. Not kept: asked again each time Brain opens.
+async function tryHome() {
+  try { const r = await fetch("api/login/home"); if (r.ok && (await r.json()).home) { S.token = "home"; return true; } } catch {}
+  return false;
+}
 async function start() {
   if (!await codeFromLink()) return;
+  if (!S.token) await tryHome();
   try {
     S.info = await api("GET", "info");
     shell(); await loadNotes(); route();
