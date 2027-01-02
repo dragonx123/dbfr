@@ -4268,9 +4268,16 @@ async function showConnections() {
           ${C.location ? ` <a href="#" id="placeClear">Remove</a>` : ""}</p>
         <div class="seg" style="margin:10px 0 0">${[["metric", "°C · km/h"], ["imperial", "°F · mph"]].map(([v, l]) => `<button class="btn ${C.units === v ? "active" : ""}" data-u="${v}">${l}</button>`).join("")}</div>
         <div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn" id="liveTest">Try it</button></div><div class="hint" id="liveOut" style="white-space:pre-wrap"></div></div>
+      <h3 style="margin:22px 0 6px">🔑 AI with a key</h3>
+      <p class="hint" style="margin-top:0">Use an AI company's models in Brain Chat: paste a key and pick the models. These are cloud AIs: what you ask goes to that company, and some cost money. They see only 🌐 normal notes, never 🏠 local or 🔒 private ones, and only answer when you pick them. The key stays on your NAS and is never shown again.</p>
+      ${C.apis.filter(a => a.provider).map(a => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <b style="flex:1">${esc(a.name)}</b><span class="hint">${a.has_key ? "🔑 key saved" : "no key"}</span>
+          <button class="btn" data-test="${esc(a.id)}">Test</button><button class="btn" data-aiedit="${esc(a.id)}">Edit</button><button class="btn ghost" data-del="${esc(a.id)}" title="Remove" aria-label="Remove ${esc(a.name)}">🗑</button></div>
+          <div class="hint" style="overflow-wrap:anywhere">${a.models?.length ? a.models.map(esc).join(", ") : "No models picked yet: press Edit"}</div><div class="hint" id="out-${esc(a.id)}" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></div></div>`).join("") || `<p class="empty">None yet.</p>`}
+      <div class="row" style="justify-content:flex-start"><button class="btn" id="addAi">${ICON.plus} Add an AI</button></div>
       <h3 style="margin:22px 0 6px">Your APIs</h3>
       <p class="hint" style="margin-top:0">Connect any web service with a key: your smart home, news, sports, anything with a JSON API. The key stays on your NAS: it's never shown again, never synced, and never given to the AI. The AI can only <b>read</b> (GET) from the address you enter, and send data only to the paths you allow.</p>
-      ${C.apis.map(a => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      ${C.apis.filter(a => !a.provider).map(a => `<div class="card" style="padding:12px 14px;margin-bottom:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <b style="flex:1">${esc(a.name)}</b><span class="hint">${a.has_key ? "🔑 key saved" : "no key"}</span>
           <button class="btn" data-test="${esc(a.id)}">Test</button><button class="btn" data-edit="${esc(a.id)}">Edit</button><button class="btn ghost" data-del="${esc(a.id)}" title="Remove">🗑</button></div>
           <div class="hint">${esc(a.base)}${a.desc ? " · " + esc(a.desc) : ""}</div><div class="hint" id="out-${esc(a.id)}" style="white-space:pre-wrap"></div></div>`).join("") || `<p class="empty">None yet.</p>`}
@@ -4292,6 +4299,8 @@ async function showConnections() {
     $("#content").querySelectorAll("[data-u]").forEach(b => b.onclick = () => put({ units: b.dataset.u }));
     $("#liveTest").onclick = async () => { $("#liveOut").textContent = "Checking…"; try { const r = await api("POST", "connections/test", {}); $("#liveOut").textContent = r.result; } catch (e) { $("#liveOut").textContent = e.message; } };
     $("#addApi").onclick = () => editApi(null);
+    $("#addAi").onclick = () => editAi(null);
+    $("#content").querySelectorAll("[data-aiedit]").forEach(b => b.onclick = () => editAi(C.apis.find(a => a.id === b.dataset.aiedit)));
     $("#addWatch").onclick = () => addWatch();
     $("#content").querySelectorAll("[data-wcheck]").forEach(b => b.onclick = async () => {
       b.disabled = true; b.textContent = "Checking…";
@@ -4338,6 +4347,65 @@ async function showConnections() {
       });
     };
     form();
+  };
+  const editAi = a => {      // 🔑 an AI company's key: first the key, then which of its models to show in Brain Chat
+    let who = a?.provider || C.providers[0].id, key = "";
+    const keyStep = () => {
+      const p = C.providers.find(x => x.id === who);
+      modal(`<h3>${a ? esc(a.name) : "Add an AI with a key"}</h3>
+        ${a ? "" : `<div class="seg" role="group" aria-label="Which company">${C.providers.map(x => `<button class="btn ${x.id === who ? "active" : ""}" aria-pressed="${x.id === who}" data-who="${x.id}">${esc(x.name)}</button>`).join("")}</div>`}
+        <p class="hint">${esc(p.note)} <a href="${esc(p.keys)}" target="_blank" rel="noopener">Get a key ↗</a></p>
+        <label class="hint" for="aiKey">${esc(p.name)} key</label>
+        <input class="field" id="aiKey" type="password" autocomplete="off" placeholder="${a?.has_key ? "Key saved. Type a new one to replace it" : "Paste the key"}">
+        <p class="hint" id="aiOut" role="status" style="overflow-wrap:anywhere"></p>
+        ${a ? "" : `<p class="hint">Another AI, or a server of your own? <a href="#" id="aiOther">Add its address instead</a></p>`}
+        <div class="row"><button class="btn" id="aiCancel">Cancel</button><button class="btn primary" id="aiNext">Next: pick models</button></div>`, m => {
+        m.querySelectorAll("[data-who]").forEach(b => b.onclick = () => { who = b.dataset.who; keyStep(); });
+        $("#aiOther") && ($("#aiOther").onclick = e => { e.preventDefault(); editApi(null); });
+        $("#aiCancel").onclick = closeModal;
+        $("#aiKey").onkeydown = e => { if (e.key === "Enter") $("#aiNext").click(); };
+        $("#aiNext").onclick = async () => {
+          const btn = $("#aiNext"); key = $("#aiKey").value.trim();
+          if (!key && !a?.has_key) return $("#aiKey").focus();
+          btn.disabled = true; $("#aiOut").textContent = "Asking for its models…";
+          try { const r = await api("POST", "connections/ai/models", { id: a?.id, provider: who, key }); if (btn.isConnected) pickStep(p, r); }
+          catch (e) { if (!btn.isConnected) return; btn.disabled = false; $("#aiOut").textContent = e.message === "auth" ? "" : "❌ " + e.message; }
+        };
+        $("#aiKey").focus();
+      });
+    };
+    const pickStep = (p, r) => {
+      const on = new Set(r.picked), MAX = 20;
+      modal(`<h3>Which ${esc(p.name)} models?</h3>
+        <p class="hint" id="aiCount" role="status"></p>
+        <input class="field" id="aiFind" type="search" placeholder="Find a model" aria-label="Find a model">
+        <div id="aiList" style="max-height:40vh;overflow:auto;margin-bottom:10px"></div>
+        <p class="hint" id="aiOut" role="status" style="overflow-wrap:anywhere"></p>
+        <div class="row"><button class="btn" id="aiBack">Back</button><button class="btn primary" id="aiSave">Save</button></div>`, () => {
+        const list = () => {
+          const f = $("#aiFind").value.trim().toLowerCase(), hits = r.models.filter(m => m.toLowerCase().includes(f)).sort((x, y) => on.has(y) - on.has(x));
+          $("#aiList").innerHTML = hits.slice(0, 150).map(m => `<label style="display:flex;gap:10px;align-items:center;min-height:44px;overflow-wrap:anywhere"><input type="checkbox" value="${esc(m)}" ${on.has(m) ? "checked" : ""}><span style="min-width:0">${esc(m)}</span></label>`).join("")
+            + (hits.length > 150 ? `<p class="hint">…and ${hits.length - 150} more. Type above to find one.</p>` : "") || `<p class="empty">No model with that name.</p>`;
+          count();
+        };
+        const count = () => { $("#aiCount").textContent = `Picked ${on.size} of ${r.models.length}. Only these show up in Brain Chat's menu.`; $("#aiSave").disabled = !on.size; };
+        $("#aiList").onchange = e => {
+          if (e.target.checked && on.size >= MAX) { e.target.checked = false; return toast(`${MAX} models at most`); }
+          e.target.checked ? on.add(e.target.value) : on.delete(e.target.value); count();
+        };
+        $("#aiFind").oninput = list; $("#aiBack").onclick = keyStep;
+        $("#aiSave").onclick = async () => {
+          const btn = $("#aiSave"); btn.disabled = true; $("#aiOut").textContent = "Saving, and asking it a tiny question…";
+          try {
+            const s = await api("POST", "connections/ai", { id: a?.id, provider: who, key, models: [...on] });
+            C = s.conn; if (S.view === "connections") { if (btn.isConnected) closeModal(); paint(); const o = $("#out-" + s.id); if (o) o.textContent = (s.ok ? "✅ " : "❌ Saved, but it didn't answer. ") + s.result; }
+            toast(s.ok ? `${p.name} works` : "Saved, but the test failed");
+          } catch (e) { if (!btn.isConnected) return; btn.disabled = false; $("#aiOut").textContent = e.message === "auth" ? "" : "❌ " + e.message; }
+        };
+        list();
+      });
+    };
+    keyStep();
   };
   const editApi = a => {
     const form = preset => {
@@ -4789,7 +4857,7 @@ function renderCloudNote() {
   const box = $("#cloudNote"); if (!box) return;
   const conn = CHAT.backend.startsWith("conn:") && (CHAT.status?.conns || []).find(c => CHAT.backend.startsWith(`conn:${c.conn}:`));
   box.innerHTML = CHAT.backend.startsWith("claude:") ? "☁️ Cloud AI: Claude sees only 🌐 normal notes, never 🏠 local or 🔒 private ones. Your messages go to Anthropic."
-    : CHAT.backend.startsWith("conn:") && !conn?.own ? `🔌 ${esc(conn ? conn.label : "This AI")} (from Connections) sees only 🌐 normal notes, never 🏠 local or 🔒 private ones.` : "";
+    : CHAT.backend.startsWith("conn:") && !conn?.own ? `${conn?.cloud ? "☁️ Cloud AI: " : "🔌 "}${esc(conn ? conn.label : "This AI")}${conn?.cloud ? "" : " (from Connections)"} sees only 🌐 normal notes, never 🏠 local or 🔒 private ones.${conn?.cloud ? ` Your messages go to ${esc(conn.label)}.` : ""}` : "";
 }
 
 function renderChatTop() {

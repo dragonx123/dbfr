@@ -4257,6 +4257,141 @@ class TestReadAloud(VaultTest):
         self.assertEqual(cm.exception.code, 400)
 
 
+class FakeCloud(BaseHTTPRequestHandler):
+    """An AI company: lists models for anyone (like OpenRouter), but only answers with the right key, and is picky."""
+    log: list = []
+    replies: list = []     # (code, body) to send for the next chats; streams when the body is a list
+
+    def _send(self, code, data, kind="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        FakeCloud.log.append({"get": self.path})
+        self._send(200, json.dumps({"data": [{"id": "models/smart-1", "context_length": 9000}, {"id": "fast-1"},
+                                             {"id": "text-embedding-3"}, {"id": "gemini-live-x"}, {"id": "olive-chat"}]}).encode())
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeCloud.log.append({"body": body, "auth": self.headers.get("Authorization")})
+        if self.headers.get("Authorization") != "Bearer good-key":
+            return self._send(401, json.dumps({"error": {"message": "Bad key: " + self.headers.get("Authorization", "")[7:]}}).encode())
+        code, out = FakeCloud.replies.pop(0) if FakeCloud.replies else (200, None)
+        if code != 200:
+            return self._send(code, json.dumps(out).encode())
+        if not body.get("stream"):
+            return self._send(200, json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode())
+        evs = out or [{"choices": [{"delta": {"content": "Hello there."}, "finish_reason": "stop"}]}]
+        self._send(200, "".join(f"data: {json.dumps(e)}\n\n" for e in evs + []).encode() + b"data: [DONE]\n\n", "text/event-stream")
+
+    def log_message(self, *a):
+        pass
+
+
+CLOUD_SERVER, CLOUD_URL = start_server(FakeCloud)
+
+
+class TestAiWithAKey(VaultTest):
+    def setUp(self):
+        super().setUp()
+        self.b = b = load_brain(self.vault)
+        for p in b.AI_PROVIDERS.values():     # never the real companies
+            p["base"] = "http://unused.invalid/v1"
+        FakeCloud.log.clear()
+        FakeCloud.replies.clear()
+
+    def use(self, provider, key="good-key", models=("smart-1",)):
+        self.b.AI_PROVIDERS[provider]["base"] = CLOUD_URL + "/v1"
+        return self.b.web_api("POST", "connections/ai", {}, {"provider": provider, "key": key, "models": list(models)})
+
+    def chats(self):
+        return [x["body"] for x in FakeCloud.log if "body" in x]
+
+    def ask(self, text="what graphics card do I have?", provider="nvidia", model="smart-1"):
+        return list(self.b.chat_stream([{"role": "user", "content": text}], f"conn:{provider}:{model}"))
+
+    def test_add_an_ai_with_a_key(self):
+        b = self.b
+        b.AI_PROVIDERS["nvidia"]["base"] = CLOUD_URL + "/v1"
+        r = b.web_api("POST", "connections/ai/models", {}, {"provider": "nvidia", "key": " good-key "})
+        self.assertEqual(r["models"], ["smart-1", "fast-1", "olive-chat"])        # only chat models, without models/
+        self.assertEqual(b.load_conn()["apis"], [])                               # nothing saved yet
+        r = self.use("nvidia", models=["fast-1", "smart-1"])
+        self.assertTrue(r["ok"])
+        self.assertNotIn("good-key", json.dumps(r) + json.dumps(b.chat_status()))
+        st = b.chat_status()["conns"][0]
+        self.assertEqual((st["models"], st["cloud"], st["own"], st["auto"]), (["fast-1", "smart-1"], "nvidia", False, False))
+        self.assertEqual(b.pick_backend("auto"), (None, "no AI is set up"))
+        r = b.web_api("POST", "connections/ai", {}, {"id": "nvidia", "models": ["smart-1"]})      # an edit keeps the key
+        self.assertTrue(r["ok"])
+        self.assertEqual([(a["models"], a["key"]) for a in b.load_conn()["apis"]], [(["smart-1"], "good-key")])
+        for bad in ({"provider": "nope", "key": "k"}, {"provider": "nvidia"}, {"provider": "nvidia", "key": "a b"}, {"provider": "nvidia", "key": "k", "models": []}):
+            with self.assertRaises(b.ApiError):
+                b.web_api("POST", "connections/ai", {}, bad)
+
+    def test_a_wrong_key_is_noticed_even_when_the_models_are_public(self):
+        r = self.use("nvidia", key="bad-secret")
+        self.assertFalse(r["ok"])
+        self.assertIn("the key is wrong", r["result"])
+        self.assertNotIn("bad-secret", r["result"])
+        self.assertFalse(self.b.web_api("POST", "connections/test", {}, {"id": "nvidia"})["ok"])
+        out = self.ask()
+        self.assertIn("the key is wrong", out[-1]["message"])
+
+    def test_it_only_sees_normal_notes_and_is_never_my_own_computer(self):
+        b = self.b
+        write(self.vault, "notes/gpu.md", "# GPU\nMy graphics card is an RTX 4070 Super.")
+        write(self.vault, "notes/bank.md", "---\nprivate: local\n---\n# Bank\ngraphics card budget zebra")
+        self.use("nvidia")
+        b.web_api("POST", "connections/api", {}, {"id": "nvidia", "name": "Nvidia", "base": CLOUD_URL + "/v1", "own": True, "auto": True})
+        self.assertEqual((b.ai_connections()[0]["own"], b.ai_connections()[0]["auto"]), (False, False))
+        self.assertEqual(b.load_conn()["apis"][0]["models"], ["smart-1"])
+        out = self.ask()
+        self.assertEqual("".join(e.get("text", "") for e in out if e["type"] == "text"), "Hello there.")
+        sent = json.dumps(self.chats())
+        self.assertIn("4070", sent)
+        self.assertNotIn("zebra", sent)
+        self.assertNotIn("temperature", sent)
+        self.assertNotIn("good-key", sent)
+        self.assertIn("No connection", b.call_api("nvidia", "/files"))             # not a tool the AI can call
+
+    def test_what_each_company_needs(self):
+        b = self.b
+        self.use("deepseek")
+        self.ask(provider="deepseek")
+        self.assertEqual(self.chats()[-1]["thinking"], {"type": "disabled"})
+        b.AI_PROVIDERS["deepseek"]["base"] = "http://unused.invalid/v1"
+        b.web_api("DELETE", "connections/api", {"id": ["deepseek"]}, {})
+        self.use("gemini")       # two calls without numbers; the signature must come back
+        call = lambda i, sig: {"id": i, "function": {"name": "search_brain", "arguments": '{"query": "gpu"}'}} | ({"extra_content": {"google": {"thought_signature": sig}}} if sig else {})
+        FakeCloud.replies.append((200, [{"choices": [{"delta": {"tool_calls": [call("a", "SIG")]}}]}, {"choices": [{"delta": {"tool_calls": [call("b", "")]}, "finish_reason": "tool_calls"}]}]))
+        self.ask(provider="gemini")
+        back = next(m for m in self.chats()[-1]["messages"] if m.get("tool_calls"))["tool_calls"]
+        self.assertEqual([(c["id"], c.get("extra_content")) for c in back], [("a", {"google": {"thought_signature": "SIG"}}), ("b", None)])
+        b.AI_PROVIDERS["gemini"]["base"] = "http://unused.invalid/v1"
+        b.web_api("DELETE", "connections/api", {"id": ["gemini"]}, {})
+        self.use("openai")       # refuses tools: first without thinking, then without tools
+        FakeCloud.replies += [(400, {"error": {"message": "no tools"}})] * 2
+        out = self.ask(provider="openai")
+        self.assertEqual([("tools" in c, c.get("reasoning_effort")) for c in self.chats()[-3:]], [(True, None), (True, "none"), (False, None)])
+        self.assertEqual(out[-1]["type"], "done")
+        FakeCloud.replies.append((429, {"error": {"message": "Slow down"}}))
+        self.assertIn("reached its limit", self.ask(provider="openai")[-1]["message"])
+
+    def test_how_much_of_a_chat_it_gets(self):
+        b = self.b
+        self.use("nvidia", models=["smart-1", "fast-1"])
+        b.chat_status()
+        c = b.ai_connections()[0]
+        self.assertEqual([b.backend_ctx(dict(c, model=m)) for m in ("smart-1", "fast-1")], [9000, b.CLOUD_CTX])
+        n = len(FakeCloud.log)
+        b.chat_status()
+        self.assertEqual(len(FakeCloud.log), n)                                    # the list is remembered
+
+
 class TestReranker(VaultTest):
     env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_RERANK_URL": AI_URL}
     _vecs = TestAutolink._vecs
