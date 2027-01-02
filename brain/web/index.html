@@ -753,8 +753,8 @@ input[type=checkbox]:checked { background-color: var(--ok); border-color: var(--
   .chat-top .model-sel { flex: 1 1 88px; min-width: 88px !important; }
 }
 @media (max-width: 600px) { .study-more .btn { padding: 8px 6px; gap: 5px; font-size: 14px; min-width: 0 !important; } .study-more .btn svg { flex: none; } }
-.chat-empty { margin-top: 0; position: relative; padding-top: min(46vh, 380px); }
-.chat-empty .brain3d { height: min(48vh, 400px); }
+.msgs { container-type: size; } .chat-empty { --tall: clamp(150px, 100cqh - 264px, 400px); margin-top: 0; position: relative; padding-top: calc(var(--tall) - 20px); }      /* the shape gets the room the words leave */
+.chat-empty .brain3d { height: var(--tall); }
 .chat-empty h2 { font-size: 34px; margin: 0 0 6px; } .chat-empty p { margin: 0 auto; max-width: 44ch; }
 .suggest button { border-color: transparent; background: var(--panel-2); border-radius: 14px; padding: 11px 16px; font-size: 15px; transition: background-color .2s, transform .25s var(--out); } .suggest button:hover { background: var(--accent-soft); }
 .team { position: relative; display: grid; gap: 4px; margin: 6px 0 16px; }
@@ -4999,7 +4999,7 @@ function renderMsgs(scroll = true) {
   $("#msgsInner").querySelectorAll("[data-act]").forEach(b => b.onclick = () => ({ edit: editLast, retry: retryLast, continue: continueLast, copy: () => copyMsg(+b.dataset.i), note: () => saveAnswer(+b.dataset.i, b), wrong: () => wrongNotes(+b.dataset.i) })[b.dataset.act]());
   $("#msgsInner").querySelectorAll("button.speak").forEach(b => b.onclick = () => speakMsg(+b.dataset.i));
   $("#msgsInner").querySelectorAll(".suggest button").forEach(b => b.onclick = () => { $("#chatInput").value = b.textContent; sendChat(); });
-  if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
+  if (!CHAT.messages.length) box.scrollTop = 0; else if (scroll && (nearBottom || !CHAT.busy)) box.scrollTop = box.scrollHeight;
 }
 
 // Everything Brain Chat can use: Auto, each chat model on the PC, the NAS model, and Claude (cloud).
