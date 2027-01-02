@@ -21,7 +21,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 🌪️ Severe weather alerts while the app is closed. Keeps one request open to the brain
+ * Severe weather alerts while the app is closed. Keeps one request open to the brain
  * (api/alerts/events, held up to 50 s), the way ntfy does, so a new warning arrives within seconds.
  * Android requires a small ongoing "Watching for weather warnings" notification for this.
  */
@@ -149,8 +149,13 @@ class AlertService : Service() {
             val open = PendingIntent.getActivity(this, 0,
                 Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val icon = when (AlertFeed.icon(e)) {
+                "tornado" -> R.drawable.ic_tornado
+                "clear" -> R.drawable.ic_clear
+                else -> R.drawable.ic_warning
+            }
             val n = Notification.Builder(this, channel)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setSmallIcon(icon)
                 .setContentTitle(e.title)
                 .setContentText(e.message.lineSequence().firstOrNull() ?: "")
                 .setStyle(Notification.BigTextStyle().bigText(e.message))
@@ -174,7 +179,8 @@ class AlertService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, WATCHING)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_watching)
+            .setColor(Color.rgb(109, 59, 224))
             .setContentTitle("Watching for weather warnings")
             .setContentText("Brain will alert you to tornado and storm warnings at home.")
             .setContentIntent(open)
