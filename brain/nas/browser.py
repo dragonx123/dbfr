@@ -31,9 +31,16 @@ EXTRACT = """() => {
     if (!t || !/^https?:/.test(a.href) || seen.has(a.href)) continue;
     seen.add(a.href); links.push({text: t.slice(0, 100), url: a.href});
   }
-  const main = document.querySelector('article, main, [role=main]');
-  const body = (main && main.innerText.length > 500) ? main : document.body;
-  return {title: document.title, text: body ? body.innerText : '', links};
+  for (const d of document.querySelectorAll('details')) d.open = true;            // steps folded away
+  const long = e => e && e.innerText.length > 500;
+  const arts = [...document.querySelectorAll('article')].filter(a => !a.parentElement.closest('article'));
+  const main = [document.querySelector('main, [role=main]'), arts.length === 1 ? arts[0] : null].find(long);   // several articles: the whole page
+  const body = main || document.body;
+  for (const ol of body ? body.querySelectorAll('ol') : []) {                      // innerText leaves out the step numbers
+    let n = ol.start;
+    for (const li of ol.children) if (li.tagName === 'LI') li.prepend((li.value || n) + '. '), n = (li.value || n) + 1;
+  }
+  return {title: document.title, text: body ? body.innerText : '', links, v: 2};
 }"""
 
 
@@ -116,7 +123,7 @@ class Browser:
                 data = page.evaluate(EXTRACT)
                 text = "\n".join(ln.strip() for ln in (data.get("text") or "").splitlines() if ln.strip())
                 return {"title": data.get("title") or "", "url": page.url, "status": resp.status if resp else None,
-                        "text": text[:max_chars], "cut": len(text) > max_chars, "links": data.get("links", [])[:80]}
+                        "text": text[:max_chars], "cut": len(text) > max_chars, "links": data.get("links", [])[:80], "v": data.get("v", 1)}
             except Exception as e:
                 msg = str(e).splitlines()[0][:200]
                 if "ERR_BLOCKED_BY_CLIENT" in msg:

@@ -112,10 +112,11 @@ description: Rewrite AI-sounding text so it reads like a person wrote it.
 
 Brain Chat sees the list of skills and loads one when you ask for it by name ("humanize this") or when the task matches. The AI can read skills but never change them. Private skills (`private: true`) stay hidden like private notes.
 
-The brain comes with these starter skills (in `starter-skills/`, each with its license):
+The brain comes with these starter skills (in `starter-skills/`, the ones from others with their license):
 
 | Skill | What it does | From | License |
 |---|---|---|---|
+| `help-desk-study` | Explains help desk topics step by step and quizzes you, one question at a time | written for Brain | |
 | `humanizer` | Rewrites AI-sounding text so it reads like you wrote it | [blader/humanizer](https://github.com/blader/humanizer) | MIT |
 | `discernment-nudge` | After advice, a plan or a draft, adds 2–3 questions that help you check it before acting | [anthropics/skills](https://github.com/anthropics/skills) | Apache 2.0 |
 | `systematic-debugging` | Finds the real cause of a problem (a container that won't start, a broken update) before trying fixes | [obra/superpowers](https://github.com/obra/superpowers) | MIT |

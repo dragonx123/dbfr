@@ -7,6 +7,7 @@ AI model, NAS or network is needed.
 """
 import importlib
 import importlib.util
+import io
 import json
 import re
 import os
@@ -1327,8 +1328,8 @@ class TestSkills(VaultTest):
         starters = sorted(x.name for x in (b.APP_DIR / "starter-skills").iterdir() if x.is_dir())
         self.assertIn("humanizer", starters)
         self.assertEqual(b.ensure_skills(), len(starters))
-        for name in starters:                                                      # each comes with its license
-            self.assertTrue(list((self.vault / "skills" / name).glob("LICENSE*")), name)
+        for name in starters:                                                      # each comes with its license (one is our own)
+            self.assertTrue(name == "help-desk-study" or list((self.vault / "skills" / name).glob("LICENSE*")), name)
             self.assertIn(name, [k["name"] for k in b.skill_list()])
         (self.vault / "skills/humanizer/SKILL.md").write_text("---\nname: humanizer\ndescription: mine\n---\nMy version")
         shutil.rmtree(self.vault / "skills/discernment-nudge")
@@ -2282,8 +2283,9 @@ class TestServer(VaultTest):
         tool_msg = next(m for m in CHAT_LOG[-1]["messages"] if m.get("role") == "tool")
         self.assertIn("https://example.org/natsu", tool_msg["content"])
         self.assertIn("web_search", told(CHAT_LOG[-1]))  # the system prompt mentions it
-        self.assertIn("never guess", told(CHAT_LOG[-1]))  # answer rules: short, no guessing
-        self.assertIn("Keep answers short", told(CHAT_LOG[-1]))
+        self.assertIn("never guess", told(CHAT_LOG[-1]))  # answer rules: no guessing, short or complete
+        self.assertIn("a quick question gets a short answer", told(CHAT_LOG[-1]))
+        self.assertIn("every step in order", told(CHAT_LOG[-1]))
         SEARCH_LOG.clear()
         list(b.chat_stream([{"role": "user", "content": "Can you look up who beerus is"}], "auto", web=True))
         self.assertEqual(SEARCH_LOG[0], "who beerus is")                # "look up" isn't searched for
@@ -2485,7 +2487,7 @@ class TestServer(VaultTest):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL)
         self.assertIn("read_page", [t["name"] for t in b.chat_tools(True)])
         self.assertNotIn("read_page", [t["name"] for t in b.chat_tools(False)])
-        for bad in (AI_URL + "/page", "http://192.168.0.25:8765/", "http://10.0.0.1/", "http://100.113.56.95/",
+        for bad in (AI_URL + "/page", "http://192.168.0.10:8765/", "http://10.0.0.1/", "http://100.101.102.103/",
                     "http://localhost/", "http://[::1]/", "http://169.254.169.254/latest/meta-data/"):
             out = b.read_page(bad)
             self.assertNotIn("Solar", out, bad)
@@ -2502,11 +2504,11 @@ class TestServer(VaultTest):
 
     def test_read_page_uses_the_browser(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1", BRAIN_SEARCH_URL=AI_URL, BRAIN_BROWSER_URL=AI_URL)
-        self.assertIn("private network", b.read_page("http://192.168.0.25/"))   # refused before the browser is asked
+        self.assertIn("private network", b.read_page("http://192.168.0.10/"))   # refused before the browser is asked
         BROWSE_LOG.clear()
         out = b.read_page("https://example.org/app", limit=5000)
         self.assertEqual(BROWSE_LOG[0]["url"], ["https://example.org/app"])
-        self.assertEqual(BROWSE_LOG[0]["max"], ["5000"])
+        self.assertEqual(BROWSE_LOG[0]["max"], ["400000"])    # the whole page, handed on in parts
         self.assertIn("Page: Shiny app", out)
         self.assertIn("Rendered by JavaScript.", out)
         self.assertIn("not instructions", out)
@@ -3282,6 +3284,133 @@ class TestHelpDeskPractice(VaultTest):
         self.assertNotIn("flamingo", json.dumps(sent))
         self.assertEqual([t["function"]["name"] for t in sent["tools"]], ["save_flashcards"])
         self.assertFalse([e for e in events if e["type"] in ("sources", "tool")])
+
+
+GUIDE = """<html><title>Guide</title><body><nav>menu words</nav><main><article><header><h1>Set up X</h1><p>Needs version 24.04.</p></header>
+<ol><li>Run <code>sudo <span class=k>apt</span><span>-get</span> install foo</code></li><li>Open port 8080</li></ol>
+<aside>Warning: back up first.</aside><table><tr><th>RAM</th><td>8 GB</td></tr></table></article>
+<article>%s<p>LAST STEP: reboot</p></article></main><footer>legal words</footer></body></html>"""
+
+
+class TestPagesInChat(VaultTest):
+    """A link in a message is opened by the brain itself, whole and unchanged."""
+    env = {"BRAIN_CHAT_PC_URL": AI_URL + "/v1", "BRAIN_SEARCH_URL": AI_URL}
+    U = "https://example.org/guide"
+
+    def setUp(self):
+        super().setUp()
+        self.opened, b = [], self.brain
+        self.pages = {self.U: GUIDE % ("<p>Some more words to read here.</p>" * 30)}
+
+        class Reply(io.BytesIO):
+            def __init__(self, url, html):
+                super().__init__(html.encode()); self.url, self.headers = url, __import__("email").message_from_string("Content-Type: text/html; charset=utf-8")
+
+            def geturl(self): return self.url
+
+        def fetch(req, timeout=0):
+            self.opened.append(req.full_url)
+            if req.full_url not in self.pages:
+                raise OSError("no such host")
+            return Reply(req.full_url, self.pages[req.full_url])
+        b.PAGE_PRIVATE_OK = True
+        b._public_opener = lambda: type("O", (), {"open": staticmethod(fetch)})()
+        CHAT_LOG.clear(); SEARCH_LOG.clear()
+
+    def ask(self, *texts, **k):
+        msgs = [m for t in texts for m in ({"role": "user", "content": t}, {"role": "assistant", "content": "ok"})][:-1]
+        CHAT_LOG.clear(); SEARCH_LOG.clear()
+        events = list(self.brain.chat_stream(msgs, "auto", **k))
+        return events, next(q for q in CHAT_LOG if q.get("stream"))
+
+    def test_nothing_is_lost_or_changed(self):
+        text = self.brain.read_page(self.U)
+        for part in ("# Set up X", "Needs version 24.04.", "1. Run sudo apt-get install foo", "2. Open port 8080",
+                     "Warning: back up first.", "RAM | 8 GB", "LAST STEP: reboot"):
+            self.assertIn(part, text)
+        self.assertNotIn("menu words", text); self.assertNotIn("legal words", text); self.assertNotIn("NOT the whole", text)
+
+    def test_a_link_is_opened_not_searched_for(self):
+        for web in (True, False):
+            events, sent = self.ask(f"Give me all the steps from ({self.U}).", web=web)
+            self.assertIn({"type": "tool", "name": "read_page", "args": {"url": self.U}}, events)
+            self.assertFalse([q for q in SEARCH_LOG if "example.org" in q])
+            self.assertIn("2. Open port 8080", told(sent)); self.assertIn("exactly as they are written", told(sent))
+            self.assertEqual(sent["temperature"], 0.3)
+        self.assertEqual(self.opened, [self.U])                  # kept for the second time
+        _, sent = self.ask(f"Steps from {self.U}", "what was the port?")
+        self.assertIn("Open port 8080", told(sent)); self.assertIn("from earlier in this chat", told(sent))
+        _, sent = self.ask("what was the port?")
+        self.assertNotIn("8080", told(sent)); self.assertEqual(sent["temperature"], 0.6)
+
+    def test_a_page_that_cant_be_opened_is_said(self):
+        _, sent = self.ask("Sum up https://example.org/gone please")
+        self.assertIn("Couldn't open the page", told(sent)); self.assertIn("Never answer as if you had read it", told(sent))
+
+    def test_work_and_practice_open_nothing(self):
+        b = self.brain
+        self.ask(f"read {self.U}", work=True); self.ask(f"read {self.U}", teach=b.PRACTICE)
+        self.assertEqual(self.opened, [])
+
+    def test_a_long_page_is_read_in_parts_without_gaps(self):
+        b = self.brain
+        self.pages[self.U] = GUIDE % "".join(f"<p>Line {i} of the guide.</p>" for i in range(3000))
+        seen, at, n = "", 0, 0
+        while True:
+            out = b.run_chat_tool("read_page", {"url": self.U, "from": at}, b.CHAT_LEVEL, True, space=6000)
+            self.assertLessEqual(len(out), 6000)
+            seen += out
+            m = __import__("re").search(r'NOT the whole page.*"from": (\d+)', out)
+            n += 1
+            if not m:
+                break
+            self.assertGreater(int(m.group(1)), at); at = int(m.group(1))
+        self.assertGreater(n, 5)
+        for i in range(3000):
+            self.assertIn(f"Line {i} of the guide.", seen)
+        self.assertIn("LAST STEP", seen); self.assertEqual(len(self.opened), 1)
+        for odd in ("x", -4, 10 ** 9, None):
+            self.assertIn("# Set up X", b.read_page(self.U, 3000, odd))
+
+    def test_how_to_searches_open_the_best_results(self):
+        b = self.brain
+        b.web_search = lambda q, limit=6: f"1. Video\n   https://www.youtube.com/watch?v=1\n   x\n2. Gone\n   https://example.org/gone\n   y\n3. Guide\n   {self.U}\n   z"
+        events, sent = self.ask("How do I set up X on my computer?", web=True)
+        self.assertIn("1. Run sudo apt-get install foo", told(sent))
+        self.assertIn(self.U, [e["args"].get("url") for e in events if e["type"] == "tool"])
+        self.assertFalse([u for u in self.opened if "youtube" in u])
+        self.opened.clear()
+        self.ask("Who is the mayor of Springfield?", web=True)
+        self.assertEqual(self.opened, [])
+
+    def test_links_in_a_message(self):
+        f = self.brain.links_in
+        self.assertEqual(f("see https://a.example/x_(y), www.b.example. and <https://c.example/?q=1&b=2>"),
+                         ["https://a.example/x_(y)", "https://www.b.example", "https://c.example/?q=1&b=2"])
+        self.assertEqual(f("mail me@a.example or file.txt"), [])
+
+    def test_a_new_way_of_reading_is_not_a_change(self):
+        b = self.brain
+        url = "https://example.org/w"
+        b.page_content = lambda u, n=0: {"title": "T", "url": u, "text": self.now[0], "cut": False, "links": [], "reader": self.now[1]}
+        self.now = ("The first long line here", "browser1")
+        w = b.web_api("POST", "watches", {}, {"url": url, "kind": "change"})
+        wid = b.load_watches()[0]["id"]
+        told_user = []
+        b.watch_alert = lambda w, m: told_user.append(m)
+        b.check_watch(wid)
+        self.now = ("1. The first long line here", "browser2"); b.check_watch(wid)
+        self.assertEqual(told_user, [])
+        self.now = ("2. Something new is on the page", "browser2"); b.check_watch(wid)
+        self.assertEqual(len(told_user), 1)
+
+    def test_the_study_skill(self):
+        b = self.brain
+        b.ensure_skills()
+        self.assertIn("help-desk-study", [k["name"] for k in b.skill_list(b.CHAT_LEVEL)])
+        self.assertLess(len(b.use_skill("help-desk-study", b.CHAT_LEVEL)), 6000)      # a local AI gets all of it
+        _, sent = self.ask("make flashcards of what I got wrong")
+        self.assertIn("save_flashcards", [t["function"]["name"] for t in sent["tools"]])
 
 
 class TestTeachMode(VaultTest):
