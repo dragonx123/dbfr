@@ -46,7 +46,11 @@ button { cursor: pointer; }
 a { color: var(--accent); }
 
 /* layout */
-.app { display: grid; grid-template-rows: auto 1fr; height: 100dvh; }
+/* --top: the phone's status bar, when the page is drawn underneath it (the Android app, or Brain on the home screen). --app-top comes
+   from the Android app, for phones whose web view doesn't say. */
+:root { --top: max(env(safe-area-inset-top, 0px), var(--app-top, 0px)); }
+body { padding-top: var(--top); }
+.app { display: grid; grid-template-rows: auto 1fr; height: calc(100dvh - var(--top)); }
 header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .logo { font-weight: 700; font-size: 18px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .search { flex: 1; max-width: 560px; position: relative; }
@@ -540,7 +544,7 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
   .chat-top .pill .m { display: none; }
   .chat-top .btn { padding: 6px 9px; }
   .main, .main.no-right { grid-template-columns: 1fr; }
-  aside.left { position: fixed; top: 0; bottom: 0; left: 0; width: min(88vw, 340px); z-index: 40; transform: translateX(-100%); transition: transform .2s; box-shadow: var(--shadow); }
+  aside.left { position: fixed; top: 0; bottom: 0; left: 0; border-top: var(--top) solid transparent; width: min(88vw, 340px); z-index: 40; transform: translateX(-100%); transition: transform .2s; box-shadow: var(--shadow); }
   aside.left.open { transform: none; }
   aside.right { display: none; }
   .only-mobile { display: block; }
@@ -568,7 +572,7 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
 .imp-list { font-size: 13px; color: var(--muted); max-height: 220px; overflow-y: auto; background: var(--panel-2); border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
 .bar { height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; margin: 10px 0; }
 .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .2s; }
-#wxAlert { position: sticky; top: 0; z-index: 60; background: #c77700; color: #fff; padding: 8px 14px; font-size: 15px; }
+#wxAlert { position: sticky; top: var(--top); z-index: 60; background: #c77700; color: #fff; padding: 8px 14px; font-size: 15px; }
 #wxAlert.urgent { background: #b3261e; }
 #wxAlert .wx-head { all: unset; cursor: pointer; display: block; width: 100%; }
 #wxAlert .wx-head span { opacity: .85; font-size: 13px; }
