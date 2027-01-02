@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import sqlite3
 import threading
 import time
 import unittest
@@ -1772,6 +1773,22 @@ let text = ''; p.chatStream([{ role: 'user', content: 'hi' }], e => text += e.te
         self.assertTrue(found("battery"))                       # the only word: then it counts
 
 
+class TestTwoAtOnce(VaultTest):
+    def test_indexing_tries_again_when_the_index_is_locked(self):
+        """SQLite can refuse at once, without waiting, while another thread writes. An unfinished read makes that happen every time."""
+        for i in range(50):
+            write(self.vault, f"notes/a{i}.md", "# A\nsome words")
+        con = self.brain.reindex()
+        other = sqlite3.connect(self.brain.INDEX, check_same_thread=False)
+        unfinished = con.execute("SELECT path FROM docs")
+        unfinished.fetchone()
+        other.execute("INSERT OR REPLACE INTO meta VALUES('test', '1')")
+        write(self.vault, "notes/b.md", "# B\nother words")
+        threading.Timer(.3, other.commit).start()
+        self.assertIn("notes/b.md", self.brain.levels(self.brain.reindex()))
+        other.close()
+
+
 class TestServer(VaultTest):
     env = {"BRAIN_TOKEN": "owner-token", "BRAIN_LOCAL_AI_TOKEN": "local-token", "BRAIN_AGENT_TOKEN": "agent-token",
            "BRAIN_BRIEFING_TIME": "off",   # the worker would write the ☀️ brief by itself in the morning
@@ -3254,9 +3271,12 @@ class TestDesign(unittest.TestCase):
         drawn = dict(re.findall(r'"([\w-]+)": "([^"]+)"', re.search(r"const DRAWN = .*", page)[0]))
         there = set(re.findall(r'<symbol id="i-([\w-]+)"', page))
         self.assertEqual((set(drawn) | set(re.findall(r'ico\("([\w-]+)"', page))) - there, set())
-        emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u23E9-\u23FA\u20BF]")
+        emoji = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u23E9-\u23FA\u20BF]")
         used = set(emoji.findall(page)) | set(emoji.findall((brain / "brain.py").read_text(encoding="utf-8")))
         self.assertEqual(used - set("".join(drawn.values())), set())
+        plugin = (brain / "obsidian" / "main.js").read_text(encoding="utf-8")
+        drawn = "".join(re.findall(r'(?m)^  "([^"]+)": \["[\w-]+", "', plugin))
+        self.assertEqual(set(emoji.findall(plugin)) - set(drawn), set())
 
     def test_colours_are_readable_and_match_the_design_file(self):
         brain = Path(__file__).parents[1]
@@ -4317,6 +4337,79 @@ class TestAiWithAKey(VaultTest):
         self.b.AI_PROVIDERS[provider]["base"] = CLOUD_URL + "/v1"
         return self.b.web_api("POST", "connections/ai", {}, {"provider": provider, "key": key, "models": list(models)})
 
+    def ask_with(self, *replies):
+        self.use("nvidia")
+        FakeCloud.log.clear()
+        FakeCloud.replies[:] = [(200, x) for x in replies]
+        events = list(self.b.chat_stream([{"role": "user", "content": "what do my notes say about the garden?"}], "conn:nvidia:smart-1"))
+        return events, "".join(e["text"] for e in events if e["type"] == "text"), [e["message"] for e in events if e["type"] == "error"]
+
+    def sent(self):
+        return [x["body"] for x in FakeCloud.log if "body" in x and x["body"].get("stream")]
+
+    LOOK = staticmethod(lambda n: [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": f"c{n}", "function": {
+        "name": "search_brain", "arguments": json.dumps({"query": f"garden {n}"})}}]}, "finish_reason": "tool_calls"}]}])
+    SAY = [{"choices": [{"delta": {"content": "Roses."}, "finish_reason": "stop"}]}]
+
+    def test_a_cloud_ai_can_look_things_up_as_often_as_it_likes(self):
+        events, text, errors = self.ask_with(*[self.LOOK(i) for i in range(30)], self.SAY)
+        self.assertEqual((text, errors), ("Roses.", []))
+        self.assertEqual(len([e for e in events if e["type"] == "tool"]), 30)
+        self.assertNotIn("tool_choice", self.sent()[-1])
+        # the very same lookup again and again: it has to answer now
+        events, text, errors = self.ask_with(*[self.LOOK(1)] * self.b.SAME_LOOKS, self.SAY)
+        self.assertEqual((text, errors), ("Roses.", []))
+        self.assertEqual(self.sent()[-1]["tool_choice"], "none")
+        self.assertIn(self.b.ANSWER_NOW, self.sent()[-1]["messages"][-1]["content"])
+        events, text, errors = self.ask_with(*[self.LOOK(1)] * 9)          # never answers: says so, and stops
+        self.assertEqual((text, errors), ("", [self.b.NO_ANSWER]))
+
+    def test_your_own_ai_answers_after_its_last_lookup(self):
+        self.b.AI_PROVIDERS["nvidia"]["base"] = "http://elsewhere.invalid/v1"
+        self.b.web_api("POST", "connections/api", {}, {"name": "box", "base": CLOUD_URL + "/v1", "key": "good-key"})
+        FakeCloud.replies[:] = [(200, self.LOOK(i)) for i in range(self.b.LOOKS - 1)] + [(200, self.SAY)]
+        ev = list(self.b.chat_stream([{"role": "user", "content": "what do my notes say about the garden?"}], "conn:box:smart-1"))
+        self.assertEqual("".join(e["text"] for e in ev if e["type"] == "text"), "Roses.")
+        self.assertEqual(self.sent()[-1]["tool_choice"], "none")
+
+    def test_a_busy_or_full_cloud_ai_is_asked_again(self):
+        self.b.BUSY_WAITS = (0, 0)
+        self.use("nvidia")
+        said = lambda ev: ("".join(e["text"] for e in ev if e["type"] == "text"), [e["message"] for e in ev if e["type"] == "error"])
+        ask = lambda text, *replies: (FakeCloud.log.clear(), FakeCloud.replies.__setitem__(slice(None), list(replies)),
+                                      said(list(self.b.chat_stream([{"role": "user", "content": text}], "conn:nvidia:smart-1"))))[2]
+        busy, full = (429, {"error": {"message": "Too many requests"}}), (400, {"error": {"message": "maximum context length is 9000 tokens"}})
+        self.assertEqual(ask("hello garden", busy, busy), ("Hello there.", []))
+        self.assertIn("limit", ask("hello garden", busy, busy, busy)[1][0])
+        self.assertIn("limit", ask("hello garden", (429, {"error": {"message": "Daily quota used up"}}))[1][0])
+        self.assertEqual(ask("garden " * 2000, full, full), ("Hello there.", []))
+        a, b, c = (len(json.dumps(x["messages"])) for x in self.sent())
+        self.assertTrue(a > b > c)
+        self.assertEqual(len({x["messages"][0]["content"] for x in self.sent()}), 1)      # the rules stay whole
+
+    def test_a_cloud_ai_gets_the_whole_chat_but_never_private_notes(self):
+        write(self.vault, "notes/garden.md", "---\nprivate: true\n---\n# Garden\nsecret garden flamingo")
+        write(self.vault, "notes/garden2.md", "---\nprivate: local\n---\n# Garden two\nlocal garden walrus")
+        self.use("nvidia", models=("fast-1",))
+        FakeCloud.log.clear()
+        FakeCloud.replies[:] = [(200, self.LOOK(1)), (200, self.SAY)]
+        long = [{"role": r, "content": f"{r} {i} " + "x" * 2000} for i in range(40) for r in ("user", "assistant")]
+        list(self.b.chat_stream(long + [{"role": "user", "content": "what do my notes say about the garden?"}], "conn:nvidia:fast-1"))
+        told = json.dumps(self.sent()[-1])
+        self.assertIn("user 0 xxx", told)
+        self.assertNotIn("flamingo", told)
+        self.assertNotIn("walrus", told)
+
+    def test_an_answer_that_goes_missing_is_asked_for_once_or_explained(self):
+        think = [{"choices": [{"delta": {"reasoning_content": "hmm"}, "finish_reason": "stop"}]}]
+        say = [{"choices": [{"delta": {"content": "Roses."}, "finish_reason": "stop"}]}]
+        self.assertEqual(self.ask_with(think, say)[1:], ("Roses.", []))
+        self.assertEqual(len(self.sent()), 2)
+        self.assertEqual(self.ask_with(think, think)[1:], ("", [self.b.NO_ANSWER]))
+        errors = self.ask_with([{"error": {"message": "Overloaded", "code": 503}}])[2]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Overloaded", errors[0])
+
     def chats(self):
         return [x["body"] for x in FakeCloud.log if "body" in x]
 
@@ -4388,6 +4481,7 @@ class TestAiWithAKey(VaultTest):
         out = self.ask(provider="openai")
         self.assertEqual([("tools" in c, c.get("reasoning_effort")) for c in self.chats()[-3:]], [(True, None), (True, "none"), (False, None)])
         self.assertEqual(out[-1]["type"], "done")
+        b.BUSY_WAITS = ()
         FakeCloud.replies.append((429, {"error": {"message": "Slow down"}}))
         self.assertIn("reached its limit", self.ask(provider="openai")[-1]["message"])
 

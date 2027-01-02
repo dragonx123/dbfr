@@ -19,6 +19,7 @@ import hmac
 import itertools
 import random
 import datetime as dt
+import itertools
 import json
 import math
 import os
@@ -43,7 +44,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.44.0"
+VERSION = "0.46.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -428,8 +429,22 @@ def typed_links(text: str) -> list[tuple[str, str]]:
 
 
 def reindex() -> sqlite3.Connection:
-    """Incrementally sync the search index with files on disk."""
-    con = db()
+    """Incrementally sync the search index with files on disk. Now and then SQLite says "database is locked" at once, without
+    waiting, when another thread is writing: then undo and try again (doing it twice does no harm)."""
+    for wait in (.05, .1, .2, .4, .8, 1.6, 0):
+        con = db()
+        begun = con.in_transaction
+        try:
+            return _reindex(con)
+        except sqlite3.OperationalError as e:
+            con.rollback()
+            _db_local.con = None     # a fresh connection next time: this one can stay stuck
+            if begun or not wait or "locked" not in str(e):
+                raise
+            time.sleep(wait)
+
+
+def _reindex(con) -> sqlite3.Connection:
     known = dict(con.execute("SELECT path, mtime FROM files"))
     flags = {k for (k,) in con.execute("SELECT k FROM meta WHERE k IN ('typed_links', 'born')")}
     redo = len(flags) < 2   # once: read every note again (for named links, and for note dates)
@@ -1931,7 +1946,7 @@ AI_PROVIDERS = {
                 "note": "Has a free plan. It may train on what you send unless you turn that off in Mistral's Admin → Privacy."},
     "xai": {"name": "xAI Grok", "base": "https://api.x.ai/v1", "keys": "https://console.x.ai", "note": "Paid by use."},
 }
-CLOUD_CTX = 32768
+CLOUD_CTX = 131072    # a guess for a service that doesn't say; too long is noticed and made shorter (see squeeze)
 NOT_CHAT_RE = re.compile(r"embed|bge|minilm|\be5-|gte-|rerank|whisper|transcri|tts|speech|audio|realtime|moderation|guard|safety|reward|"
                          r"image|dall-e|sora|veo|imagen|lyria|video|stable-diffusion|ocr|parse|retriev|\blive\b|-instruct-0914|babbage|davinci", re.I)
 
@@ -2025,9 +2040,8 @@ def backend_ctx(b: dict) -> int:
     if env.isdigit() and int(env) >= 1024:
         return int(env)
     if b.get("cloud"):
-        most = AI_PROVIDERS[b["cloud"]].get("ctx", CLOUD_CTX)
-        known = (_health.get(b["name"], (0, {}))[1].get("ctx") or {}).get(b.get("model")) or most
-        return max(1024, min(most, known))
+        known = (_health.get(b["name"], (0, {}))[1].get("ctx") or {}).get(b.get("model")) or CLOUD_CTX
+        return max(1024, min(AI_PROVIDERS[b["cloud"]].get("ctx", known), known))     # Groq's free tier takes less than the model can
     key = (b["url"], b.get("model") or "")
     hit = _ctx_cache.get(key)
     if hit and time.time() < hit[0]:
@@ -3219,7 +3233,25 @@ def start_brief(force: bool = False) -> dict:
 CONTINUE_ASK = ("Your last answer was cut off. Continue it from exactly where it stops: start with the next word, and don't "
                 "repeat anything, apologise or add an introduction.")
 WORK_CLOUD = "Work mode only uses your own AIs, so work notes stay at home. Pick Auto or one of your own at the top."
+LOOKS = 5     # rounds of looking things up before the AI has to write its answer. A cloud AI has no limit: Stop ends it
+SAME_LOOKS = 3     # ...unless it goes round in circles: the very same lookups this many times
+BUSY_WAITS = (5, 15, 30, 60)      # seconds to wait when a cloud AI says "too many requests", before giving up
+TOO_LONG_RE = re.compile(r"context|too long|too large|maximum.{0,20}(?:length|tokens)|token.{0,20}(?:limit|exceed)|exceed.{0,30}token|reduce the length", re.I)
+ANSWER_NOW = "(Stop looking things up now. Write your answer to my message with what you found, and say what you couldn't find.)"
+NO_ANSWER = "The AI finished without writing an answer. Try again, or pick another AI at the top."
 CUT_EMPTY = "The AI ran out of room before it could answer. Start a new chat, or ask for something shorter."
+
+
+def squeeze(convo: list[dict]) -> bool:
+    """Halve the longest text in a chat that's too long for the AI, never the rules. Earlier lookups go before the newest message.
+    False when there's nothing left worth shortening."""
+    texts = [(len(m["content"]), i) for i, m in enumerate(convo) if i and isinstance(m.get("content"), str)]
+    found = [t for t in texts if convo[t[1]]["role"] == "tool" and t[0] > 1500]
+    size, at = max(found or texts, default=(0, 0))
+    if size < 1500:
+        return False
+    convo[at] = dict(convo[at], content=shorten(convo[at]["content"], size // 2))
+    return True
 
 
 def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, teach: bool = False,
@@ -3261,7 +3293,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     if not backends and not conn:
         yield {"type": "error", "message": "No AI is set up yet. Set BRAIN_CHAT_PC_URL and/or BRAIN_CHAT_NAS_MODEL."}
         return
-    images = [u for u in (messages[-1].get("images") or []) if isinstance(u, str) and u.startswith("data:image/")][:4] \
+    images = [u for u in (messages[-1].get("images") or []) if isinstance(u, str) and u.startswith("data:image/")][:None if conn and conn["cloud"] else 4] \
         if messages and messages[-1].get("role") == "user" else []
     if conn:
         chosen = conn
@@ -3296,11 +3328,12 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     yield {"type": "backend", "name": chosen["name"], "label": chosen["label"], "model": chosen["model"],
            **({"cloud": True} if level < CHAT_LEVEL else {})}
 
-    history = [{"role": m["role"], "content": shorten(str(m.get("content", "")), 8000)}
-               for m in messages[max(0, (len(messages) - 40) // 20 * 20):] if m.get("role") in ("user", "assistant")
+    cloud = bool(chosen.get("cloud"))      # no limits of our own on a cloud AI: the whole chat, whole pages, any number of lookups
+    history = [{"role": m["role"], "content": str(m.get("content", "")) if cloud else shorten(str(m.get("content", "")), 8000)}
+               for m in messages[0 if cloud else max(0, (len(messages) - 40) // 20 * 20):] if m.get("role") in ("user", "assistant")
                and (str(m.get("content", "")).strip() or (m is messages[-1] and m.get("images")))]
     ctx = backend_ctx(chosen)
-    room = int((ctx - min(4096, max(1024, ctx // 4))) * CHARS_PER_TOKEN)   # the rest is left for the answer
+    room = int((ctx - min(16384 if cloud else 4096, max(1024, ctx // 4))) * CHARS_PER_TOKEN)   # the rest is left for the answer
     # `system` stays the same all chat long and `facts` go with the newest message (see FROM_BRAIN)
     system, notes_room = WORK_RULES if work else CHAT_RULES, min(chosen["budget"], int(room * 0.35))
     if work:
@@ -3393,18 +3426,28 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
     convo = [{"role": "system", "content": system}] + history
 
     asked_at, first_at, pieces, writing, own_tps = time.time(), 0.0, 0, 0.0, 0.0   # ⚡ for the speed shown under the answer
-    no_effort = False
-    for _round in range(6 if chosen.get("cloud") else 5):  # model may call brain tools a few times before answering
+    no_effort = told = False
+    looks, done_before, waits = float("inf") if cloud else LOOKS, {}, list(BUSY_WAITS)
+    for _round in itertools.count() if cloud else range(looks + 4):  # model may call brain tools a few times before answering (a few more for a refused request)
         payload = {"model": chosen["model"], "messages": convo, "stream": True, "temperature": 0.6}
         if chosen["no_think"]:
             payload["think"] = False   # Ollama: skip thinking for any model that can (other servers ignore it)
         if use_tools:
             payload["tools"] = tools
+            if looks <= 1:
+                payload["tool_choice"] = "none"      # the last round is for the answer
         if no_effort:
             payload["reasoning_effort"] = "none"
         try:
             resp = http_json(chosen["url"] + "/chat/completions", ai_body(chosen, payload), chosen["key"], timeout=300, stream=True)
         except urllib.error.HTTPError as e:
+            said = e.read(2000).decode(errors="replace") if cloud else ""
+            if cloud and e.code == 429 and waits and not re.search(r"quota|per day|daily|credit|billing", said, re.I):
+                wait, asks = waits.pop(0), str(e.headers.get("Retry-After") or "")
+                time.sleep(min(90, int(asks)) if asks.isdigit() else wait)
+                continue
+            if cloud and (e.code == 413 or e.code == 400 and TOO_LONG_RE.search(said)) and squeeze(convo):
+                continue
             if use_tools and e.code == 400 and chosen.get("cloud") == "openai" and not no_effort:
                 no_effort = True       # some of its models only use tools here with thinking off
                 continue
@@ -3412,7 +3455,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                 use_tools = no_effort = False
                 continue
             if chosen.get("cloud"):
-                yield {"type": "error", "message": ai_error(chosen, e.code, e.read(2000).decode(errors="replace"))}
+                yield {"type": "error", "message": ai_error(chosen, e.code, said)}
                 return
             yield {"type": "error", "message": f'{chosen["label"]} AI error {e.code}: {e.read()[:300].decode(errors="replace")}'}
             return
@@ -3420,7 +3463,7 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
             _health.pop(chosen["name"], None)
             yield {"type": "error", "message": f'Lost connection to the {chosen["label"]} AI: {e}'}
             return
-        text, calls, finish, began = "", {}, None, 0.0
+        text, calls, finish, began, broke = "", {}, None, 0.0, ""
         with resp:
             for raw in resp:
                 line = raw.decode("utf-8", errors="replace").strip()
@@ -3433,6 +3476,8 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                     ev = json.loads(data)
                     if isinstance(ev.get("timings"), dict):    # llama.cpp measures it itself
                         own_tps = float(ev["timings"].get("predicted_per_second") or 0)
+                    if ev.get("error") and not ev.get("choices"):      # it broke off in the middle of the answer
+                        broke = ai_error(chosen, int(ev["error"].get("code") or 0) if isinstance(ev["error"], dict) and str(ev["error"].get("code")).isdigit() else 500, data)
                     ch = ev["choices"][0]
                 except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                     continue
@@ -3459,13 +3504,33 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                     c["args"] += fn.get("arguments") or ""
                 finish = ch.get("finish_reason") or finish
         writing += time.time() - began if began else 0
-        if not calls:
+        if broke:
+            yield {"type": "error", "message": broke}
+            return
+        if not text.strip() and finish != "length" and (not calls or looks <= 1):    # only thought, or wants to go on looking: ask once more
+            if told:
+                if not agent:      # a team copes with one of its agents finding nothing
+                    yield {"type": "error", "message": NO_ANSWER}
+                break
+            told, looks = True, 1
+            use_tools = use_tools and not calls
+            if convo[-1]["role"] == "user" and isinstance(convo[-1]["content"], str):
+                convo[-1] = dict(convo[-1], content=convo[-1]["content"] + "\n\n" + ANSWER_NOW)
+            else:
+                convo.append({"role": "user", "content": ANSWER_NOW})
+            continue
+        if not calls or looks <= 1:
             if first_at and text.strip():
                 tps = own_tps or (pieces / writing if pieces >= 20 and writing > 0.2 else 0)   # too short to tell: leave it out
                 yield {"type": "speed", "first": round(first_at - asked_at, 1), "tps": round(min(tps, 9999), 1)}
             if finish == "length":   # it ran out of room: offer to continue, or say why there's no answer
                 yield {"type": "cut"} if text.strip() else {"type": "error", "message": CUT_EMPTY}
             break
+        waits = list(BUSY_WAITS)
+        same = json.dumps(sorted((c["name"], c["args"]) for c in calls.values()))
+        done_before[same] = done_before.get(same, 0) + 1
+        if cloud and done_before[same] >= SAME_LOOKS:
+            looks = 2       # going round in circles: this was the last time
         convo.append({"role": "assistant", "content": text or None, "tool_calls": [
             {"id": c["id"] or f"call_{i}", "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
             | ({"extra_content": c["extra"]} if c["extra"] else {})
@@ -3492,12 +3557,23 @@ def chat_stream(messages: list[dict], want: str = "auto", web: bool = False, tea
                     if c["name"] not in WORK_TOOLS or (c["name"] == "read_note" and not in_work(args.get("path"))):
                         raise ValueError("only notes in work/ can be used in work mode")
                     args = dict(args, folder=WORK) if c["name"] == "search_brain" else args
-                result = run_chat_tool(c["name"], args, level, web, teach, chat_id)
+                if cloud and c["name"] == "read_page" and web and SEARCH_URL:
+                    result = read_page(str(args.get("url", "")), 400_000)      # the whole page
+                else:
+                    result = run_chat_tool(c["name"], args, level, web, teach, chat_id)
             except Exception as e:
                 result = f"Error: {e}"
             left = room - tools_chars - sum(_msg_chars(m) for m in convo)
-            cap = max(1000, min(12000 if c["name"] == "read_page" else 6000, left - 1500))
+            cap = max(1000, left // 2 if cloud else min(12000 if c["name"] == "read_page" else 6000, left - 1500))
             convo.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:cap]})
+        while cloud and sum(_msg_chars(m) for m in convo) + tools_chars > room and squeeze(convo):
+            pass      # its memory is full: shorten what it found earlier, so it can go on
+        looks -= 1
+        if looks == 1:
+            convo[-1]["content"] += "\n\n" + ANSWER_NOW
+    else:
+        if not agent:
+            yield {"type": "error", "message": NO_ANSWER}
     yield {"type": "done"}
 
 
@@ -7194,7 +7270,7 @@ def ai_key_api(route: str, body: dict) -> dict:
     models = body.get("models")
     if not isinstance(models, list) or not models or not all(isinstance(m, str) and 0 < len(m) <= 200 for m in models):
         raise ApiError(400, "Pick at least one model.")
-    entry["models"] = list(dict.fromkeys(models))[:20]
+    entry["models"] = list(dict.fromkeys(models))
     with _conn_lock:
         c = load_conn()
         c["apis"] = [x for x in c["apis"] if x["id"] != entry["id"]] + [entry]
