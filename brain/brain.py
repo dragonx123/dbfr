@@ -44,7 +44,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.46.0"
+VERSION = "0.47.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1569,7 +1569,7 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
     if route == "notify/test" and method == "POST":
         if not ntfy_ready():
             raise ApiError(400, "Phone reminders aren't set up. Re-run the installer and turn them on.")
-        notify("🧠 Brain test", "Reminders reach this phone. You're all set.", tags=["white_check_mark"])
+        notify("Brain test", "Reminders reach this phone. You're all set.")
         return {"message": "Sent. It should pop up on your phone in a few seconds."}
     if route == "notify/briefing" and method == "POST":
         if not ntfy_ready():
@@ -4774,7 +4774,7 @@ def auto_check_backup(log) -> None:
         r = check_backup()
         log(f"backup tested: {r['problem'] or str(r['notes']) + ' notes can be restored'}")
         if r["problem"] and ntfy_ready():
-            notify("Your backup didn't pass its test", r["problem"], ["warning"], 4)
+            notify("Your backup didn't pass its test", r["problem"], 4)
 
 
 def needs_a_look() -> list[dict]:
@@ -6371,15 +6371,16 @@ def _alert_state() -> dict:
     return st
 
 
-def _alert_event(st: dict, title: str, message: str, tags: list, priority: int) -> None:
-    """One message about an alert: to ntfy if it's set up, and to the Brain Android app (alerts/events)."""
+def _alert_event(st: dict, title: str, message: str, kind: str, priority: int) -> None:
+    """One message about an alert: to ntfy if it's set up, and to the Brain Android app (alerts/events).
+    `kind` picks the app's icon: tornado, warning or clear."""
     if ntfy_ready():
         try:
-            notify(title, message, tags, priority)
+            notify(title, message, priority)
         except Exception as e:   # ntfy down: the Android app still gets it
             print(f"[brain] weather alert not sent to ntfy: {e}", file=sys.stderr, flush=True)
     st["seq"] += 1
-    st["events"] = (st["events"] + [{"seq": st["seq"], "title": title, "message": message, "priority": priority,
+    st["events"] = (st["events"] + [{"seq": st["seq"], "title": title, "message": message, "kind": kind, "priority": priority,
                                       "time": now().isoformat(timespec="minutes")}])[-ALERT_EVENTS_KEEP:]
 
 
@@ -6480,18 +6481,18 @@ def alerts_scan(min_gap: int = ALERT_EVERY) -> None:
             if group and not (a["urgent"] and a["label"] != group["label"] and a["label"] == "Tornado Emergency"):
                 group["ids"] = sorted(set(group["ids"]) | chain)
                 continue
-            title = ("🌪️ " + a["label"].upper()) if a["urgent"] else ("⚠️ " + a["label"])
+            title = a["label"].upper() if a["urgent"] else a["label"]
             body = "\n\n".join(x for x in (f"{a['area']}" + (f"\nuntil {a['until']}" if a["until"] else ""),
                                             a["instruction"], a["description"]) if x)
-            _alert_event(st, title, body, ["warning"], a["level"])
+            _alert_event(st, title, body, "tornado" if "tornado" in a["label"].lower() else "warning", a["level"])
             if group:
                 group.update(ids=sorted(set(group["ids"]) | chain), label=a["label"])
             else:
                 st["pushed"].append({"ids": sorted(chain), "label": a["label"], "area": a["area"]})
         for g in list(st["pushed"]):
             if not set(g["ids"]) & live_ids:
-                _alert_event(st, f"✅ {g['label']} ended", f"{g['area']}: the {g['label']} has ended or expired. "
-                                                          "Keep an eye out in case more storms come.", ["white_check_mark"], 3)
+                _alert_event(st, f"{g['label']} ended", f"{g['area']}: the {g['label']} has ended or expired. "
+                                                          "Keep an eye out in case more storms come.", "clear", 3)
                 st["pushed"].remove(g)
         st["active"] = [{k: v for k, v in a.items() if k != "refs"} for a in alerts]
         _save_alert_state(st)
@@ -7073,7 +7074,7 @@ def watch_alert(w: dict, message: str) -> None:
         add_task(inert(f"👁 {name}: {message}")[:300] + f" {w['url']}", due=now().date().isoformat())
     if ntfy_ready():
         try:
-            notify(f"👁 {name}", message, ["eyes"], 4, click=w["url"])
+            notify(name, message, 4, click=w["url"])
         except Exception as e:
             print(f"[brain] watch notification failed: {e}", file=sys.stderr)
 
@@ -7603,10 +7604,12 @@ def ntfy_ready() -> bool:
     return bool(NTFY_URL and NTFY_TOPIC)
 
 
-def notify(title: str, message: str, tags: list | None = None, priority: int = 3, click: str = "") -> None:
-    """Send a push notification to your phone through ntfy (JSON publishing, so emoji are fine)."""
-    msg = {"topic": NTFY_TOPIC, "title": title[:200], "message": message[:3500] or title,
-           "tags": tags or [], "priority": priority}
+def notify(title: str, message: str, priority: int = 3, click: str = "") -> None:
+    """Send a push notification to your phone through ntfy. Brain's own words have no emoji (and no tags: ntfy turns those
+    into emoji); it gets Brain's icon instead."""
+    msg = {"topic": NTFY_TOPIC, "title": title[:200], "message": message[:3500] or title, "priority": priority}
+    if PUBLIC_URL:
+        msg["icon"] = PUBLIC_URL.rstrip("/") + "/icon-192.png"
     if click or PUBLIC_URL:
         msg["click"] = click or PUBLIC_URL
     http_json(NTFY_URL, msg, key=NTFY_TOKEN, timeout=10).get("id")
@@ -7615,7 +7618,7 @@ def notify(title: str, message: str, tags: list | None = None, priority: int = 3
 def _task_label(t: dict, levels_: dict) -> str:
     """What a notification says about a task. Private notes' tasks stay vague."""
     if levels_.get(t["path"], 0) >= PRIVATE:
-        return "🔒 a task in a private note"
+        return "a task in a private note"
     text = TIME_RE.sub("", DUE_RE.sub("", t["text"])).strip()
     return text or "(untitled task)"
 
@@ -7624,20 +7627,20 @@ def briefing_text() -> tuple[str, str]:
     ov = today_overview()
     lv = levels(reindex())
     tasks = ov["tasks"]
-    lines = [f"⚠️ {_task_label(t, lv)} (was due {t['due']})" for t in tasks["overdue"][:8]]
+    lines = [f"• Overdue: {_task_label(t, lv)} (was due {t['due']})" for t in tasks["overdue"][:8]]
     for t in tasks["today"][:12]:
         m = TIME_RE.search(t["raw"])
         lines.append(f"• {_task_label(t, lv)}" + (f" at {int(m.group(1)):02d}:{m.group(2)}" if m else ""))
     wl = weather_line()
     if wl:
-        lines.insert(0, wl)
+        lines.insert(0, wl.removeprefix("🌦 "))
     sl = study_due_line()
     if sl:
-        lines.append(sl)
+        lines.append("• " + sl.removeprefix("🎓 "))
     if ov["inbox_count"]:
-        lines.append(f"📥 {ov['inbox_count']} note{'s' if ov['inbox_count'] != 1 else ''} in your inbox to sort")
+        lines.append(f"• {ov['inbox_count']} note{'s' if ov['inbox_count'] != 1 else ''} in your inbox to sort")
     n = len(tasks["today"]) + len(tasks["overdue"])
-    title = f"🧠 Good morning: {n} task{'s' if n != 1 else ''} today" if n else "🧠 Good morning: nothing due today"
+    title = f"Good morning: {n} task{'s' if n != 1 else ''} today" if n else "Good morning: nothing due today"
     return title, "\n".join(lines) or "Nothing due. Enjoy your day!"
 
 
@@ -7654,7 +7657,7 @@ def briefing_window(t: dt.datetime | None = None, hours: float = 3) -> bool:
 
 def send_briefing() -> None:
     title, body = briefing_text()
-    notify(title, body, tags=["sunrise"])
+    notify(title, body)
     hdb().execute("INSERT OR REPLACE INTO jobs VALUES('briefing', ?, ?)", (time.time(), title))
     hdb().commit()
 
@@ -7679,7 +7682,7 @@ def reminder_scan(t: dt.datetime | None = None) -> int:
             continue
         key = f'{task["path"]}|{task["text"]}'
         if when <= t < when + dt.timedelta(hours=6) and state.get(key) != when.isoformat():
-            notify(f"⏰ {_task_label(task, lv)}", f"Due now ({when:%H:%M}) · from {task['title']}", tags=["alarm_clock"], priority=4)
+            notify(_task_label(task, lv), f"Due now ({when:%H:%M}) · from {task['title']}", priority=4)
             state[key] = when.isoformat()
             sent += 1
     if sent:

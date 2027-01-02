@@ -2510,7 +2510,7 @@ class TestChatsImportReminders(VaultTest):
         at = b.now().replace(hour=9, minute=10)
         self.assertEqual(b.reminder_scan(at), 2)
         titles = sorted(m["title"] for m in NTFY_LOG)
-        self.assertEqual(titles, ["⏰ Call the vet", "⏰ 🔒 a task in a private note"])  # private text never sent
+        self.assertEqual(titles, ["Call the vet", "a task in a private note"])  # private text never sent
         self.assertTrue(all(m["topic"] == "brain-abc" and m["click"].startswith("https://") for m in NTFY_LOG))
         self.assertEqual(b.reminder_scan(at), 0)                                   # only once
         self.assertEqual(b.reminder_scan(b.now().replace(hour=8, minute=0)), 0)  # not before its time
@@ -2978,7 +2978,7 @@ class TestStudy(VaultTest):
         with self.assertRaises(b.ApiError):
             b.grade_card("../etc", 3)
         self.assertEqual(b.study_due_line(), "🎓 1 flashcard to review")
-        self.assertIn("🎓 1 flashcard", b.briefing_text()[1])
+        self.assertIn("• 1 flashcard", b.briefing_text()[1])
 
     def test_cards_say_when_they_come_back(self):
         b = self.brain
@@ -3264,6 +3264,14 @@ class TestDesign(unittest.TestCase):
         off = lambda prop, ok: sorted({v for v in re.findall(prop + r": ([0-9.]+)px(?=\s*[;}\"])", page) if float(v) not in ok})
         self.assertEqual(off("font-size", {12, 13, 14, 15, 16, 18, 20, 22, 28, 34, 40}), [])
         self.assertEqual(off("border-radius", {3, 6, 10, 14, 20, 28, 99}), [])
+
+    def test_phone_messages_have_no_emoji(self):
+        """Brain's own words in a notification: the icon is beside the text. (A task's own emoji stays.)"""
+        code = (Path(__file__).parents[1] / "brain.py").read_text(encoding="utf-8")
+        emoji = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u23E9-\u23FA]")
+        calls = re.findall(r"(?m)^ +(?:notify|_alert_event)\(.*$", code)
+        self.assertGreater(len(calls), 6)
+        self.assertEqual([c.strip() for c in calls if emoji.search(c)], [])
 
     def test_every_emoji_has_an_icon(self):
         brain = Path(__file__).parents[1]

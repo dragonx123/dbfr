@@ -17,7 +17,7 @@ Your brain's web app as an Android app, plus **Share to Brain**:
 
 **"Can't reach your brain":** turn on Tailscale (or connect to your home Wi-Fi), then tap **Try again**.
 
-## 🌪️ Weather alerts
+## Weather alerts
 
 When you're logged in, the app keeps listening for severe weather warnings from your brain, even while it's closed (US only, from the National Weather Service).
 - **Tornado warnings and emergencies** use your **alarm sound**, so they can wake you.
