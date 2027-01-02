@@ -21,7 +21,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Severe weather alerts while the app is closed. Keeps one request open to the brain
+ * Severe weather alerts and finished chat answers while the app is closed. Keeps one request open to the brain
  * (api/alerts/events, held up to 50 s), the way ntfy does, so a new warning arrives within seconds.
  * Android requires a small ongoing "Watching for weather warnings" notification for this.
  */
@@ -29,6 +29,7 @@ class AlertService : Service() {
     companion object {
         const val ACTION_OFF = "dev.brain.app.ALERTS_OFF"
         private const val ONGOING_ID = 1
+        const val ANSWER_ID = 2
         private const val WATCHING = "watching"
 
         fun start(context: Context) {
@@ -59,6 +60,11 @@ class AlertService : Service() {
             })
             nm.createNotificationChannel(NotificationChannel(AlertFeed.CLEAR, "All clear",
                 NotificationManager.IMPORTANCE_DEFAULT).apply { description = "When a warning or watch ends." })
+            nm.createNotificationChannel(NotificationChannel(AlertFeed.ANSWER, "Chat answers",
+                NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "When an answer in Brain Chat is ready and you've left the app."
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            })
             nm.createNotificationChannel(NotificationChannel(WATCHING, "Watching for warnings",
                 NotificationManager.IMPORTANCE_MIN).apply {
                 description = "The small ongoing notice Android requires while Brain listens for warnings."
@@ -107,7 +113,7 @@ class AlertService : Service() {
             if (base == null || token.isNullOrEmpty() || !Prefs.alertsOn(this)) { stopSelf(); return }
             try {
                 val page = AlertFeed.parse(get(AlertFeed.url(base, after, 50), token))
-                if (after != null) page.events.forEach { show(it) }
+                if (after != null) page.events.forEach { if (it.kind == "chat") showAnswer(it) else show(it) }
                 after = page.seq
                 backoff = 15_000L
             } catch (e: InterruptedException) {
@@ -173,6 +179,28 @@ class AlertService : Service() {
         }
     }
 
+    /** A finished answer. What you asked only shows once the phone is unlocked. */
+    private fun showAnswer(e: AlertEvent) {
+        if (MainActivity.visible) return             // you're already looking at it
+        val open = PendingIntent.getActivity(this, 2,
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PAGE, AlertFeed.page(e)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun build(text: String) = Notification.Builder(this, AlertFeed.ANSWER)
+            .setSmallIcon(R.drawable.ic_answer)
+            .setContentTitle(e.title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setColor(Color.rgb(109, 59, 224))
+            .setCategory(Notification.CATEGORY_MESSAGE)
+        try {
+            getSystemService(NotificationManager::class.java).notify(ANSWER_ID,
+                build(e.message).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(build("Open Brain to read it").build()).build())
+        } catch (ex: SecurityException) {
+            // notifications not allowed
+        }
+    }
+
     private fun ongoingNotification(): Notification {
         val off = PendingIntent.getService(this, 1, Intent(this, AlertService::class.java).setAction(ACTION_OFF),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -182,7 +210,7 @@ class AlertService : Service() {
             .setSmallIcon(R.drawable.ic_watching)
             .setColor(Color.rgb(109, 59, 224))
             .setContentTitle("Watching for weather warnings")
-            .setContentText("Brain will alert you to tornado and storm warnings at home.")
+            .setContentText("Also tells you when a chat answer is ready.")
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Turn off", off).build())

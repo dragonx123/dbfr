@@ -17,6 +17,16 @@ object Address {
         return "$scheme://$host$port/"
     }
 
+    private val LOGIN = Regex("#login=([A-Z0-9]{4}-?[A-Z0-9]{4})$")
+
+    /** What a scanned login code says: the brain's address, and the page that logs this phone in. null if it's another QR code. */
+    fun login(scanned: String): Pair<String, String>? {
+        val s = scanned.trim()
+        val m = LOGIN.find(s) ?: return null
+        val base = normalize(s.substring(0, m.range.first)) ?: return null
+        return base to base + "#login=" + m.groupValues[1]
+    }
+
     /** True when [url] is on the same scheme, host and port as the brain at [base]. */
     fun sameOrigin(base: String, url: String): Boolean {
         val a = origin(base) ?: return false

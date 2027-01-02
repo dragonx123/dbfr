@@ -3,6 +3,7 @@ package dev.brain.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -40,6 +41,8 @@ import dev.brain.core.SharedFile
 class MainActivity : Activity() {
     companion object {
         const val EXTRA_RELOAD = "reload"
+        const val EXTRA_PAGE = "page"        // open this page of the web app, e.g. "#chat=…"
+        @Volatile var visible = false        // you're looking at Brain, so no notification about a finished answer
         private const val REQ_FILES = 1
         private const val REQ_MIC = 2
         private const val REQ_NOTIFY = 3
@@ -64,6 +67,13 @@ class MainActivity : Activity() {
         fun takeShare(): String {
             if (!Address.sameOrigin(base, pageUrl)) return ""
             return synchronized(lock) { (pendingShare ?: "").also { pendingShare = null } }
+        }
+
+        /** The "Scan a code" button on the login page. */
+        @JavascriptInterface
+        fun scanLogin() {
+            if (!Address.sameOrigin(base, pageUrl)) return
+            runOnUiThread { startActivity(Intent(this@MainActivity, SetupActivity::class.java).putExtra(SetupActivity.EXTRA_SCAN, true)) }
         }
 
         /** 🌪️ The web app's login, so weather alerts keep working while the app is closed (AlertService). */
@@ -146,7 +156,22 @@ class MainActivity : Activity() {
             addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             addView(errorView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         })
-        if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(base)
+        if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(base + page(intent))
+    }
+
+    /** The page to open, if this came from a notification or a scanned code. Only ever a part of the brain's own web app. */
+    private fun page(intent: Intent?): String =
+        (intent?.getStringExtra(EXTRA_PAGE) ?: "").takeIf { Regex("#(chat|chat=[a-z0-9-]{6,41}|login=[A-Z0-9-]{8,9})").matches(it) } ?: ""
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        getSystemService(NotificationManager::class.java).cancel(AlertService.ANSWER_ID)
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -162,7 +187,9 @@ class MainActivity : Activity() {
         } else if (intent.getBooleanExtra(EXTRA_RELOAD, false)) {
             base = Prefs.url(this) ?: base
             errorView.visibility = View.GONE
-            web.loadUrl(base)
+            web.loadUrl(base + page(intent))
+        } else if (page(intent).isNotEmpty() && ::web.isInitialized) {
+            web.evaluateJavascript("location.hash = '${page(intent)}'", null)
         }
         handleShare(intent)
         handleAlertsOn(intent)

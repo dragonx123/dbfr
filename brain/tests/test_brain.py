@@ -1969,6 +1969,87 @@ class TestServer(VaultTest):
         self.assertTrue(ended.wait(3))                            # nobody came back
         self.assertEqual(self.call("/api/chat/stop", None, {"job": "job-3"})[0], 401)
 
+    def events(self, after, chats="1"):
+        return self.brain.web_api("GET", "alerts/events", {"after": [str(after)], "chats": [chats]}, {})["events"]
+
+    def test_the_phone_hears_about_an_answer_nobody_is_reading(self):
+        b = self.brain
+        seq = b.web_api("GET", "alerts/events", {}, {})["seq"]
+        gate = threading.Event()
+
+        def slow(*a, **k):
+            yield {"type": "text", "text": "Done."}
+            gate.wait(5)
+            yield {"type": "done"}
+        b.chat_stream = slow
+        ask = {"messages": [{"role": "user", "content": "Plan my  week"}], "id": "20270102-101010-abc123"}
+        gate.set()
+        self.chat_events({**ask, "job": "n-1"})
+        self.assertEqual(self.events(seq), [])                       # you were watching
+        gate.clear()
+        self.chat_events({**ask, "job": "n-2"}, leave_after=1)
+        self.assertEqual(self.call("/api/chat/away", "owner-token", {"job": "n-2", "away": True})[0], 200)
+        self.assertEqual(self.call("/api/chat/away", None, {"job": "n-2", "away": True})[0], 401)
+        gate.set()
+        for _ in range(50):
+            if self.events(seq): break
+            time.sleep(0.05)
+        ev = self.events(seq)
+        self.assertEqual([(e["title"], e["message"], e["kind"], e["chat"]) for e in ev], [("Your answer is ready", "Plan my week", "chat", ask["id"])])
+        self.assertEqual(self.events(seq, "0"), [])                  # an older app would take it for weather
+        gate.clear()
+        self.chat_events({**ask, "job": "n-3"}, leave_after=1)
+        for away in (True, False):                                   # left, and came back
+            self.call("/api/chat/away", "owner-token", {"job": "n-3", "away": away})
+        gate.set(); time.sleep(0.4)
+        self.assertEqual(len(self.events(seq)), 1)
+
+    def test_an_update_waits_for_the_answer(self):
+        b = self.brain
+        gate, exits, real, real_sleep = threading.Event(), [], b.os._exit, b.time.sleep
+        b.os._exit = lambda code: exits.append(code)
+        self.addCleanup(setattr, b.os, "_exit", real)
+        b.chat_stream = lambda *a, **k: (e for e in [{"type": "text", "text": "x"}] if gate.wait(5))
+        threading.Thread(target=lambda: self.chat_events({"messages": [], "job": "w-1"}), daemon=True).start()
+        for _ in range(50):
+            if b.answers_running(): break
+            time.sleep(0.02)
+        b.restart_when_quiet(); b.restart_when_quiet()
+        time.sleep(0.5)
+        self.assertEqual(exits, [])
+        gate.set()
+        for _ in range(100):
+            if exits: break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        self.assertEqual(exits, [0])                                 # once
+
+    def test_log_in_with_a_code(self):
+        b = self.brain
+        self.assertEqual(self.call("/api/login/code", None, {})[0], 401)
+        self.assertEqual(self.call("/api/login/code", "agent-token", {})[0], 401)
+        made = json.loads(self.call("/api/login/code", "owner-token", {})[1])
+        self.assertRegex(made["code"], r"^[A-Z2-9]{4}-[A-Z2-9]{4}$")
+        state = lambda c: b.web_api("GET", "login/code", {"code": [c]}, {})["state"]
+        self.assertEqual(state(made["code"]), "waiting")
+        code, out = self.call("/api/login", None, {"code": made["code"].lower().replace("-", " ")})
+        self.assertEqual((code, json.loads(out)), (200, {"token": "owner-token"}))
+        self.assertEqual(state(made["code"]), "used")
+        self.assertEqual(self.call("/api/login", None, {"code": made["code"]})[0], 403)       # once
+        new = b.login_code.new()["code"]
+        b.login_code.until = time.time() - 1
+        self.assertEqual(self.call("/api/login", None, {"code": new})[0], 403)                # too late
+        new = b.login_code.new()["code"]
+        for _ in range(5):
+            self.assertEqual(self.call("/api/login", None, {"code": "WRONG"})[0], 403)
+        self.assertEqual(self.call("/api/login", None, {"code": new})[0], 403)                # 5 wrong tries end it
+        b.login_guard.fails.clear(); new = b.login_code.new()["code"]
+        self.assertEqual(self.call("/api/login", None, {"code": None})[0], 403)
+        self.assertEqual(self.call("/api/login", None, {"code": ""})[0], 403)
+        b.web_api("DELETE", "login/code", {}, {})
+        self.assertEqual(self.call("/api/login", None, {"code": new})[0], 403)                # closed on the other device
+        self.assertEqual(self.call("/api/login", None, {"code": ""})[0], 403)                 # no code isn't the code
+
     def test_auth(self):
         self.assertEqual(self.call("/api/notes")[0], 401)
         self.assertEqual(self.call("/api/notes", "wrong")[0], 401)
@@ -1989,7 +2070,7 @@ class TestServer(VaultTest):
         self.assertNotIn(b'onclick="', html)                                 # inline handlers wouldn't run
         self.assertEqual((h["X-Frame-Options"], h["Referrer-Policy"], h["Cache-Control"]), ("DENY", "no-referrer", "no-store"))
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=5) as r:
-            self.assertEqual(json.loads(r.read()), {"ok": True})              # no folder names for strangers
+            self.assertEqual(sorted(json.loads(r.read())), ["boot", "ok"])              # no folder names for strangers
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/notes", headers={"Authorization": "Bearer owner-token"})
         with urllib.request.urlopen(req, timeout=5) as r:
             self.assertEqual(r.headers["Cache-Control"], "no-store")
@@ -3052,6 +3133,157 @@ class TestSavedChat(VaultTest):
         self.assertEqual(t.count("**AI:**"), 1)
 
 
+def tiny_pdf(*pages):
+    """A real PDF with one line of text per page."""
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Count %d /Kids [%s] >>" % (len(pages), b" ".join(b"%d 0 R" % (4 + 2 * i) for i in range(len(pages)))),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for i, text in enumerate(pages):
+        s = b"BT /F1 12 Tf 50 700 Td (%s) Tj ET" % text.encode()
+        objs += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % (5 + 2 * i),
+                 b"<< /Length %d >>\nstream\n%s\nendstream" % (len(s), s)]
+    out, at = b"%PDF-1.4\n", []
+    for n, o in enumerate(objs, 1):
+        at.append(len(out)); out += b"%d 0 obj\n%s\nendobj\n" % (n, o)
+    x = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % a for a in at)
+    return out + b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, x)
+
+
+class FakeReader:      # stands in for pypdf, which the NAS fetches the first time
+    is_encrypted = False
+
+    def __init__(self, f):
+        import re
+        texts = re.findall(rb"\((.*?)\) Tj", f.read())
+        self.pages = [type("Page", (), {"extract_text": lambda self, t=t.decode(): t})() for t in texts]
+
+
+class TestChatPdf(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_NAS_MODEL": "fake-model", "BRAIN_CHAT_PC_URL": AI_URL + "/v1", "BRAIN_CHAT_LAPTOP_URL": ""}
+
+    def attach(self, *pages, name="Network guide.pdf"):
+        import base64
+        return self.brain.web_api("POST", "chat/pdf", {}, {"name": name, "data": "data:application/pdf;base64," + base64.b64encode(tiny_pdf(*pages)).decode()})
+
+    def setUp(self):
+        super().setUp()
+        self.real, self.brain.pdf_reader = self.brain.pdf_reader, lambda: FakeReader
+
+    def asked(self, text, pins, **k):
+        CHAT_LOG.clear()
+        events = list(self.brain.chat_stream([{"role": "user", "content": text}], "auto", pins=pins, **k))
+        return events, CHAT_LOG[0]
+
+    def test_a_short_pdf_comes_along_whole(self):
+        r = self.attach("A switch connects devices in one network.", "A router connects networks.")
+        self.assertEqual((r["title"], r["pages"], r["read"], r["empty"]), ("Network guide.pdf", 2, 2, 0))
+        _, sent = self.asked("What does a router do?", [r["path"]])
+        system = sent["messages"][0]["content"]
+        self.assertIn("[page 2]\nA router connects networks.", system)
+        self.assertIn("Network guide.pdf (2 pages)", system)
+        names = [t["function"]["name"] for t in sent.get("tools", [])]
+        self.assertIn("read_pdf", names); self.assertIn("save_flashcards", names)
+        _, plain = self.asked("What does a router do?", [])
+        self.assertNotIn("read_pdf", [t["function"]["name"] for t in plain.get("tools", [])])
+        for a in ({"rules": "x", "facts": "", "tools": True}, {"rules": "x", "facts": "", "tools": False}):
+            _, team = self.asked("What does a router do?", [r["path"]], agent=a)
+            self.assertIn("A router connects networks.", team["messages"][0]["content"])
+
+    def test_a_long_pdf_sends_the_right_pages(self):
+        b = self.brain
+        pages = [f"Chapter {i}. " + "Plain words about cables and desks. " * 60 for i in range(1, 61)]
+        pages[41] += "A DHCP lease lasts eight hours here."
+        r = self.attach(*pages)
+        pdfs = b.chat_pdfs([r["path"]])
+        rules, facts = b.pdf_context(pdfs, [{"role": "user", "content": "How long is a DHCP lease?"}], 6000)
+        self.assertNotIn("Chapter", rules)
+        self.assertIn("[page 42]", facts); self.assertIn("eight hours", facts); self.assertLess(len(facts), 6600)
+        _, spread = b.pdf_context(pdfs, [{"role": "user", "content": "Zusammenfassung bitte"}], 9000)        # none of its words: the whole PDF, thinly
+        seen = [int(x) for x in __import__("re").findall(r"\[page (\d+)\]", spread)]
+        self.assertEqual(seen[0], 1); self.assertGreater(seen[-1], 40); self.assertLess(len(spread), 9600)
+        self.assertIn("eight hours", b.read_pdf(pdfs, {"page": 42}))
+        self.assertIn("[page 42]", b.read_pdf(pdfs, {"find": "dhcp leases"}))
+        self.assertIn("None of those words", b.read_pdf(pdfs, {"find": "zebra"}))
+        self.assertIn("pages 1 to 60", b.read_pdf(pdfs, {"page": 99}))
+        self.assertIn("Chapter 1.", b.read_pdf(pdfs, {"page": "x"}))
+
+    def test_what_cant_be_read_says_why(self):
+        b = self.brain
+        with self.assertRaisesRegex(b.ApiError, "isn't a PDF"):
+            b.attach_pdf("x.pdf", "data:application/pdf;base64,aGVsbG8=")
+        with self.assertRaisesRegex(b.ApiError, "one piece"):
+            b.attach_pdf("x.pdf", "data:application/pdf;base64,***")
+        with self.assertRaisesRegex(b.ApiError, "pictures"):
+            self.attach("", "")
+        locked = type("Locked", (FakeReader,), {"is_encrypted": True, "decrypt": lambda self, p: 0})
+        b.pdf_reader = lambda: locked
+        with self.assertRaisesRegex(b.ApiError, "password"):
+            self.attach("secret")
+        self.assertEqual(list(b.PDF_DIR.glob("*")) if b.PDF_DIR.exists() else [], [])
+
+    def test_it_stays_with_its_chat_and_goes_with_it(self):
+        b = self.brain
+        write(self.vault, "notes/a.md", "# A\nx")
+        r = self.attach("Some text about printers and toner."); other = self.attach("Another text, about monitors now.", name="Two.pdf")
+        pins = ["notes/a.md", "notes/b.md", "notes/c.md", "notes/d.md", r["path"]]
+        cid = b.store_chat(None, [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "ho"}], pins=pins)["id"]
+        c = b.web_api("GET", "chats/one", {"id": [cid]}, {})
+        self.assertEqual(c["pins"], pins[:3] + [r["path"]])            # 3 notes, and the PDF on top
+        self.assertEqual(c["pdfs"], {r["path"]: "Network guide.pdf"})
+        old = time.time() - 2 * 86400
+        for f in b.PDF_DIR.glob("*.json"):
+            os.utime(f, (old, old))
+        b.drop_old_pdfs()
+        self.assertEqual(len(b.chat_pdfs([r["path"], other["path"]])), 1)      # no chat has the other one
+        b.delete_chat(cid)
+        self.assertEqual(b.chat_pdfs([r["path"]]), [])
+        self.assertEqual(b.chat_pdfs(["pdf:../../x", "pdf:0123456789abcdef", 5]), [])
+
+    def test_with_the_real_reader(self):
+        try:
+            import pypdf  # noqa: F401
+        except ImportError:
+            self.skipTest("pypdf isn't installed here")
+        self.brain.pdf_reader = self.real
+        self.assertEqual(self.attach("A router connects networks.", "")["empty"], 1)
+        with self.assertRaisesRegex(self.brain.ApiError, "couldn't be read|no text"):
+            import base64
+            self.brain.attach_pdf("x.pdf", "data:application/pdf;base64," + base64.b64encode(b"%PDF-1.4 broken").decode())
+
+
+class TestHelpDeskPractice(VaultTest):
+    env = {"BRAIN_OLLAMA": AI_URL, "BRAIN_CHAT_NAS_MODEL": "fake-model", "BRAIN_CHAT_PC_URL": AI_URL + "/v1", "BRAIN_CHAT_LAPTOP_URL": ""}
+
+    def test_the_ticket_stays_the_same_until_a_new_one(self):
+        b = self.brain
+        u = lambda *texts: [m for t in texts for m in ({"role": "user", "content": t}, {"role": "assistant", "content": "ok"})][:-1]
+        cid = "20270102-101010-abc123"
+        one = b.practice_ticket(u("Give me an easy ticket"), cid)
+        self.assertEqual(one, b.practice_ticket(u("Give me an easy ticket", "Is it plugged in?", "I'd open a ticket note first", "I'll send the ticket to the network team. Is it hard to reach?"), cid))
+        self.assertNotEqual(one["says"], b.practice_ticket(u("Give me an easy ticket", "fixed!", "another one"), cid)["says"])
+        self.assertEqual(b.practice_ticket(u("Give me an easy ticket", "fixed!", "Hard please"), cid)["level"], "hard")
+        two = b.practice_ticket(u("Give me an easy ticket", "Is it plugged in?", "another ticket please"), cid)
+        self.assertNotEqual(one["says"], two["says"]); self.assertEqual(two["level"], "easy")
+        level = lambda *t: b.practice_ticket(u(*t), cid)["level"]
+        self.assertEqual(level("Give me a hard ticket"), "hard")
+        self.assertEqual(level("Give me a ticket", "a harder ticket"), "medium")
+        self.assertEqual(level("Give me a hard ticket", "now an easier ticket"), "medium")
+        self.assertEqual(level("hello"), "easy")
+        seen = [b.practice_ticket(u(*["new ticket"] * n), cid)["says"] for n in range(1, 13)]
+        self.assertEqual(len(set(seen)), 12)                          # no repeats until they're used up
+
+    def test_only_the_caller_and_no_notes(self):
+        b = self.brain
+        write(self.vault, "notes/printer.md", "# Printer\nOur printer ticket notes: tray flamingo.")
+        CHAT_LOG.clear()
+        events = list(b.chat_stream([{"role": "user", "content": "Give me an easy ticket. Any warnings on the printer?"}], "auto", web=True, teach=b.PRACTICE, chat_id="20270102-101010-abc123"))
+        sent = CHAT_LOG[0]; system = sent["messages"][0]["content"]
+        self.assertIn("Help desk practice", system); self.assertIn("What is really wrong", system); self.assertNotIn("{", system.split("## Help desk practice")[1])
+        self.assertNotIn("flamingo", json.dumps(sent))
+        self.assertEqual([t["function"]["name"] for t in sent["tools"]], ["save_flashcards"])
+        self.assertFalse([e for e in events if e["type"] in ("sources", "tool")])
+
+
 class TestTeachMode(VaultTest):
     def test_teach_mode_tutors_and_saves_flashcards(self):
         b = load_brain(self.vault, BRAIN_CHAT_PC_URL=AI_URL + "/v1")
@@ -3442,6 +3674,10 @@ class TestAutoUpdate(VaultTest):
             self.assertEqual(exits, [])
             self.serve("f" * 40, {"brain/brain.py": self.real_py, "brain/web/index.html": "old web"})
             b._auto_update(lambda m: None)
+            for _ in range(100):                                                          # it restarts from its own thread
+                if exits:
+                    break
+                time.sleep(0.02)
             self.assertEqual(exits, [0])
         finally:
             b.os._exit = real_exit
@@ -3475,16 +3711,20 @@ class TestAutoUpdate(VaultTest):
                               "brain/nas/README.md": "docs only"})
         r = b.web_api("POST", "update", {}, {})                              # docs only: no restart needed
         self.assertEqual((r["status"], r["changed"], r["restart"]), ("updated", ["nas/README.md"], False))
-        timers = []
-        real_timer = b.threading.Timer
-        b.threading.Timer = lambda delay, fn: type("T", (), {"start": lambda self: timers.append(delay)})()
+        exits, real_exit = [], b.os._exit
+        b.os._exit = lambda code: exits.append(code)
         try:
             self.serve("3" * 40, {"brain/brain.py": self.real_py, "brain/web/index.html": "old web"})
             r = b.web_api("POST", "update", {}, {})
-            self.assertTrue(r["restart"])
-            self.assertEqual(timers, [1.5])                                   # restarts just after answering
+            self.assertEqual((r["restart"], r["waiting"], r["boot"]), (True, 0, b.BOOT))
+            self.assertEqual(exits, [])                                       # answers first, restarts just after
+            for _ in range(100):
+                if exits:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(exits, [0])
         finally:
-            b.threading.Timer = real_timer
+            b.os._exit = real_exit
         b.APP_DIR = Path(__file__).resolve().parent.parent                    # not the NAS copy: refused
         self.assertFalse(b.web_api("GET", "info", {}, {})["updates"])
         with self.assertRaises(b.ApiError):

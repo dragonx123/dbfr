@@ -31,4 +31,11 @@ class AddressTest {
         assertFalse(Address.sameOrigin("https://a.b:8443/", "https://evil.com/"))
         assertFalse(Address.sameOrigin("https://a.b:8443/", "javascript:alert(1)"))
     }
+
+    @Test fun scannedLoginCodes() {
+        assertEquals("https://b.example:8443/" to "https://b.example:8443/#login=ABCD-2345", Address.login("https://b.example:8443/#login=ABCD-2345"))
+        assertEquals("http://b.example:8765/", Address.login(" http://b.example:8765/#login=ABCD2345 ")?.first)
+        for (other in listOf("https://b.example/", "WIFI:S:home;T:WPA;P:x;;", "javascript:alert(1)#login=ABCD-2345", "#login=ABCD-2345", "https://b.example/#login=AB')"))
+            assertNull(other, Address.login(other))
+    }
 }

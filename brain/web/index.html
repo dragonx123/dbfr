@@ -492,6 +492,9 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
 .msg-acts button:hover { opacity: 1; }
 .speed { font-size: 12px; color: var(--muted); margin-top: 6px; opacity: .8; }
 .pin-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; background: var(--accent-soft, var(--panel)); border: 1px solid var(--border); border-radius: 99px; padding: 2px 4px 2px 10px; max-width: 100%; }
+.qr { width: min(280px, 72vw); margin: 12px auto; display: grid; place-items: center; min-height: 120px; } .qr svg { width: 100%; display: block; border-radius: 14px; }
+.qr-code { text-align: center; font-size: 28px; font-weight: 600; letter-spacing: .08em; margin: 4px 0; font-variant-numeric: tabular-nums; user-select: all; }
+.seg { display: flex; gap: 8px; margin: 10px 0; } .seg .btn { flex: 1; min-height: 44px; justify-content: center; } .seg .btn.active { border-color: var(--accent); background: var(--accent-soft, var(--panel)); }
 .pin-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
 .thumbs .pin-chip button { position: static; width: 24px; height: 24px; background: none; color: var(--muted); font-size: 15px; }
 .cut { font-size: 13px; color: var(--muted); margin-top: 6px; }
@@ -893,6 +896,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyLook)
   <symbol id="i-graph" viewBox="0 0 256 256"><path class="soft" d="M152,128a24,24,0,1,1-24-24A24,24,0,0,1,152,128Z"/><path d="M200,152a31.84,31.84,0,0,0-19.53,6.68l-23.11-18A31.65,31.65,0,0,0,160,128c0-.74,0-1.48-.08-2.21l13.23-4.41A32,32,0,1,0,168,104c0,.74,0,1.48.08,2.21l-13.23,4.41A32,32,0,0,0,128,96a32.59,32.59,0,0,0-5.27.44L115.89,81A32,32,0,1,0,96,88a32.59,32.59,0,0,0,5.27-.44l6.84,15.4a31.92,31.92,0,0,0-8.57,39.64L73.83,165.44a32.06,32.06,0,1,0,10.63,12l25.71-22.84a31.91,31.91,0,0,0,37.36-1.24l23.11,18A31.65,31.65,0,0,0,168,184a32,32,0,1,0,32-32Zm0-64a16,16,0,1,1-16,16A16,16,0,0,1,200,88ZM80,56A16,16,0,1,1,96,72,16,16,0,0,1,80,56ZM56,208a16,16,0,1,1,16-16A16,16,0,0,1,56,208Zm56-80a16,16,0,1,1,16,16A16,16,0,0,1,112,128Zm88,72a16,16,0,1,1,16-16A16,16,0,0,1,200,200Z"/></symbol>
   <symbol id="i-hand-pointing" viewBox="0 0 256 256"><path class="soft" d="M216,116v36a80,80,0,0,1-80,80c-44.18,0-55.81-24-93.32-90a20,20,0,0,1,34.64-20L96,152V44a20,20,0,0,1,40,0v56a20,20,0,0,1,40,0v16a20,20,0,0,1,40,0Z"/><path d="M196,88a27.86,27.86,0,0,0-13.35,3.39A28,28,0,0,0,144,74.7V44a28,28,0,0,0-56,0v80l-3.82-6.13A28,28,0,0,0,35.73,146l4.67,8.23C74.81,214.89,89.05,240,136,240a88.1,88.1,0,0,0,88-88V116A28,28,0,0,0,196,88Zm12,64a72.08,72.08,0,0,1-72,72c-37.63,0-47.84-18-81.68-77.68l-4.69-8.27,0-.05A12,12,0,0,1,54,121.61a11.88,11.88,0,0,1,6-1.6,12,12,0,0,1,10.41,6,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,104,152V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V100a12,12,0,0,1,24,0v20a8,8,0,0,0,16,0v-4a12,12,0,0,1,24,0Z"/></symbol>
   <symbol id="i-hard-drives" viewBox="0 0 256 256"><path class="soft" d="M216,152v48a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V152a8,8,0,0,1,8-8H208A8,8,0,0,1,216,152ZM208,48H48a8,8,0,0,0-8,8v48a8,8,0,0,0,8,8H208a8,8,0,0,0,8-8V56A8,8,0,0,0,208,48Z"/><path d="M208,136H48a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V152A16,16,0,0,0,208,136Zm0,64H48V152H208v48Zm0-160H48A16,16,0,0,0,32,56v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V56A16,16,0,0,0,208,40Zm0,64H48V56H208v48ZM192,80a12,12,0,1,1-12-12A12,12,0,0,1,192,80Zm0,96a12,12,0,1,1-12-12A12,12,0,0,1,192,176Z"/></symbol>
+  <symbol id="i-headset" viewBox="0 0 256 256"><path class="soft" d="M80,144v40a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V128H64A16,16,0,0,1,80,144Zm112-16a16,16,0,0,0-16,16v40a16,16,0,0,0,16,16h32V128Z"/><path d="M201.89,54.66A104.08,104.08,0,0,0,24,128v56a24,24,0,0,0,24,24H64a24,24,0,0,0,24-24V144a24,24,0,0,0-24-24H40.36A88.12,88.12,0,0,1,190.54,65.93,87.39,87.39,0,0,1,215.65,120H192a24,24,0,0,0-24,24v40a24,24,0,0,0,24,24h24a24,24,0,0,1-24,24H136a8,8,0,0,0,0,16h56a40,40,0,0,0,40-40V128A103.41,103.41,0,0,0,201.89,54.66ZM64,136a8,8,0,0,1,8,8v40a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V136Zm128,56a8,8,0,0,1-8-8V144a8,8,0,0,1,8-8h24v56Z"/></symbol>
   <symbol id="i-house-line" viewBox="0 0 256 256"><path class="soft" d="M216,116.69V216H152V152H104v64H40V116.69l82.34-82.35a8,8,0,0,1,11.32,0Z"/><path d="M240,208H224V136l2.34,2.34A8,8,0,0,0,237.66,127L139.31,28.68a16,16,0,0,0-22.62,0L18.34,127a8,8,0,0,0,11.32,11.31L32,136v72H16a8,8,0,0,0,0,16H240a8,8,0,0,0,0-16ZM48,120l80-80,80,80v88H160V152a8,8,0,0,0-8-8H104a8,8,0,0,0-8,8v56H48Zm96,88H112V160h32Z"/></symbol>
   <symbol id="i-image" viewBox="0 0 256 256"><path class="soft" d="M224,56V178.06l-39.72-39.72a8,8,0,0,0-11.31,0L147.31,164,97.66,114.34a8,8,0,0,0-11.32,0L32,168.69V56a8,8,0,0,1,8-8H216A8,8,0,0,1,224,56Z"/><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,172l52-52,80,80H40Zm176,28H194.63l-36-36,20-20L216,181.38V200ZM144,100a12,12,0,1,1,12,12A12,12,0,0,1,144,100Z"/></symbol>
   <symbol id="i-key" viewBox="0 0 256 256"><path class="soft" d="M232,98.36C230.73,136.92,198.67,168,160.09,168a71.68,71.68,0,0,1-26.92-5.17h0L120,176H96v24H72v24H40a8,8,0,0,1-8-8V187.31a8,8,0,0,1,2.34-5.65l58.83-58.83h0A71.68,71.68,0,0,1,88,95.91c0-38.58,31.08-70.64,69.64-71.87A72,72,0,0,1,232,98.36Z"/><path d="M216.57,39.43A80,80,0,0,0,83.91,120.78L28.69,176A15.86,15.86,0,0,0,24,187.31V216a16,16,0,0,0,16,16H72a8,8,0,0,0,8-8V208H96a8,8,0,0,0,8-8V184h16a8,8,0,0,0,5.66-2.34l9.56-9.57A79.73,79.73,0,0,0,160,176h.1A80,80,0,0,0,216.57,39.43ZM224,98.1c-1.09,34.09-29.75,61.86-63.89,61.9H160a63.7,63.7,0,0,1-23.65-4.51,8,8,0,0,0-8.84,1.68L116.69,168H96a8,8,0,0,0-8,8v16H72a8,8,0,0,0-8,8v16H40V187.31l58.83-58.82a8,8,0,0,0,1.68-8.84A63.72,63.72,0,0,1,96,95.92c0-34.14,27.81-62.8,61.9-63.89A64,64,0,0,1,224,98.1ZM192,76a12,12,0,1,1-12-12A12,12,0,0,1,192,76Z"/></symbol>
@@ -992,7 +996,7 @@ const ago = t => { const s = Date.now() / 1000 - t; if (s < 60) return "just now
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600); }
 /* Every emoji in Brain's own words is drawn as an icon from the set at the top of the page. What the user or the AI wrote keeps its emoji. */
 const ico = (name, cls = "") => `<svg class="ico i-${name} ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const DRAWN = new Map(Object.entries({ "plus-circle": "🆕", "house-line": "🏠", "lock": "🔒", "sparkle": "✨", "broadcast": "📡", "compass": "🧭", "globe": "🌐", "plugs-connected": "🔌", "check-circle": "✅", "planet": "🌌🪐", "meteor": "☄", "trash": "🗑", "palette": "🎨", "clock-counter-clockwise": "🕘🕰", "x": "✕✘✗", "question": "❓", "check": "✓✔", "x-circle": "❌", "floppy-disk": "💾", "alarm": "⏰", "briefcase": "💼", "graduation-cap": "🎓", "spiral": "🌀", "lightbulb": "💡", "chat-circle-dots": "💬", "pencil-simple-line": "✍", "folder": "📁", "microphone": "🎙🎤", "sun": "☀", "speaker-high": "🔊", "books": "📚", "key": "🔑", "file-text": "📄", "push-pin": "📌", "warning": "⚠", "link": "🔗", "note-pencil": "📝", "cloud-fog": "🌫", "star-four": "✦✧", "confetti": "🎉", "bell-ringing": "🔔", "sun-horizon": "🌅", "thumbs-up": "👍", "thumbs-down": "👎", "scales": "⚖", "arrows-clockwise": "🔄", "cloud": "☁", "tornado": "🌪", "image": "🖼", "calendar-dots": "📅", "paperclip": "📎", "film-slate": "🎬", "sliders-horizontal": "☰", "flask": "🧪", "download-simple": "⬇", "tray-arrow-down": "📥", "notebook": "📓", "newspaper": "📰", "cloud-sun": "🌦", "currency-circle-dollar": "💱", "currency-btc": "₿", "television-simple": "🎌", "book-open-text": "📖", "eye": "👁", "pencil-simple": "✏", "scissors": "✂", "clipboard-text": "📋", "users-three": "👥", "check-square": "☑", "target": "🎯", "map-pin": "📍", "brain": "🧠", "cards-three": "🃏", "pause": "⏸", "play": "▶", "tag": "🏷", "chat-teardrop-dots": "💭", "robot": "🤖", "fire": "🔥", "hand-pointing": "👆", "trophy": "🏆", "device-mobile": "📱", "moon-stars": "🌙", "circle": "⚫", "trend-down": "💷", "text-aa": "🔤", "stop": "⏹", "lightning": "⚡", "desktop": "🖥", "laptop": "💻", "hard-drives": "🗄", "magnifying-glass": "🔎", "graph": "🕸", "toolbox": "🧰", "wrench": "🛠", "gear-six": "⚙" }).flatMap(([name, all]) => [...all].map(e => [e, name])));
+const DRAWN = new Map(Object.entries({ "plus-circle": "🆕", "headset": "🎧", "house-line": "🏠", "lock": "🔒", "sparkle": "✨", "broadcast": "📡", "compass": "🧭", "globe": "🌐", "plugs-connected": "🔌", "check-circle": "✅", "planet": "🌌🪐", "meteor": "☄", "trash": "🗑", "palette": "🎨", "clock-counter-clockwise": "🕘🕰", "x": "✕✘✗", "question": "❓", "check": "✓✔", "x-circle": "❌", "floppy-disk": "💾", "alarm": "⏰", "briefcase": "💼", "graduation-cap": "🎓", "spiral": "🌀", "lightbulb": "💡", "chat-circle-dots": "💬", "pencil-simple-line": "✍", "folder": "📁", "microphone": "🎙🎤", "sun": "☀", "speaker-high": "🔊", "books": "📚", "key": "🔑", "file-text": "📄", "push-pin": "📌", "warning": "⚠", "link": "🔗", "note-pencil": "📝", "cloud-fog": "🌫", "star-four": "✦✧", "confetti": "🎉", "bell-ringing": "🔔", "sun-horizon": "🌅", "thumbs-up": "👍", "thumbs-down": "👎", "scales": "⚖", "arrows-clockwise": "🔄", "cloud": "☁", "tornado": "🌪", "image": "🖼", "calendar-dots": "📅", "paperclip": "📎", "film-slate": "🎬", "sliders-horizontal": "☰", "flask": "🧪", "download-simple": "⬇", "tray-arrow-down": "📥", "notebook": "📓", "newspaper": "📰", "cloud-sun": "🌦", "currency-circle-dollar": "💱", "currency-btc": "₿", "television-simple": "🎌", "book-open-text": "📖", "eye": "👁", "pencil-simple": "✏", "scissors": "✂", "clipboard-text": "📋", "users-three": "👥", "check-square": "☑", "target": "🎯", "map-pin": "📍", "brain": "🧠", "cards-three": "🃏", "pause": "⏸", "play": "▶", "tag": "🏷", "chat-teardrop-dots": "💭", "robot": "🤖", "fire": "🔥", "hand-pointing": "👆", "trophy": "🏆", "device-mobile": "📱", "moon-stars": "🌙", "circle": "⚫", "trend-down": "💷", "text-aa": "🔤", "stop": "⏹", "lightning": "⚡", "desktop": "🖥", "laptop": "💻", "hard-drives": "🗄", "magnifying-glass": "🔎", "graph": "🕸", "toolbox": "🧰", "wrench": "🛠", "gear-six": "⚙" }).flatMap(([name, all]) => [...all].map(e => [e, name])));
 const EMOJI = new RegExp(`(${[...DRAWN.keys()].join("|")})\\uFE0F?`, "gu"), SAID = { "check-circle": "OK", "x-circle": "Problem", warning: "Warning", lock: "Private", "house-line": "Local" };
 const THEIRS = ".own, .md, .nt, .txt, .rs, .spec-text, .msg.user .bubble, textarea, script, style";     // their own words
 function drawIcons(root) {
@@ -3820,13 +3824,13 @@ async function showStatus() {
     <p class="sub">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to look at` : "Everything is working 🎉"} · <a href="#status" id="recheck">check again</a></p>
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
       <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}${c.go ? `<a class="btn" style="margin-top:8px;text-decoration:none" href="${esc(c.go.href)}">${esc(c.go.label)}</a>` : ""}</div></div>`).join("")}</div>
-    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="backupNow">💾 Back up now</button><button class="btn" id="backupTest">🧪 Test the backup</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
+    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="addDevice">📱 Add a device</button><button class="btn" id="backupNow">💾 Back up now</button><button class="btn" id="backupTest">🧪 Test the backup</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
     ${S.info.reminders ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🔔 Phone reminders</b>
       <p class="hint" style="margin:6px 0 10px">On each phone: install the free <b>ntfy</b> app → ＋ → <i>Use another server</i>: <code>http://&lt;NAS Tailscale IP&gt;:8090</code> → topic <code>${esc(S.info.ntfy_topic || "")}</code>. Give a task a date and a ⏰ time to get a reminder, plus a morning briefing each day.</p>
       <div class="row" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn" id="testNotify">🔔 Test reminder</button><button class="btn" id="briefNow">🌅 Send today's briefing now</button></div></div>` : ""}
     <p class="empty" style="margin-top:14px">Same check from the NAS: <code>sudo docker exec brain-server python3 /brain/brain.py doctor</code></p></div>`;
   $("#recheck").onclick = e => { e.preventDefault(); showStatus(); };
-  $("#lookBtn").onclick = showLook;
+  $("#lookBtn").onclick = showLook; $("#addDevice").onclick = addDevice;
   for (const [id, route] of [["testNotify", "notify/test"], ["briefNow", "notify/briefing"]]) {
     const b = $("#" + id); if (!b) continue;
     b.onclick = async () => { b.disabled = true; try { toast((await api("POST", route)).message); } catch (e) { if (e.message !== "auth") toast(e.message); } b.disabled = false; };
@@ -3841,11 +3845,11 @@ async function showStatus() {
       toast(r.status === "updated" ? "Updated" + (r.installer ? ". Run the installer once (see above)." : ".") : "Already up to date ✨");
       return showStatus();
     }
-    up.textContent = "Restarting…";
-    toast("Updated to " + r.version.slice(0, 7) + ". Restarting…");
-    for (let i = 0; i < 60; i++) {           // wait for the brain to come back, then load the new version
+    up.textContent = r.waiting ? "Waiting for an answer…" : "Restarting…";
+    toast(r.waiting ? "Updated. Brain restarts as soon as the answer in Chat is finished." : "Updated to " + r.version.slice(0, 7) + ". Restarting…");
+    for (let i = 0; i < (r.waiting ? 1000 : 60); i++) {           // wait for the brain to come back, then load the new version
       await new Promise(res => setTimeout(res, 2000));
-      try { if ((await fetch("health", { cache: "no-store" })).ok && i > 0) return location.reload(); } catch {}
+      try { const h = await fetch("health", { cache: "no-store" }); if (h.ok && (await h.json()).boot !== r.boot) { if (S.view === "status") location.reload(); return; } } catch {}
     }
     up.textContent = "Still restarting: reload in a minute";
   };
@@ -4843,7 +4847,7 @@ function showImport() {
 
 /* ------------------------------------------------------------------ chat */
 const CHAT = { work: store.get("brain.chatWork") === "1", pics: [], pins: JSON.parse(store.get("brain.chatPins") || "[]"), messages: JSON.parse(store.get("brain.chat") || "[]"), busy: false, abort: null, backend: store.get("brain.backend") || "auto", status: null,
-  id: store.get("brain.chatId") || null, ver: +store.get("brain.chatVer") || 0, saving: null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1", team: store.get("brain.team") === "1" };
+  id: store.get("brain.chatId") || null, ver: +store.get("brain.chatVer") || 0, saving: null, web: store.get("brain.web") === "1", teach: store.get("brain.teach") === "1", team: store.get("brain.team") === "1", practice: store.get("brain.practice") === "1" };
 // `ver`: when the NAS last saved it, as far as this device knows. If another device saved it since, the NAS keeps what both added.
 const setChatId = (id, ver = 0) => { CHAT.id = id; CHAT.ver = ver; store.set("brain.chatId", id || ""); store.set("brain.chatVer", ver || ""); };
 const newChatId = () => new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-") + "-" + [...crypto.getRandomValues(new Uint8Array(3))].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -4861,6 +4865,17 @@ async function saveChatNas(job) {
     setChatId(r.id, r.updated);
     if (r.messages && !CHAT.busy) { CHAT.messages = fromNas(r.messages); saveChatLocal(); renderMsgs(); toast("Added what you wrote in this chat on another device"); }
   } catch { }
+}
+async function openChat(id) {
+  try {
+    const c = await api("GET", "chats/one?" + q({ id }));
+    if (CHAT.busy) CHAT.abort?.abort();
+    stopEditing(); CHAT.messages = fromNas(c.messages);
+    setPins((c.pins || []).filter(p => !p.startsWith("pdf:") || c.pdfs?.[p]).map(path => ({ path, title: c.pdfs?.[path] || titleOf(path) })));
+    setWork(c.work);
+    setChatId(c.id, c.updated); saveChatLocal(); closeModal();
+    if (S.view !== "chat") go("#chat"); else { renderMsgs(); renderChatTop(); }
+  } catch (e) { if (e.message !== "auth") toast(e.message); }
 }
 async function showChats() {
   let chats = [];
@@ -4886,17 +4901,7 @@ async function showChats() {
     if (at >= 0) { box.focus(); box.setSelectionRange(at, at); }
     $("#chatsClose").onclick = closeModal;
     $("#chatsNew").onclick = () => { closeModal(); newChat(); };
-    $("#modal").querySelectorAll("[data-id]").forEach(b => b.onclick = async () => {
-      try {
-        const c = await api("GET", "chats/one?" + q({ id: b.dataset.id }));
-        if (CHAT.busy) CHAT.abort?.abort();
-        stopEditing(); CHAT.messages = fromNas(c.messages);
-        setPins((c.pins || []).map(path => ({ path, title: titleOf(path) })));
-        setWork(c.work);
-        setChatId(c.id, c.updated); saveChatLocal(); closeModal();
-        if (S.view !== "chat") go("#chat"); else { renderMsgs(); renderChatTop(); }
-      } catch (e) { if (e.message !== "auth") toast(e.message); }
-    });
+    $("#modal").querySelectorAll("[data-id]").forEach(b => b.onclick = () => openChat(b.dataset.id));
     $("#modal").querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
       const c = chats.find(x => x.id === b.dataset.del);
       if (!confirm(`Delete “${c?.title || "this chat"}” for good? It can't be undone.`)) return;
@@ -5118,7 +5123,11 @@ function renderMsgs(scroll = true) {
   const box = $("#msgs"); if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1, i)).join("") :
-    (CHAT.team ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Give the team a job</h2><p>Agents split it up, look things up, write one answer and check it.</p>
+    (pdfPins().length ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>What about this PDF?</h2><p>Ask anything about it. Answers say which page they're from.</p>
+     <div class="suggest">${["Sum up this PDF", "Quiz me on this PDF, one question at a time", "Make flashcards from this PDF"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
+    : CHAT.practice ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Help desk practice</h2><p>Someone calls with a problem. Ask questions, find it, fix it. Say “hint” if you're stuck, or “I give up” to see the answer.</p>
+     <div class="suggest">${["Give me an easy ticket", "Give me a medium ticket", "Give me a hard ticket"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
+    : CHAT.team ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Give the team a job</h2><p>Agents split it up, look things up, write one answer and check it.</p>
      <div class="suggest">${["Compare the options in my notes", "Plan my next project from my notes", "What's unfinished, and what comes first?"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
     : CHAT.teach ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Teach mode</h2><p>Tell it what you want to learn. It checks what you already know, makes a plan, then teaches one step at a time and asks you questions as it goes. At the end it saves flashcards to 🎓 Study.</p>
      <div class="suggest">${["Teach me how compound interest works", "Teach me the basics of Python", "Teach me something from my notes", "Help me learn basic Japanese greetings"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
@@ -5160,7 +5169,7 @@ function renderCloudNote() {
   const box = $("#cloudNote"); if (!box) return;
   const conn = CHAT.backend.startsWith("conn:") && (CHAT.status?.conns || []).find(c => CHAT.backend.startsWith(`conn:${c.conn}:`));
   box.innerHTML = CHAT.backend.startsWith("claude:") ? "☁️ Cloud AI: Claude sees only 🌐 normal notes, never 🏠 local or 🔒 private ones. Your messages go to Anthropic."
-    : CHAT.backend.startsWith("conn:") && !conn?.own ? `${conn?.cloud ? "☁️ Cloud AI: " : "🔌 "}${esc(conn ? conn.label : "This AI")}${conn?.cloud ? "" : " (from Connections)"} sees only 🌐 normal notes, never 🏠 local or 🔒 private ones.${conn?.cloud ? ` Your messages go to ${esc(conn.label)}.` : ""}` : "";
+    : CHAT.backend.startsWith("conn:") && !conn?.own ? `${conn?.cloud ? "☁️ Cloud AI: " : "🔌 "}${esc(conn ? conn.label : "This AI")}${conn?.cloud ? "" : " (from Connections)"} sees only 🌐 normal notes, never 🏠 local or 🔒 private ones.${conn?.cloud ? ` Your messages, pictures and PDFs go to ${esc(conn.label)}.` : ""}` : "";
 }
 
 function renderChatTop() {
@@ -5208,9 +5217,10 @@ function renderChatTop() {
 const CHAT_MODES = {
   normal: { icon: "💬", name: "Normal", ask: "Ask your brain…", says: "One AI answers straight away. It can also save, remember and add tasks." },
   teach: { icon: "🎓", name: "Teach me", ask: "What to learn?", says: "A tutor: one step at a time, with questions, and flashcards at the end." },
+  practice: { icon: "🎧", name: "Help desk practice", ask: "Ask the caller…", says: "The AI plays someone with a computer problem. You find it and fix it, then hear how you did." },
   team: { icon: "👥", name: "Team of agents", ask: "Give the team a job…", says: "For bigger questions. Agents split it up, look things up, write one answer and check it. Slower." },
 };
-const chatMode = () => CHAT_MODES[CHAT.team ? "team" : CHAT.teach ? "teach" : "normal"];
+const chatMode = () => CHAT_MODES[CHAT.practice ? "practice" : CHAT.team ? "team" : CHAT.teach ? "teach" : "normal"];
 function paintMode() {
   const b = $("#modeBtn"), m = chatMode(), on = m !== CHAT_MODES.normal; if (!b) return;
   b.textContent = m.icon; b.classList.toggle("on", on); b.title = `Mode: ${m.name}. Tap to change`; b.setAttribute("aria-label", b.title); $("#chatInput").placeholder = m.ask;
@@ -5218,7 +5228,7 @@ function paintMode() {
 function pickMode() {
   modal(`<div class="box"><h3>How should it answer?</h3><div class="modes">${Object.entries(CHAT_MODES).map(([k, m]) => `<button class="btn mode ${m === chatMode() ? "active" : ""}" data-mode="${k}"><span class="mi">${m.icon}</span><span><b>${m.name}</b><small>${m.says}</small></span></button>`).join("")}</div></div>`, () => {
     $("#modal").querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
-      CHAT.teach = b.dataset.mode === "teach"; CHAT.team = b.dataset.mode === "team"; store.set("brain.teach", CHAT.teach ? "1" : "0"); store.set("brain.team", CHAT.team ? "1" : "0");
+      CHAT.teach = b.dataset.mode === "teach"; CHAT.team = b.dataset.mode === "team"; CHAT.practice = b.dataset.mode === "practice"; store.set("brain.practice", CHAT.practice ? "1" : "0"); store.set("brain.teach", CHAT.teach ? "1" : "0"); store.set("brain.team", CHAT.team ? "1" : "0");
       paintMode(); closeModal(); if (!CHAT.messages.length) renderMsgs();
       if (matchMedia("(hover: hover)").matches) $("#chatInput")?.focus();
     });
@@ -5258,7 +5268,7 @@ function showChat() {
     <div class="chat-top" id="chatTop"></div><div class="cloud-note" id="cloudNote"></div>
     <div class="msgs" id="msgs"><div class="msgs-inner" id="msgsInner"></div></div>
     <form class="composer" id="composer"><div class="thumbs" id="thumbs"></div><div class="composer-inner">
-      <label class="btn" title="Attach a picture" style="height:44px;display:grid;place-items:center">📎<input type="file" id="chatPic" accept="image/*" multiple hidden></label>
+      <label class="btn" title="Attach pictures or a PDF" style="height:44px;display:grid;place-items:center">📎<input type="file" id="chatPic" accept="image/*,application/pdf,.pdf" multiple hidden></label>
       ${S.info.web_search ? `<button type="button" class="btn web-btn ${CHAT.web ? "on" : ""}" id="webBtn" style="height:44px" title="Let the AI search the web" aria-pressed="${CHAT.web}">🌐</button>` : ""}
       <button type="button" class="btn web-btn" id="modeBtn" style="height:44px"></button>
       ${S.info.voice ? `<button type="button" class="btn web-btn" id="liveBtn" style="height:44px" title="Live mode: talk to your brain, and it talks back">🎙</button>` : ""}
@@ -5274,6 +5284,7 @@ function showChat() {
   if (CHAT.pending) { inp.value = CHAT.pending; CHAT.pending = null; grow(); if (CHAT.sendNow) setTimeout(() => { if (inp.isConnected && !CHAT.busy) sendChat(); }, 0); }
   CHAT.sendNow = false;
   const addPics = async files => {
+    for (const f of files.filter(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name))) await addPdf(f);
     const cloud = (CHAT.status?.conns || []).some(c => c.cloud && CHAT.backend.startsWith(`conn:${c.conn}:`));      // no limit for a cloud AI
     for (const f of files.filter(f => f.type.startsWith("image/")).slice(0, cloud ? 99 : 4 - CHAT.pics.length)) {
       try { CHAT.pics.push(await shrinkImage(f)); } catch (e) { toast(e.message); }
@@ -5294,7 +5305,7 @@ function showChat() {
 }
 function renderThumbs() {
   const box = $("#thumbs"); if (!box) return;
-  box.innerHTML = (CHAT.editing ? `<div class="edit-note">✏️ Editing your last message <button type="button" id="editCancel">Cancel</button></div>` : "") + (CHAT.work ? `<div class="pin-chip" title="Only your work notes, only your own AIs, no web search">💼 <span>Work mode</span><button type="button" id="workOff" aria-label="Leave work mode">×</button></div>` : "") + CHAT.pins.map((p, i) => `<div class="pin-chip" title="${esc(p.path)}">📌 <span class="own">${esc(p.title)}</span><button type="button" data-pin="${i}" aria-label="Unpin ${esc(p.title)}">×</button></div>`).join("") + CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
+  box.innerHTML = (CHAT.editing ? `<div class="edit-note">✏️ Editing your last message <button type="button" id="editCancel">Cancel</button></div>` : "") + (CHAT.work ? `<div class="pin-chip" title="Only your work notes, only your own AIs, no web search">💼 <span>Work mode</span><button type="button" id="workOff" aria-label="Leave work mode">×</button></div>` : "") + CHAT.pins.map((p, i) => `<div class="pin-chip" title="${esc(isPdf(p) ? "PDF in this chat" : p.path)}">${isPdf(p) ? "📄" : "📌"} <span class="own">${esc(p.title)}</span><button type="button" data-pin="${i}" aria-label="${isPdf(p) ? "Take out" : "Unpin"} ${esc(p.title)}">×</button></div>`).join("") + (CHAT.reading ? `<div class="pin-chip" role="status">📄 <span>Reading <span class="own">${esc(CHAT.reading)}</span>…</span></div>` : "") + CHAT.pics.map((u, i) => `<div class="th"><img src="${u}" alt="attached picture"><button type="button" data-i="${i}" aria-label="Remove">×</button></div>`).join("");
   box.querySelectorAll(".th button").forEach(b => b.onclick = () => { CHAT.pics.splice(+b.dataset.i, 1); renderThumbs(); });
   box.querySelectorAll("[data-pin]").forEach(b => b.onclick = () => { setPins(CHAT.pins.filter((_, i) => i !== +b.dataset.pin)); storeChat(); });
   $("#workOff") && ($("#workOff").onclick = () => { newChat(); toast("Work mode off. This is a new chat."); });
@@ -5303,9 +5314,26 @@ function renderThumbs() {
 function stopEditing() { if (CHAT.editing) { CHAT.editing = false; CHAT.pics = []; renderThumbs(); } }
 
 /* 📌 notes the AI keeps in view for the whole chat */
-function setPins(pins) { CHAT.pins = pins; store.set("brain.chatPins", JSON.stringify(pins)); renderThumbs(); }
+const isPdf = p => p.path.startsWith("pdf:"), pdfPins = () => CHAT.pins.filter(isPdf);
+function setPins(pins) { const had = pdfPins().length; CHAT.pins = pins; store.set("brain.chatPins", JSON.stringify(pins)); renderThumbs(); if (!CHAT.messages.length && had !== pdfPins().length) renderMsgs(); }
+const PDF_MAX_MB = 28;
+async function addPdf(f) {       // its text is read on the NAS and stays with this chat
+  if (pdfPins().length >= 5) return toast("Up to 5 PDFs fit in one chat");
+  if (f.size > PDF_MAX_MB * 2 ** 20) return toast(`${f.name} is too big (over ${PDF_MAX_MB} MB)`);
+  const chat = CHAT.id; CHAT.reading = f.name; renderThumbs();
+  try {
+    const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(new Error("Couldn't open that file")); fr.readAsDataURL(f); });
+    const r = await api("POST", "chat/pdf", { name: f.name, data });
+    if (CHAT.id !== chat) return;
+    setPins([...CHAT.pins.filter(p => p.path !== r.path), { path: r.path, title: r.title }]);
+    if (CHAT.messages.length) storeChat();
+    if (r.read < r.pages) toast(`Read the first ${r.read} of ${r.pages} pages`);
+    else if (r.empty) toast(`${r.empty} of ${r.pages} pages ${r.empty === 1 ? "is a picture" : "are pictures"}, so the AI can't read ${r.empty === 1 ? "it" : "them"}`);
+  } catch (e) { if (e.message !== "auth") toast(e.message); }
+  finally { CHAT.reading = ""; renderThumbs(); }
+}
 function pinNote() {
-  if (CHAT.pins.length >= 3) { toast("Up to 3 notes can be pinned. Unpin one first."); return; }
+  if (CHAT.pins.length - pdfPins().length >= 3) { toast("Up to 3 notes can be pinned. Unpin one first."); return; }
   modal(`<h3>📌 Pin a note to this chat</h3><p class="hint">The AI keeps it in view for every answer in this chat. Long notes are shortened.</p>
     ${notePicker("pinPick")}<div class="row" style="margin-top:12px"><button class="btn" id="pinNo">Cancel</button><button class="btn primary" id="pinYes">Pin</button></div>`, () => {
     const add = () => {
@@ -5387,6 +5415,7 @@ function updateSendBtn() { const b = $("#sendBtn"); if (b) { b.innerHTML = CHAT.
 async function sendChat() {
   const inp = $("#chatInput"), text = inp.value.trim();
   if ((!text && !CHAT.pics.length) || CHAT.busy) return;
+  if (CHAT.reading) { toast("Still reading the PDF. Send it in a moment."); return; }
   if (CHAT.editing) {
     const p = lastPair();
     if (p && !mayRepeat(p.ai)) return;
@@ -5417,14 +5446,17 @@ async function askAI(more, back) {
   let whole = false;        // does the message itself change, or only what the team is doing?
   const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; if (whole || !ai.team || !paintTeam(ai)) renderMsgs(); else buddy(); whole = false; }); } };
   const member = ev => { ai.team ||= []; let a = ai.team.find(a => a.id === (ev.agent || ev.id)); if (!a) ai.team.push(a = { id: ev.id, name: ev.name, job: ev.job, state: "waiting", text: "" }); return a; };
+  const headers = { "Content-Type": "application/json" };
+  if (S.token) headers.Authorization = "Bearer " + S.token;
+  // nobody is looking: the Brain app on your phone gets a notification when the answer is ready
+  const away = () => fetch("api/chat/away", { method: "POST", headers, body: JSON.stringify({ job, away: document.hidden }), keepalive: true }).catch(() => {});
+  document.addEventListener("visibilitychange", away); if (back) away();
   try {
     await CHAT.saving;
-    const headers = { "Content-Type": "application/json" };
-    if (S.token) headers.Authorization = "Bearer " + S.token;
     // only the newest message carries its pictures; older turns are text
     const sent = more ? CHAT.messages.slice() : CHAT.messages.slice(0, -1), lastIx = sent.length - 1;
     const history = sent.map((m, i) => ({ role: m.role, content: m.role === "assistant" ? splitThink(m.content).answer : m.content, ...(i === lastIx && m.images ? { images: m.images } : {}) }));
-    const ask = JSON.stringify(back ? { job, from: 0, resume: true } : { job, messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, team: CHAT.team && !more, id: CHAT.id || "", base: CHAT.ver, continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work });
+    const ask = JSON.stringify(back ? { job, from: 0, resume: true } : { job, messages: history, backend: CHAT.backend, web: CHAT.web && !!S.info.web_search, teach: CHAT.teach, practice: CHAT.practice, team: CHAT.team && !more, id: CHAT.id || "", base: CHAT.ver, continue: !!more, pins: CHAT.pins.map(p => p.path), work: CHAT.work });
     while (!over) {
     const link = new AbortController(), cut = () => link.abort(); let quiet;
     const alive = () => { clearTimeout(quiet); quiet = setTimeout(cut, 30000); };    // Brain says something every 10 s, so this link is dead
@@ -5433,6 +5465,10 @@ async function askAI(more, back) {
     alive();
     const r = await fetch("api/chat", { method: "POST", headers, body: got ? JSON.stringify({ job, from: got }) : ask, signal: link.signal });
     if (r.status === 401) { showLogin("Please unlock again."); return; }
+    if (r.status === 410 && CHAT.id) {      // Brain restarted after the answer was finished: it's saved with the chat
+      const id = CHAT.id, c = await api("GET", "chats/one?" + q({ id })).catch(() => null);
+      if (c?.job === job && CHAT.id === id) { CHAT.messages = fromNas(c.messages); setChatId(id, c.updated); ai.content ||= " "; return; }
+    }
     if (!r.ok || !r.body) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || "Server error " + r.status), { final: true });
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = "";
@@ -5500,6 +5536,7 @@ async function askAI(more, back) {
       api("POST", "chat/stop", { job }).catch(() => {});
     } else ai.error = e.final ? e.message : "Lost the connection to your Brain. Check Wi-Fi, mobile data and Tailscale, then try again.";
   } finally {
+    document.removeEventListener("visibilitychange", away);
     if (!more) store.set("brain.chatJob", "");
     CHAT.busy = false; CHAT.abort = null; delete ai.began; delete ai.lost; delete ai.now;
     for (const a of ai.team || []) if (a.state === "working" || a.state === "waiting") Object.assign(a, { state: "failed", note: "Stopped" });
@@ -5548,7 +5585,12 @@ async function route() {
   if (k === "search" && v) return showSearch(v);
   if (k === "graph") return showGraph(v || null);
   if (k === "galaxy") return showGraph(v || null, true);
-  if (k === "chat") return showChat();
+  if (k === "chat") {
+    showChat();
+    if (v) { history.replaceState(null, "", "#chat"); if (!(CHAT.busy && CHAT.id === v)) openChat(v); }      // from a notification
+    return;
+  }
+  if (k === "device") { home(); return addDevice(); }
   if (k === "tasks") return showTasks();
   if (k === "status") return showStatus();
   if (k === "deleted") return showDeleted();
@@ -5564,6 +5606,7 @@ async function route() {
 }
 let lastHash = location.hash;
 window.addEventListener("hashchange", e => {
+  if (location.hash.startsWith("#login=")) { if (!S.dirty) start(); return; }
   if (S.dirty && !confirm("You have unsaved changes. Leave anyway?")) { history.replaceState(null, "", e.oldURL); return; }
   S.dirty = false; lastHash = location.hash; route();
 });
@@ -5573,21 +5616,130 @@ document.addEventListener("keydown", e => {
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#searchBox")?.focus(); }
 });
 
+/* ------------------------------------------------------------------ 📱 log in a new device with a QR code */
+// A small QR code maker (text as bytes, error correction M, up to 213 bytes), so the login never goes to another site.
+function qrCode(text) {
+  const data = [...new TextEncoder().encode(text)], TOTAL = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346], ECC = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26], BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
+  let v = 1; while (v <= 10 && data.length + (v < 10 ? 2 : 3) > TOTAL[v] - ECC[v] * BLOCKS[v]) v++;
+  if (v > 10) throw new Error("This address is too long for a QR code");
+  const room = TOTAL[v] - ECC[v] * BLOCKS[v], bits = [], put = (x, n) => { for (let i = n - 1; i >= 0; i--) bits.push(x >> i & 1); };
+  put(4, 4); put(data.length, v < 10 ? 8 : 16); data.forEach(b => put(b, 8));
+  put(0, Math.min(4, room * 8 - bits.length)); while (bits.length % 8) bits.push(0);
+  const words = []; for (let i = 0; i < bits.length; i += 8) words.push(parseInt(bits.slice(i, i + 8).join(""), 2));
+  for (let pad = 0xEC; words.length < room; pad ^= 0xEC ^ 0x11) words.push(pad);
+  const mul = (a, b) => { let r = 0; for (let i = 7; i >= 0; i--) { r = r << 1 ^ (r >> 7) * 0x11D; r ^= (b >> i & 1) * a; } return r; };
+  let gen = [1], root = 1;
+  for (let i = 0; i < ECC[v]; i++) { const g = [...gen, 0]; gen.forEach((c, j) => g[j + 1] ^= mul(c, root)); gen = g; root = mul(root, 2); }
+  const short = BLOCKS[v] - TOTAL[v] % BLOCKS[v], size = Math.floor(TOTAL[v] / BLOCKS[v]) - ECC[v], blocks = [];
+  for (let b = 0, at = 0; b < BLOCKS[v]; b++) {
+    const part = words.slice(at, at += size + (b >= short ? 1 : 0)), rest = [...part, ...Array(ECC[v]).fill(0)];
+    for (let i = 0; i < part.length; i++) { const f = rest[i]; if (f) gen.forEach((c, j) => rest[i + j] ^= mul(c, f)); }
+    blocks.push([part, rest.slice(part.length)]);
+  }
+  const all = []; for (let i = 0; i <= size; i++) for (const [p] of blocks) if (i < p.length) all.push(p[i]);
+  for (let i = 0; i < ECC[v]; i++) for (const [, e] of blocks) all.push(e[i]);
+  const n = v * 4 + 17, grid = Array.from({ length: n }, () => Array(n).fill(false)), fixed = Array.from({ length: n }, () => Array(n).fill(false));
+  const set = (x, y, on) => { if (x >= 0 && y >= 0 && x < n && y < n) { grid[y][x] = !!on; fixed[y][x] = true; } };
+  for (let i = 0; i < n; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [n - 4, 3], [3, n - 4]]) for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) { const far = Math.max(Math.abs(x), Math.abs(y)); set(cx + x, cy + y, far !== 2 && far !== 4); }
+  const spots = v === 1 ? [] : v < 7 ? [6, n - 7] : [6, (n - 7 + 6) / 2, n - 7];
+  spots.forEach((y, i) => spots.forEach((x, j) => { const last = spots.length - 1; if (!(i === 0 && j === 0 || i === 0 && j === last || i === last && j === 0)) for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) set(x + a, y + b, Math.max(Math.abs(a), Math.abs(b)) !== 1); }));
+  const format = mask => {
+    let rem = mask; for (let i = 0; i < 10; i++) rem = rem << 1 ^ (rem >> 9) * 0x537;      // level M is 00
+    const f = (mask << 10 | rem) ^ 0x5412, bit = i => f >> i & 1;
+    for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+    set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+    for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+    for (let i = 0; i < 8; i++) set(n - 1 - i, 8, bit(i));
+    for (let i = 8; i < 15; i++) set(8, n - 15 + i, bit(i));
+    set(8, n - 8, 1);
+  };
+  format(0);
+  if (v >= 7) { let rem = v; for (let i = 0; i < 12; i++) rem = rem << 1 ^ (rem >> 11) * 0x1F25; const f = v << 12 | rem; for (let i = 0; i < 18; i++) { const a = n - 11 + i % 3, b = Math.floor(i / 3); set(a, b, f >> i & 1); set(b, a, f >> i & 1); } }
+  let at = 0;
+  for (let right = n - 1; right >= 1; right -= 2) { if (right === 6) right = 5;
+    for (let up = 0; up < n; up++) for (let j = 0; j < 2; j++) { const x = right - j, y = (right + 1 & 2) === 0 ? n - 1 - up : up; if (!fixed[y][x] && at < all.length * 8) { grid[y][x] = !!(all[at >> 3] >> 7 - (at & 7) & 1); at++; } } }
+  const MASKS = [(x, y) => (x + y) % 2, (x, y) => y % 2, x => x % 3, (x, y) => (x + y) % 3, (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2, (x, y) => x * y % 2 + x * y % 3, (x, y) => (x * y % 2 + x * y % 3) % 2, (x, y) => ((x + y) % 2 + x * y % 3) % 2];
+  const flip = m => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!fixed[y][x] && MASKS[m](x, y) === 0) grid[y][x] = !grid[y][x]; };
+  const ugly = () => {       // long runs, solid squares and too much of one colour are harder to scan
+    let p = 0, dark = 0;
+    for (const get of [(a, b) => grid[a][b], (a, b) => grid[b][a]]) for (let a = 0; a < n; a++) {
+      let run = 0, line = ""; for (let b = 0; b < n; b++) { run = b && get(a, b) === get(a, b - 1) ? run + 1 : 1; if (run === 5) p += 3; else if (run > 5) p++; line += +get(a, b); }
+      p += 40 * (line.match(/(?=10111010000|00001011101)/g) || []).length;
+    }
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { dark += grid[y][x]; if (x && y && grid[y][x] === grid[y][x - 1] && grid[y][x] === grid[y - 1][x] && grid[y][x] === grid[y - 1][x - 1]) p += 3; }
+    return p + 10 * Math.floor(Math.abs(dark * 20 - n * n * 10) / (n * n));
+  };
+  let best = 0, least = Infinity;
+  for (let m = 0; m < 8; m++) { format(m); flip(m); const p = ugly(); flip(m); if (p < least) { least = p; best = m; } }
+  format(best); flip(best);
+  return grid;
+}
+function qrSvg(text) {
+  const g = qrCode(text), n = g.length + 8; let d = "";
+  g.forEach((row, y) => row.forEach((on, x) => { if (on) d += `M${x + 4} ${y + 4}h1v1h-1z`; }));
+  return `<svg viewBox="0 0 ${n} ${n}" role="img" aria-label="QR code to log in" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path fill="#000" d="${d}"/></svg>`;
+}
+async function addDevice() {
+  let c; try { c = await api("POST", "login/code"); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+  const here = location.origin + location.pathname, other = c.address ? c.address.replace(/\/*$/, "/") : "", places = [...new Set([other, here].filter(Boolean))];
+  let at = places[0]; const end = Date.now() + c.seconds * 1000;
+  modal(`<h3>📱 Add a device</h3><p class="hint">On the new device, scan this with the camera, or tap <b>Scan a code</b> in the Brain app.</p>
+    <div class="qr" id="qrBox"></div><p class="qr-code" id="qrText" aria-label="Login code">${esc(c.code)}</p>
+    <p class="hint" style="text-align:center">No camera? Open <b id="qrAt"></b> on it and type this code. <span id="qrLeft"></span></p>
+    ${places.length > 1 ? `<div class="seg" role="group" aria-label="Address">${places.map((p, i) => `<button class="btn ${i ? "" : "active"}" data-at="${i}" aria-pressed="${!i}">${i ? "This address" : "Usual address"}</button>`).join("")}</div>` : ""}
+    <p class="hint">Whoever scans it can open all your notes, so only show it to your own devices. It works once.</p>
+    <div class="row"><button class="btn" id="qrNo">Close</button></div>`, m => {
+    const box = $("#qrBox");
+    const paint = () => { $("#qrAt").textContent = at.replace(/^https?:\/\/|\/$/g, ""); try { box.innerHTML = qrSvg(at + "#login=" + c.code); } catch (e) { box.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } };
+    m.querySelectorAll("[data-at]").forEach(b => b.onclick = () => { at = places[+b.dataset.at]; m.querySelectorAll("[data-at]").forEach(x => { x.classList.toggle("active", x === b); x.setAttribute("aria-pressed", x === b); }); paint(); });
+    $("#qrNo").onclick = closeModal; paint();
+    let n = 0; const t = setInterval(async () => {
+      if (!box.isConnected || !m.classList.contains("open")) { clearInterval(t); api("DELETE", "login/code").catch(() => {}); return; }
+      const left = Math.max(0, Math.round((end - Date.now()) / 1000)); $("#qrLeft").textContent = `Works for ${left >= 60 ? Math.ceil(left / 60) + " min" : left + " s"}.`;
+      if (n++ % 3) return;
+      const { state } = await api("GET", "login/code?" + q({ code: c.code })).catch(() => ({}));
+      if (!box.isConnected || !state || state === "waiting") return;
+      clearInterval(t);
+      if (state === "used") { closeModal(); toast("✅ The new device is logged in"); }
+      else { box.innerHTML = `<button class="btn primary" id="qrNew">Show a new code</button>`; $("#qrText").textContent = ""; $("#qrLeft").textContent = "That code ran out."; $("#qrNew").onclick = addDevice; }
+    }, 1000);
+  });
+}
+// The new device's side: hand in the code, get the login. Throws if the code is no good.
+async function useCode(code) {
+  const r = await fetch("api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) }), d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Server error " + r.status);
+  S.token = d.token; store.set("brain.token", S.token);
+}
+async function codeFromLink() {
+  const m = location.hash.match(/^#login=([\w-]{8,9})$/); if (!m) return true;
+  history.replaceState(null, "", location.pathname);       // so the code isn't kept in the history
+  try { await useCode(m[1]); return true; } catch (e) { if (S.token) { toast(e.message); return true; } showLogin(e.message); return false; }
+}
+
 /* ------------------------------------------------------------------ login + start */
 function showLogin(msg = "") {
   S.ready = false;   // a share from the Android app waits for login (takeAndroidShare)
   if (S.graph) { S.graph.stop(); S.graph = null; }
   $("#root").innerHTML = `<form class="login" id="loginForm"><div class="brain3d" id="loginBrain" aria-hidden="true"></div>
     <h2>Unlock your brain</h2>
-    <p class="sub">Enter the <b>BRAIN_TOKEN</b> you set on your NAS. It's remembered on this device.</p>
+    <p class="sub">On a device that's logged in, open <b>Status → Add a device</b> and scan the code it shows, or type it here.</p>
     ${msg ? `<p style="color:var(--danger)">${esc(msg)}</p>` : ""}
-    <input class="field" id="tok" type="password" placeholder="Token" autocomplete="current-password" required>
-    <div class="row"><button class="btn primary" type="submit">Unlock</button></div></form>`;
+    <input class="field" id="tok" type="password" placeholder="Code or token" aria-label="Code or token" autocomplete="current-password" required>
+    <div class="row">${window.BrainAndroid?.scanLogin ? `<button class="btn" type="button" id="scanBtn">Scan a code</button>` : ""}<button class="btn primary" type="submit">Unlock</button></div>
+    <p class="hint">The token is <b>BRAIN_TOKEN</b> in the settings file on your NAS. This device remembers it.</p></form>`;
+  $("#scanBtn") && ($("#scanBtn").onclick = () => window.BrainAndroid.scanLogin());
   showBrain($("#loginBrain"), { notes: [] });
   $("#tok").focus();
-  $("#loginForm").onsubmit = e => { e.preventDefault(); S.token = $("#tok").value.trim(); store.set("brain.token", S.token); start(); };
+  $("#loginForm").onsubmit = async e => {
+    e.preventDefault(); const said = $("#tok").value.trim();
+    if (/^[a-z2-9]{4}[- ]?[a-z2-9]{4}$/i.test(said)) try { await useCode(said); return start(); } catch (err) { if (said.length > 8 || /too many/i.test(err.message)) return showLogin(err.message); }      // 8 letters could also be a short token
+    S.token = said; store.set("brain.token", S.token); start();
+  };
 }
 async function start() {
+  if (!await codeFromLink()) return;
   try {
     S.info = await api("GET", "info");
     shell(); await loadNotes(); route();

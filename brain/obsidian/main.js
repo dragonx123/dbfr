@@ -363,7 +363,7 @@ class ChatView extends ItemView {
     chatsBtn.onclick = () => this.plugin.showChats();
     const pinBtn = top.createEl("button", { text: "📌", cls: "brain-small", attr: { title: "Pin a note: the AI keeps it in view for this whole chat", "aria-label": "Pin a note" } });
     pinBtn.onclick = () => {
-      if (this.plugin.pins.length >= 3) { new Notice("🧠 Up to 3 notes can be pinned. Unpin one first."); return; }
+      if (this.plugin.pins.filter(p => !p.startsWith("pdf:")).length >= 3) { new Notice("🧠 Up to 3 notes can be pinned. Unpin one first."); return; }
       new PinModal(this.plugin, path => { if (!this.plugin.pins.includes(path)) this.plugin.pins.push(path); this.renderThumbs(); if (this.plugin.chat.length) this.plugin.storeChat(); }).open();
     };
     const saveBtn = top.createEl("button", { text: "Save", cls: "brain-small" });
@@ -460,7 +460,7 @@ class ChatView extends ItemView {
     this.thumbs.empty();
     for (const p of this.plugin.pins) {
       const chip = this.thumbs.createDiv({ cls: "brain-pin", attr: { title: p } });
-      chip.createSpan({ text: "📌 " }).createSpan({ text: p.split("/").pop().replace(/\.md$/, ""), cls: "brain-own" });
+      chip.createSpan({ text: "📌 " }).createSpan({ text: p.startsWith("pdf:") ? "PDF" : p.split("/").pop().replace(/\.md$/, ""), cls: "brain-own" });
       chip.createEl("button", { text: "×", attr: { type: "button", "aria-label": "Unpin" } }).onclick = () => {
         this.plugin.pins = this.plugin.pins.filter(x => x !== p); this.renderThumbs(); if (this.plugin.chat.length) this.plugin.storeChat();
       };

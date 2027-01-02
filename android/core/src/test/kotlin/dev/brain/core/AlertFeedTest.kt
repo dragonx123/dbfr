@@ -7,7 +7,7 @@ import org.junit.Test
 class AlertFeedTest {
     @Test fun firstAskLearnsNowThenWaits() {
         assertEquals("https://b.example:8443/api/alerts/events", AlertFeed.url("https://b.example:8443/", null, 50))
-        assertEquals("https://b.example:8443/api/alerts/events?after=7&wait=50", AlertFeed.url("https://b.example:8443/", 7, 50))
+        assertEquals("https://b.example:8443/api/alerts/events?after=7&wait=50&chats=1", AlertFeed.url("https://b.example:8443/", 7, 50))
     }
 
     @Test fun readsEvents() {
@@ -29,6 +29,16 @@ class AlertFeedTest {
         assertEquals("tornado", icon("TORNADO WARNING", 5))                 // an older brain sends no kind
         assertEquals("clear", icon("Tornado Warning ended", 3))
         assertEquals("warning", icon("Blizzard Warning", 4, "something new"))
+    }
+
+    @Test fun aFinishedAnswerOpensItsChat() {
+        val p = AlertFeed.parse("""{"seq": 2, "events": [{"seq": 1, "title": "Your answer is ready", "kind": "chat", "priority": 3, "chat": "20270102-101010-abc123"},
+            {"seq": 2, "title": "Your answer is ready", "kind": "chat", "priority": 3, "chat": "'); evil('"}]}""")
+        assertEquals(AlertFeed.ANSWER, AlertFeed.channel(p.events[0]))
+        assertEquals("answer", AlertFeed.icon(p.events[0]))
+        assertEquals("#chat=20270102-101010-abc123", AlertFeed.page(p.events[0]))
+        assertEquals("#chat", AlertFeed.page(p.events[1]))                  // not a chat id: never used
+        assertEquals("", AlertFeed.page(AlertEvent(1, "TORNADO WARNING", "", 5, "tornado")))
     }
 
     @Test fun oddAnswersDontCrash() {
