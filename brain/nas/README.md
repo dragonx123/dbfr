@@ -361,6 +361,10 @@ Give a task a date **and a time** to be reminded: `- [ ] Call the vet 📅 2026-
 Turn on **web search** in the installer. It starts SearXNG on the NAS: a private search engine with no account or tracking. In Brain Chat, press **🌐** to let the AI look things up (news, people, prices, "who is this character?"). It cites the links it used. With 🌐 off, answers come only from your notes. Before searching, the chat's own model turns your message into a short search for its subject, using the chat so far: "give me a step by step guide for it" searches for what "it" is, and the answer still follows your whole request. The search line in the chat shows the words it used. If the model is slow or gives something odd, it searches your words instead. Replies like "1" or "yes" aren't searched. Your notes themselves are never sent anywhere.
 
 With 🌐 on it can also **read whole pages** (📄 in the chat): a search result when the snippet isn't enough, or a link you paste in ("summarise this: https://…"). Pages open in a **real web browser** on the NAS (headless Chromium, the `brain-browser` container), so sites built with JavaScript work, and the AI sees the page's links and can open them to dig further ("find the release date on their site"). It reads text, not pictures.
+
+**Paste a link in your message** and Brain opens that page itself (with 🌐 on or off) and gives the AI its text, instead of searching for your message. A long page is read in parts, and the AI is told when there's more. It remembers the page for your next few questions. With a cloud AI, the page's text goes to that company. For how-to questions with 🌐 on, Brain also opens the two best results, so the steps come from the pages and not only from the search's short previews. Text inside pictures, and pages behind a login, can't be read.
+
+After an update that changes `browser.py`, run the installer once: the real web browser only gets its new version that way.
 - The browser starts with web search. It downloads about 1 GB once, and uses up to about 1 GB of RAM only while reading a page (it closes after two idle minutes). It keeps no cookies or logins between pages.
 - Don't want it? Run `sudo sh /volume1/brain/nas/install.sh --set 'BRAIN_BROWSER=no'`. Pages are then read without JavaScript.
 - It only opens **public** websites. Anything on your home network or Tailscale (the NAS, your router, Vaultwarden, the PC) is blocked, even through redirects and from scripts or frames inside a page.
@@ -540,7 +544,7 @@ follow your links. It can be a reactor core, a black hole (newest notes closest 
 roof), a hypercube or a brain. Tap its name to turn it into the next one, or pick one in **Appearance**; "Surprise me" changes it each time. Drag to
 turn it, tap a point to see its title and tap again to open it. It stops when it's off screen, and stands still if your device is set to reduce motion.
 
-**🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device.
+**🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device. **Animations** follow your device too: if it's set to less motion, nothing moves until you pick **On** there.
 
 On Android, after **Add to Home screen**, long-press the Brain icon for shortcuts: **Quick capture**, **New task**, **Brain Chat** and **Journal**. Drag one onto your home screen to get a one-tap button.
 

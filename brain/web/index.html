@@ -494,7 +494,7 @@ body.live-on .msgs-inner { padding-bottom: 190px; }
 .pin-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; background: var(--accent-soft, var(--panel)); border: 1px solid var(--border); border-radius: 99px; padding: 2px 4px 2px 10px; max-width: 100%; }
 .qr { width: min(280px, 72vw); margin: 12px auto; display: grid; place-items: center; min-height: 120px; } .qr svg { width: 100%; display: block; border-radius: 14px; }
 .qr-code { text-align: center; font-size: 28px; font-weight: 600; letter-spacing: .08em; margin: 4px 0; font-variant-numeric: tabular-nums; user-select: all; }
-.seg { display: flex; gap: 8px; margin: 10px 0; } .seg .btn { flex: 1; min-height: 44px; justify-content: center; } .seg .btn.active { border-color: var(--accent); background: var(--accent-soft, var(--panel)); }
+.qr-seg { margin: 10px 0; } .qr-seg .btn { flex: 1; min-height: 44px; justify-content: center; }
 .pin-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
 .thumbs .pin-chip button { position: static; width: 24px; height: 24px; background: none; color: var(--muted); font-size: 15px; }
 .cut { font-size: 13px; color: var(--muted); margin-top: 6px; }
@@ -604,7 +604,7 @@ svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: currentColor; stroke:
 h2 > svg.ico, h3 > svg.ico { color: var(--accent); margin-right: .15em; }
 .i-check-circle { color: var(--ok); --soft: color-mix(in srgb, var(--ok) 30%, transparent); } .i-x-circle, .i-warning { color: var(--danger); --soft: color-mix(in srgb, var(--danger) 30%, transparent); }
 .btn svg.ico { transition: transform .45s var(--spring); } @media (hover: hover) { .btn:hover svg.ico { transform: scale(1.14) rotate(-7deg); } }
-@media (prefers-reduced-motion: reduce) { .btn svg.ico { transition: none; transform: none !important; } }
+[data-motion="off"] .btn svg.ico { transition: none; transform: none !important; }
 .side-new { display: none; margin: 14px 14px 4px; width: calc(100% - 28px); justify-content: center; min-height: 46px; }
 
 /* the menu: liquid light. A violet drop sits behind the page you're on and flows to the next one; the blur + threshold filter makes drops melt together */
@@ -823,14 +823,18 @@ body.live-on .buddy { display: none; }
   .btn:not(.small), .note-bar select, .chat-status select, .hero-form, .ask button { min-height: 44px !important; min-width: 44px !important; justify-content: center; }
   .btn.small { position: relative; } .btn.small::after { content: ""; position: absolute; inset: -10px -6px; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-  .beads i { animation: glow 1.5s ease-in-out infinite !important; } }   /* fades in place: without it, "busy" would look like "stuck" */
+[data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+[data-motion="off"] .beads i { animation: glow 1.5s ease-in-out infinite !important; }   /* fades in place: without it, "busy" would look like "stuck" */
 </style>
 <script>
 /* Appearance, applied before the page draws: theme (system / light / dark / black) and accent colour. */
 window.ACCENTS = { purple: ["#6d3be0", "#a884ff"], blue: ["#2f6fd8", "#5b8def"], teal: ["#0f8f8a", "#26a69a"],
   green: ["#2f8f4e", "#3fae6a"], orange: ["#c46512", "#e8853a"], pink: ["#c2417e", "#e8609e"], red: ["#c2413b", "#e5675f"] };
+/* Animations: what the device asks for, unless you chose yourself in Appearance. still(): true when nothing should move. */
+window.motionPick = function () { try { return localStorage.getItem("brain.motion") || ""; } catch (e) { return ""; } };
+window.still = function () { var m = motionPick(); return m ? m === "off" : matchMedia("(prefers-reduced-motion: reduce)").matches; };
 window.applyLook = function () {
+  document.documentElement.dataset.motion = still() ? "off" : "on";
   var d = document.documentElement, t = "system", a = "purple";
   try { t = localStorage.getItem("brain.theme") || "system"; a = localStorage.getItem("brain.accent") || "purple"; } catch (e) {}
   if (t === "system") delete d.dataset.theme; else d.dataset.theme = t;
@@ -1371,7 +1375,7 @@ function slidePill(nav, view) {
   if (old && old.parentNode === on) return; old?.remove(); if (!on) return;
   const at = PILL[nav] = { x: on.offsetLeft, y: on.offsetTop, view };
   const pill = document.createElement("i"); pill.className = "nav-pill"; on.prepend(pill);
-  if (was && was.view !== view && (at.x !== was.x || at.y !== was.y) && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+  if (was && was.view !== view && (at.x !== was.x || at.y !== was.y) && !still())
     pill.animate([{ transform: `translate(${was.x - at.x}px, ${was.y - at.y}px)` }, { transform: `translate(${(was.x - at.x) * .4}px, ${(was.y - at.y) * .4}px) scale(1.7, .75)`, offset: .45 }, { transform: "none" }], { duration: 380, easing: "cubic-bezier(.3,.6,.2,1)" });     // it stretches on the way, like a drop
 }
 
@@ -2080,7 +2084,7 @@ function miniArt() {
 }
 // The ones you pick from in 🎨 Appearance. "Surprise me" keeps turning into the next form. Stops by itself when the window closes.
 function miniForms(box) {
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, ids = Object.keys(FORMS), art = miniArt();
+  const calm = still(), ids = Object.keys(FORMS), art = miniArt();
   const all = [...box.querySelectorAll("[data-form]")].map(b => ({ id: b.dataset.form, c: b.querySelector("canvas") }));
   const draw = now => {
     const t = calm ? 3 : now / 1000;
@@ -2108,7 +2112,7 @@ const BUDDY_MOVES = {
   write: x => ({ ...STILL, whirl: x % 4 / 4, move: 1 }),
   idle: x => { const n = Math.floor(x / 13), y = x % 13 - 5, move = MOVES[n % MOVES.length], part = move === "apart" ? partNow(y) : [0, 0]; return { part, line: partLine(part), whirl: move === "apart" ? 0 : whirlNow(y), move: +move || 0 }; },
 };
-const buddyOn = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+const buddyOn = () => !still();
 function buddy() {
   const inner = $("#msgsInner"), ai = CHAT.messages.at(-1); if (!inner || !buddyOn()) return;
   if (!CHAT.messages.length) { $("#buddy")?.remove(); return; }
@@ -2143,7 +2147,7 @@ function mountBrain(canvas, first) {
   let tip = null, onNote = null, onMap = null, slot = null;
   const gl = canvas.getContext("webgl", { alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: "low-power" });
   if (!gl) return null;
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, small = innerWidth < 900;
+  let calm = still(); const small = innerWidth < 900;
   const program = (vertex, names) => {
     const prog = gl.createProgram(), shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s); };
     shader(gl.VERTEX_SHADER, `
@@ -2326,7 +2330,7 @@ function mountBrain(canvas, first) {
     return [(v[0] * fit[0] * k + 1) * w / 2, (1 - (v[1] + .07) * fit[1] * k) * h / 2, shown]; };
   const frame = now => {
     raf = 0; if (dead || !seen || document.hidden) return;
-    if (!canvas.isConnected) return;
+    if (!canvas.isConnected || calm) return;
     raf = requestAnimationFrame(frame);
     if ($("#modal")?.classList.contains("open")) { prev = 0; if (partAt) partAt += now - last; last = now; return; }        // it holds still behind a dialog
     // a phone that can't keep up gets a slightly simpler brain instead of a stuttering one
@@ -2358,6 +2362,7 @@ function mountBrain(canvas, first) {
   canvas.addEventListener("webglcontextlost", () => { if (!dead) { stop(); canvas.remove(); if (S.brain === self) S.brain = null; } });
   addEventListener("brain-look", look); document.addEventListener("visibilitychange", go);
   const self = {
+    motion() { calm = still(); partAt = 0; if (calm) draw(performance.now()); else go(); },
     get form() { return self.want; }, want: first,
     show(id) {                          // turn into another form
       if (self.want === id) return; self.want = id; light(null);
@@ -2434,7 +2439,7 @@ const plainSnippet = text => splitNote(text).body.replace(/```[\s\S]*?```/g, " "
 function createGraph(canvas, data, opts = {}) {
   const ctx = canvas.getContext("2d"), mini = !!opts.mini;
   const scan = !mini && opts.look === "scan";   // 📡 the violet scanner look: same map, different drawing
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, anim = scan && !calm;
+  const calm = still(), anim = scan && !calm;
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   let C = {};
   const readColors = () => {
@@ -2931,7 +2936,7 @@ function createGraph(canvas, data, opts = {}) {
 const GALAXY_F = { inbox: "#e2a54e", notes: "#a884ff", memory: "#4fc1bb", journal: "#e07b9d", other: "#9aa0a8" };
 function createGalaxy(canvas, data, opts = {}) {
   const ctx = canvas.getContext("2d");
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const calm = still();
   const folderList = [...new Set(data.nodes.map(n => n.folder || "other"))];
   const byId = new Map();
   const mk = n => {   // start each folder in its own part of the sphere; stable between visits
@@ -4499,6 +4504,12 @@ async function suggestMemories() {
 }
 
 /* ------------------------------------------------------------------ appearance */
+// Start or stop what's on the page right now.
+function motionChanged() {
+  applyLook(); S.brain?.motion();
+  if (still()) $("#buddy")?.remove(); else buddy();
+}
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => { if (!motionPick()) motionChanged(); });
 function showLook() {
   const get = (k, d) => store.get(k) || d;
   const themes = [["system", "📱 Match device"], ["light", "☀️ Light"], ["dark", "🌙 Dark"], ["black", "⚫ Black (AMOLED)"]];
@@ -4513,16 +4524,20 @@ function showLook() {
       <div class="swatches">${Object.entries(ACCENTS).map(([n, c]) => `<button class="swatch ${a === n ? "on" : ""}" data-a="${n}" title="${n}" style="background:${c[dark ? 1 : 0]}"></button>`).join("")}
         <label class="swatch ${ACCENTS[a] ? "" : "on"}" title="Pick any colour" style="background:${ACCENTS[a] ? "conic-gradient(red,yellow,lime,cyan,blue,magenta,red)" : a}"><input type="color" id="accentPick" value="${ACCENTS[a] ? "#6d3be0" : a}"></label></div>
       <p class="hint">Saved on this device. Buttons, links and the graph follow it.</p>
+      <div class="look-label">Animations</div>
+      <div class="seg" role="group" aria-label="Animations">${[["", "Match device"], ["on", "On"], ["off", "Off"]].map(([v, l]) => `<button class="btn ${motionPick() === v ? "active" : ""}" aria-pressed="${motionPick() === v}" data-m="${v}">${l}</button>`).join("")}</div>
+      ${!motionPick() && still() ? `<p class="hint" style="margin-top:-6px">This device asks for less motion, so nothing moves. Pick <b>On</b> to animate Brain anyway.</p>` : ""}
       <div class="look-label">What your notes look like on Today and Chat</div>
       <div class="forms">${[["mix", "Surprise me"], ...Object.entries(FORMS).map(([id, f]) => [id, f.name])].map(([id, name]) => `<button class="btn ${(formPick() || "mix") === id ? "active" : ""}" aria-pressed="${(formPick() || "mix") === id}" data-form="${id}"><canvas aria-hidden="true"></canvas><span>${name}</span></button>`).join("")}</div>
       <p class="hint">“Surprise me” becomes a different one each time you open Today or a new chat.</p>
       <div class="row"><button class="btn primary" id="lookDone">Done</button></div>`;
     $("#modal").querySelectorAll("[data-t]").forEach(b => b.onclick = e => {
       const change = () => { store.set("brain.theme", b.dataset.t); applyLook(); paint(); }, x = e.clientX, y = e.clientY;
-      if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+      if (!document.startViewTransition || still()) return change();
       document.startViewTransition(change).ready.then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px at ${x}px ${y}px)`] },
         { duration: 420, easing: "cubic-bezier(.4,0,.2,1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
     });
+    $("#modal").querySelectorAll("[data-m]").forEach(b => b.onclick = () => { store.set("brain.motion", b.dataset.m); motionChanged(); paint(); });
     $("#modal").querySelectorAll("[data-a]").forEach(b => b.onclick = () => { store.set("brain.accent", b.dataset.a); applyLook(); paint(); });
     $("#modal").querySelectorAll("[data-form]").forEach(b => b.onclick = () => { changeForm(b.dataset.form); paint(); });
     miniForms($("#modal .forms"));
@@ -5687,7 +5702,7 @@ async function addDevice() {
   modal(`<h3>📱 Add a device</h3><p class="hint">On the new device, scan this with the camera, or tap <b>Scan a code</b> in the Brain app.</p>
     <div class="qr" id="qrBox"></div><p class="qr-code" id="qrText" aria-label="Login code">${esc(c.code)}</p>
     <p class="hint" style="text-align:center">No camera? Open <b id="qrAt"></b> on it and type this code. <span id="qrLeft"></span></p>
-    ${places.length > 1 ? `<div class="seg" role="group" aria-label="Address">${places.map((p, i) => `<button class="btn ${i ? "" : "active"}" data-at="${i}" aria-pressed="${!i}">${i ? "This address" : "Usual address"}</button>`).join("")}</div>` : ""}
+    ${places.length > 1 ? `<div class="seg qr-seg" role="group" aria-label="Address">${places.map((p, i) => `<button class="btn ${i ? "" : "active"}" data-at="${i}" aria-pressed="${!i}">${i ? "This address" : "Usual address"}</button>`).join("")}</div>` : ""}
     <p class="hint">Whoever scans it can open all your notes, so only show it to your own devices. It works once.</p>
     <div class="row"><button class="btn" id="qrNo">Close</button></div>`, m => {
     const box = $("#qrBox");
