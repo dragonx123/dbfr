@@ -544,9 +544,9 @@ Every Brain Chat is kept on the NAS after each answer, so you can reopen it on a
 The moving form on **Today** is drawn from your notes: each bright point is one of your newest notes, coloured by folder, and the lights between them
 follow your links. It can be a reactor core, a black hole (newest notes closest in), a helix (your notes in order of time), a neon city (each note on a
 roof), a hypercube or a brain. Tap its name to turn it into the next one, or pick one in **Appearance**; "Surprise me" changes it each time. Drag to
-turn it, tap a point to see its title and tap again to open it. It stops when it's off screen, and stands still if your device is set to reduce motion.
+turn it, tap a point to see its title and tap again to open it. It stops when it's off screen, and stands still if you turn animations off in Appearance.
 
-**🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device. **Animations** follow your device too: if it's set to less motion, nothing moves until you pick **On** there.
+**🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device. **Animations** are on unless you pick **Off**, or **Match device** to keep still when your device is set to less motion.
 
 On Android, after **Add to Home screen**, long-press the Brain icon for shortcuts: **Quick capture**, **New task**, **Brain Chat** and **Journal**. Drag one onto your home screen to get a one-tap button.
 

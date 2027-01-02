@@ -841,9 +841,10 @@ body.live-on .buddy { display: none; }
 /* Appearance, applied before the page draws: theme (system / light / dark / black) and accent colour. */
 window.ACCENTS = { purple: ["#6d3be0", "#a884ff"], blue: ["#2f6fd8", "#5b8def"], teal: ["#0f8f8a", "#26a69a"],
   green: ["#2f8f4e", "#3fae6a"], orange: ["#c46512", "#e8853a"], pink: ["#c2417e", "#e8609e"], red: ["#c2413b", "#e5675f"] };
-/* Animations: what the device asks for, unless you chose yourself in Appearance. still(): true when nothing should move. */
+/* Animations: on, unless you chose Off or Match device in Appearance. still(): true when nothing should move.
+   Not the device's choice by default: battery savers ask for less motion too, and then Brain looked broken. */
 window.motionPick = function () { try { return localStorage.getItem("brain.motion") || ""; } catch (e) { return ""; } };
-window.still = function () { var m = motionPick(); return m ? m === "off" : matchMedia("(prefers-reduced-motion: reduce)").matches; };
+window.still = function () { var m = motionPick(); return m === "off" || m === "match" && matchMedia("(prefers-reduced-motion: reduce)").matches; };
 window.applyLook = function () {
   document.documentElement.dataset.motion = still() ? "off" : "on";
   var d = document.documentElement, t = "system", a = "purple";
@@ -2374,7 +2375,7 @@ function mountBrain(canvas, first) {
   };
   canvas.onpointercancel = () => { drag = null; }; canvas.onpointerleave = e => { want = 0; if (e.pointerType !== "touch") light(null); };
   const look = () => { build(); if (calm) draw(performance.now()); };
-  const ro = new ResizeObserver(size), io = new IntersectionObserver(([e]) => { seen = e.isIntersecting; go(); });
+  const ro = new ResizeObserver(size), io = new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; go(); });     // the newest: an older one could leave it frozen
   function stop() { if (dead) return; dead = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); removeEventListener("brain-look", look); document.removeEventListener("visibilitychange", go); }
   canvas.addEventListener("webglcontextlost", () => { if (!dead) { stop(); canvas.remove(); if (S.brain === self) S.brain = null; } });
   addEventListener("brain-look", look); document.addEventListener("visibilitychange", go);
@@ -4576,7 +4577,7 @@ function motionChanged() {
   applyLook(); S.brain?.motion();
   if (still()) $("#buddy")?.remove(); else buddy();
 }
-matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => { if (!motionPick()) motionChanged(); });
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => { if (motionPick() === "match") motionChanged(); });
 function showLook() {
   const get = (k, d) => store.get(k) || d;
   const themes = [["system", "📱 Match device"], ["light", "☀️ Light"], ["dark", "🌙 Dark"], ["black", "⚫ Black (AMOLED)"]];
@@ -4592,8 +4593,8 @@ function showLook() {
         <label class="swatch ${ACCENTS[a] ? "" : "on"}" title="Pick any colour" style="background:${ACCENTS[a] ? "conic-gradient(red,yellow,lime,cyan,blue,magenta,red)" : a}"><input type="color" id="accentPick" value="${ACCENTS[a] ? "#6d3be0" : a}"></label></div>
       <p class="hint">Saved on this device. Buttons, links and the graph follow it.</p>
       <div class="look-label">Animations</div>
-      <div class="seg" role="group" aria-label="Animations">${[["", "Match device"], ["on", "On"], ["off", "Off"]].map(([v, l]) => `<button class="btn ${motionPick() === v ? "active" : ""}" aria-pressed="${motionPick() === v}" data-m="${v}">${l}</button>`).join("")}</div>
-      ${!motionPick() && still() ? `<p class="hint" style="margin-top:-6px">This device asks for less motion, so nothing moves. Pick <b>On</b> to animate Brain anyway.</p>` : ""}
+      <div class="seg" role="group" aria-label="Animations">${[["on", "On"], ["match", "Match device"], ["off", "Off"]].map(([v, l]) => `<button class="btn ${(motionPick() || "on") === v ? "active" : ""}" aria-pressed="${(motionPick() || "on") === v}" data-m="${v}">${l}</button>`).join("")}</div>
+      ${motionPick() === "match" && still() ? `<p class="hint" style="margin-top:-6px">This device asks for less motion, so nothing moves. Pick <b>On</b> to animate Brain anyway.</p>` : ""}
       <div class="look-label">What your notes look like on Today and Chat</div>
       <div class="forms">${[["mix", "Surprise me"], ...Object.entries(FORMS).map(([id, f]) => [id, f.name])].map(([id, name]) => `<button class="btn ${(formPick() || "mix") === id ? "active" : ""}" aria-pressed="${(formPick() || "mix") === id}" data-form="${id}"><canvas aria-hidden="true"></canvas><span>${name}</span></button>`).join("")}</div>
       <p class="hint">“Surprise me” becomes a different one each time you open Today or a new chat.</p>
