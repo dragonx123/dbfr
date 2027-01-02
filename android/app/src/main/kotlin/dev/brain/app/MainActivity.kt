@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -57,6 +58,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var errorView: View
     private var base: String = ""
+    private var top = 0                  // height of the status bar over the page, in the page's pixels
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var micRequest: PermissionRequest? = null
     @Volatile private var pageUrl = ""   // the page now showing: the bridge only answers the brain itself
@@ -153,10 +155,24 @@ class MainActivity : Activity() {
         }
         errorView = buildErrorView()
         setContentView(FrameLayout(this).apply {
+            // Android 15 and newer draw the app underneath the status bar: the page needs to know how much to leave free.
+            setOnApplyWindowInsetsListener { v, insets ->
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val bars = insets.getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout())
+                    top = Math.round(bars.top / resources.displayMetrics.density)
+                    tellTop()
+                }
+                v.onApplyWindowInsets(insets)
+            }
             addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             addView(errorView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         })
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(base + page(intent))
+    }
+
+    private fun tellTop() {
+        if (::web.isInitialized && Address.sameOrigin(base, pageUrl))
+            web.evaluateJavascript("document.documentElement.style.setProperty('--app-top', '${top}px')", null)
     }
 
     /** The page to open, if this came from a notification or a scanned code. Only ever a part of the brain's own web app. */
@@ -264,8 +280,14 @@ class MainActivity : Activity() {
             pageUrl = url
         }
 
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            pageUrl = url
+            tellTop()
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
             pageUrl = url
+            tellTop()
             if (Address.sameOrigin(base, url)) view.evaluateJavascript("window.dispatchEvent(new Event('brainshare'))", null)
         }
     }
