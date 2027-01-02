@@ -428,8 +428,22 @@ def typed_links(text: str) -> list[tuple[str, str]]:
 
 
 def reindex() -> sqlite3.Connection:
-    """Incrementally sync the search index with files on disk."""
-    con = db()
+    """Incrementally sync the search index with files on disk. Now and then SQLite says "database is locked" at once, without
+    waiting, when another thread is writing: then undo and try again (doing it twice does no harm)."""
+    for wait in (.05, .1, .2, .4, .8, 1.6, 0):
+        con = db()
+        begun = con.in_transaction
+        try:
+            return _reindex(con)
+        except sqlite3.OperationalError as e:
+            con.rollback()
+            _db_local.con = None     # a fresh connection next time: this one can stay stuck
+            if begun or not wait or "locked" not in str(e):
+                raise
+            time.sleep(wait)
+
+
+def _reindex(con) -> sqlite3.Connection:
     known = dict(con.execute("SELECT path, mtime FROM files"))
     flags = {k for (k,) in con.execute("SELECT k FROM meta WHERE k IN ('typed_links', 'born')")}
     redo = len(flags) < 2   # once: read every note again (for named links, and for note dates)

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import sqlite3
 import threading
 import time
 import unittest
@@ -1770,6 +1771,22 @@ let text = ''; p.chatStream([{ role: 'user', content: 'hi' }], e => text += e.te
         self.assertIn("notes/battery.md", got)                  # it's in the title
         self.assertFalse({p for p in got if p.startswith("notes/n")})   # only a word that half the notes have
         self.assertTrue(found("battery"))                       # the only word: then it counts
+
+
+class TestTwoAtOnce(VaultTest):
+    def test_indexing_tries_again_when_the_index_is_locked(self):
+        """SQLite can refuse at once, without waiting, while another thread writes. An unfinished read makes that happen every time."""
+        for i in range(50):
+            write(self.vault, f"notes/a{i}.md", "# A\nsome words")
+        con = self.brain.reindex()
+        other = sqlite3.connect(self.brain.INDEX, check_same_thread=False)
+        unfinished = con.execute("SELECT path FROM docs")
+        unfinished.fetchone()
+        other.execute("INSERT OR REPLACE INTO meta VALUES('test', '1')")
+        write(self.vault, "notes/b.md", "# B\nother words")
+        threading.Timer(.3, other.commit).start()
+        self.assertIn("notes/b.md", self.brain.levels(self.brain.reindex()))
+        other.close()
 
 
 class TestServer(VaultTest):
