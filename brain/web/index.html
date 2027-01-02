@@ -164,6 +164,10 @@ textarea.editor:focus { border-color: var(--accent); }
 .result .rt { font-weight: 600; }
 .result .rp { font-size: 12px; color: var(--muted); }
 .result .rs { font-size: 14px; color: var(--muted); margin-top: 4px; }
+.shift-times { display: flex; flex-wrap: wrap; gap: 12px; } .shift-times label { flex: 1 1 120px; max-width: 200px; font-size: 13px; color: var(--muted); } .shift-times input { display: block; width: 100%; min-height: 44px; margin-top: 4px; color: var(--text); }
+.nights { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; max-width: 480px; margin-bottom: 10px; } .nights b { grid-column: 1 / -1; font-size: 13px; }
+.nights button { min-height: 52px; padding: 4px 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); font-size: 16px; line-height: 1.3; } .nights small { display: block; font-size: 12px; color: var(--muted); }
+.nights button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); } .nights [aria-pressed="true"] small { color: inherit; }
 .clean { margin-top: 24px; }
 .clean-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .clean-head h3, .clean-head p { margin: 0; }
@@ -1347,7 +1351,7 @@ function paintCounts() {        // the live line under each page's name
   const T = PAGES.today?.data?.tasks, st = PAGES.study?.data, w = PAGES.work?.data;
   if (T) {
     const late = T.overdue.length, n = late + T.today.length;
-    put("today", `${new Date().toLocaleDateString(undefined, { weekday: "long" })} · ${n ? n + " to do" : "nothing due"}`);
+    put("today", `${new Date(myNow()).toLocaleDateString(undefined, { weekday: "long" })} · ${n ? n + " to do" : "nothing due"}`);
     put("tasks", T.open ? `${T.open} open${late ? `, ${late} late` : ""}` : "All done");
   }
   if (st) { const n = st.due + Math.min(st.new, 20); put("study", n ? `${n} card${n === 1 ? "" : "s"} ready` : st.decks.length ? "All caught up" : "No cards yet"); }
@@ -1417,16 +1421,29 @@ async function loadNotes() {
 function setRight(on) { $("#main").classList.toggle("no-right", !on); $("#right").style.display = on ? "" : "none"; }
 
 const localISO = (ms = Date.now()) => { const d = new Date(ms); return new Date(ms - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
-function dueChip(d) {
+// 🌙 On night shift, "today" lasts until the shift ends. Same rule as my_today() in brain.py.
+const clock = () => { const d = new Date(); return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":"); };
+// Does a shift start in the evening of this day (ISO date)? The nights repeat every two weeks.
+const worksNight = iso => { const sh = S.info.shift; return !sh.nights.length || !!sh.nights[((Math.round((Date.parse(iso) - Date.parse(sh.first)) / 864e5) % 14) + 14) % 14]; };
+const worksOn = iso => !!S.info?.shift?.on && worksNight(iso);
+// This week and next week, from Sunday.
+const twoWeeks = () => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - d.getDay()); return [...Array(14)].map((_, i) => { const x = new Date(d); x.setDate(d.getDate() + i); return localISO(x.getTime()); }); };
+const afterMidnight = () => worksOn(localISO(Date.now() - 864e5)) && clock() < S.info.shift.end;
+const myNow = () => Date.now() - (afterMidnight() ? 864e5 : 0);
+function greeting() {
+  const sh = S.info?.shift, hr = new Date().getHours();
+  if (worksOn(localISO(Date.now() - 864e5))) { if (afterMidnight()) return "Hello, night owl"; if (clock() < "11:00" && hr - parseInt(sh.end) < 5) return "Time to rest"; }
+  return hr < 5 ? "Still up?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+}
+function dueChip(d, day = d) {
   if (!d) return "";
-  const t = localISO();
-  const label = d === t ? "today" : new Date(d + "T12:00").toLocaleDateString(undefined, d.slice(0, 4) === t.slice(0, 4) ? { weekday: "short", month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
-  return `<span class="due ${d < t ? "over" : d === t ? "today" : ""}">📅 ${esc(label)}</span>`;
+  const t = localISO(myNow()), label = day === t ? "today" : new Date(d + "T12:00").toLocaleDateString(undefined, d.slice(0, 4) === t.slice(0, 4) ? { weekday: "short", month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  return `<span class="due ${day < t ? "over" : day === t ? "today" : ""}">📅 ${esc(label)}</span>`;
 }
 function taskRow(t, showFrom = true) {
   const text = t.text.replace(/\s*(📅|due:)\s*\d{4}-\d{2}-\d{2}/, "");
   return `<label class="task ${t.done ? "done" : ""}"><input type="checkbox" ${t.done ? "checked" : ""} data-p="${esc(t.path)}" data-i="${t.index}" data-raw="${esc(t.raw)}">
-    <span class="tt"><span class="txt">${inline(text)}</span> ${dueChip(t.due)}${showFrom ? `<a class="from" href="${noteHref(t.path)}">${levelIcon(levelOf(t.path))}${esc(t.title)}</a>` : ""}</span></label>`;
+    <span class="tt"><span class="txt">${inline(text)}</span> ${dueChip(t.due, t.day)}${showFrom ? `<a class="from" href="${noteHref(t.path)}">${levelIcon(levelOf(t.path))}${esc(t.title)}</a>` : ""}</span></label>`;
 }
 function wireTasks(root, after) {
   root.querySelectorAll(".task input[data-p]").forEach(cb => cb.onchange = async () => {
@@ -1453,10 +1470,10 @@ const quickTaskForm = () => `<form class="quick quick-task"><input type="text" p
 async function home() {
   S.view = "home"; S.current = null; setRight(false); renderSidebar();
   if (!$("#todayBody")) {       // a refresh (a task ticked, a note saved) leaves the brain and what you're typing alone
-    const hr = new Date().getHours(), greet = hr < 5 ? "Still up?" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+    const greet = greeting();
     const mine = S.notes.filter(n => !AI_ONLY.includes(folderOf(n.path))).length;
     $("#content").innerHTML = `<div class="today"><section class="hero"><div class="brain3d" id="brain3d" aria-hidden="true"></div><div class="brain-tip" id="brainTip"></div>
-      <div class="hero-copy"><p class="hero-date">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p><h1>${greet}</h1><p class="hero-sum" id="heroSum">&nbsp;</p>
+      <div class="hero-copy"><p class="hero-date">${afterMidnight() ? "Night of " : ""}${new Date(myNow()).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}${S.info.shift?.on && S.info.shift.nights.length ? worksOn(localISO(myNow())) ? " · you work tonight" : " · off tonight" : ""}</p><h1>${greet}</h1><p class="hero-sum" id="heroSum">&nbsp;</p>
         <form class="ask" id="askForm"><input id="askBox" type="text" placeholder="${S.info.chat ? "Ask your brain…" : "Search your notes…"}" aria-label="${S.info.chat ? "Ask your brain" : "Search your notes"}" autocomplete="off" enterkeyhint="go"><button aria-label="${S.info.chat ? "Ask" : "Search"}">${ICON.send}</button></form></div>
       <div class="hero-foot"><button type="button" class="hero-form" id="heroForm"></button><a class="hero-map" href="#graph">${mine} note${mine === 1 ? "" : "s"} · open the map</a></div></section><div id="todayBody"></div></div>`;
     $("#askForm").onsubmit = e => {
@@ -1527,10 +1544,10 @@ async function showTasks() {
   try { await fresh("tasks?" + q({ done: showDone ? "1" : "0" }), o => drawTasks(o.tasks, showDone)); } catch (e) { if (e.message !== "auth") toast(e.message); }
 }
 function drawTasks(ts, showDone) {
-  const t = localISO(), week = localISO(Date.now() + 7 * 864e5);
+  const t = localISO(myNow()), week = localISO(myNow() + 7 * 864e5);
   const open = ts.filter(x => !x.done), groups = [
-    ["Overdue", open.filter(x => x.due && x.due < t)], ["Today", open.filter(x => x.due === t)],
-    ["Next 7 days", open.filter(x => x.due && x.due > t && x.due <= week)], ["Later", open.filter(x => x.due && x.due > week)],
+    ["Overdue", open.filter(x => x.day && x.day < t)], ["Today", open.filter(x => x.day === t)],
+    ["Next 7 days", open.filter(x => x.day && x.day > t && x.day <= week)], ["Later", open.filter(x => x.day && x.day > week)],
     ["No date", open.filter(x => !x.due)], ["Done", ts.filter(x => x.done)]];
   $("#content").innerHTML = `<div class="list"><h2>Tasks</h2>
     <p class="sub">${open.length} open · from checkboxes (<code>- [ ]</code>) in any note</p>
@@ -3852,6 +3869,13 @@ async function showStatus() {
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
       <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}${c.go ? `<a class="btn" style="margin-top:8px;text-decoration:none" href="${esc(c.go.href)}">${esc(c.go.label)}</a>` : ""}</div></div>`).join("")}</div>
     <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="addDevice">📱 Add a device</button><button class="btn" id="backupNow">💾 Back up now</button><button class="btn" id="backupTest">🧪 Test the backup</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><a class="btn" href="#cleanup" style="text-decoration:none">🧹 Clean up</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
+    <form class="card" id="shiftForm" style="padding:14px 16px;margin-top:14px"><b>🌙 Night shift</b>
+      <p class="hint" style="margin:6px 0 10px">${S.info.shift.on ? "On. Your day lasts until your shift ends, and your brief is written before it starts." : "Off. Turn it on if you work nights: your day then lasts until your shift ends instead of midnight, and your brief is written before it starts."}</p>
+      <div class="shift-times">${[["start", "Starts"], ["end", "Ends"], ["brief", "Write my brief"]].map(([k, l]) => `<label>${l}<input class="field" type="time" name="${k}" value="${S.info.shift[k]}" required></label>`).join("")}</div>
+      <p class="hint" style="margin:14px 0 6px">Tap the nights you <b>start</b> a shift. These two weeks then repeat. Leave them all empty if you work every night.</p>
+      ${[0, 7].map(w => `<div class="nights" role="group" aria-label="${w ? "Next week" : "This week"}"><b>${w ? "Next week" : "This week"}</b>${twoWeeks().slice(w, w + 7).map(iso => { const d = new Date(iso + "T12:00"), on = S.info.shift.nights.length > 0 && worksNight(iso);
+        return `<button type="button" data-night="${iso}" aria-pressed="${on}" aria-label="${esc(d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))}"><small>${esc(d.toLocaleDateString(undefined, { weekday: "short" }))}</small>${d.getDate()}</button>`; }).join("")}</div>`).join("")}
+      <div class="row" style="justify-content:flex-start;margin-top:12px">${S.info.shift.on ? `<button class="btn" type="submit">Save</button><button class="btn" type="button" id="shiftOff">Turn off</button>` : `<button class="btn" type="submit">Turn on</button>`}</div></form>
     ${S.info.login ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🏠 No login at home or on Tailscale</b>
       <p class="hint" style="margin:6px 0 10px">${S.info.home_login ? "On. Devices on your home network or your Tailscale open Brain straight away. Anywhere else still needs the token." : "Off. Turn it on to open Brain without a code or token on your home network and your Tailscale. Everyone on your Wi-Fi can then read all your notes, private ones too, and so can programs on your computers."}</p>
       <div class="row" style="justify-content:flex-start"><button class="btn" id="homeLogin">${S.info.home_login ? "Turn off" : "Turn on"}</button></div></div>` : ""}
@@ -3861,6 +3885,15 @@ async function showStatus() {
     <p class="empty" style="margin-top:14px">Same check from the NAS: <code>sudo docker exec brain-server python3 /brain/brain.py doctor</code></p></div>`;
   $("#recheck").onclick = e => { e.preventDefault(); showStatus(); };
   $("#lookBtn").onclick = showLook; $("#addDevice").onclick = addDevice;
+  const setShift = async on => {
+    const f = $("#shiftForm"), was = S.info.shift.on, nights = [...f.querySelectorAll("[data-night]")];
+    try { S.info.shift = await api("POST", "shift", { on, ...(on ? Object.fromEntries(["start", "end", "brief"].map(k => [k, f.elements[k].value])) : {}), ...(on ? { first: nights[0].dataset.night, nights: nights.map(b => b.getAttribute("aria-pressed") === "true") } : {}) }); }
+    catch (x) { if (x.message !== "auth") toast(x.message); return; }
+    toast(!on ? "Night shift is off" : was ? "Saved" : "Night shift is on"); renderSidebar(); if (S.view === "status") showStatus();
+  };
+  $("#shiftForm").querySelectorAll("[data-night]").forEach(b => b.onclick = () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"));
+  $("#shiftForm").onsubmit = e => { e.preventDefault(); setShift(true); };
+  if ($("#shiftOff")) $("#shiftOff").onclick = () => setShift(false);
   if ($("#homeLogin")) $("#homeLogin").onclick = async e => {
     const b = e.target, on = !S.info.home_login; b.disabled = true;
     try {
