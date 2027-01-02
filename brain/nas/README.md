@@ -544,7 +544,7 @@ follow your links. It can be a reactor core, a black hole (newest notes closest 
 roof), a hypercube or a brain. Tap its name to turn it into the next one, or pick one in **Appearance**; "Surprise me" changes it each time. Drag to
 turn it, tap a point to see its title and tap again to open it. It stops when it's off screen, and stands still if your device is set to reduce motion.
 
-**🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device.
+**🎨 Appearance** (side menu) picks the theme (match your device, light, dark, or AMOLED black) and the accent colour, per device. **Animations** follow your device too: if it's set to less motion, nothing moves until you pick **On** there.
 
 On Android, after **Add to Home screen**, long-press the Brain icon for shortcuts: **Quick capture**, **New task**, **Brain Chat** and **Journal**. Drag one onto your home screen to get a one-tap button.
 
