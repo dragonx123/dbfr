@@ -160,6 +160,17 @@ textarea.editor:focus { border-color: var(--accent); }
 .result .rt { font-weight: 600; }
 .result .rp { font-size: 12px; color: var(--muted); }
 .result .rs { font-size: 14px; color: var(--muted); margin-top: 4px; }
+.clean { margin-top: 24px; }
+.clean-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.clean-head h3, .clean-head p { margin: 0; }
+.clean-head .btn, .clean-bar .btn { flex: none; min-height: 44px; }
+.clean-row { display: flex; align-items: stretch; border: 1px solid var(--border); background: var(--panel); border-radius: 14px; margin-bottom: 8px; }
+.clean-row label { flex: none; width: 48px; min-height: 48px; display: grid; place-items: center; cursor: pointer; }
+.clean-row input { width: 20px; height: 20px; accent-color: var(--accent); }
+.clean-row a { flex: 1; min-width: 0; padding: 12px 14px 12px 0; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.clean-row .rt { font-weight: 600; } .clean-row .rp { font-size: 12px; color: var(--muted); margin-top: 4px; } .clean-row .rs { font-size: 14px; color: var(--muted); }
+.clean-bar { position: sticky; bottom: 12px; display: flex; justify-content: flex-end; margin-top: 16px; }
+@media (max-width: 900px) { .clean-bar { bottom: calc(92px + env(safe-area-inset-bottom)); } }
 .result .rs b, .result .rs strong { color: var(--text); background: var(--accent-soft); font-weight: 600; }
 .modes { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
 .modes button { border: 0; background: var(--panel); padding: 5px 12px; font-size: 13px; }
@@ -948,6 +959,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyLook)
   <symbol id="i-thumbs-up" viewBox="0 0 256 256"><path class="soft" d="M80,104V208H32a8,8,0,0,1-8-8V112a8,8,0,0,1,8-8Z"/><path d="M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32ZM223.94,97l-12,96a8,8,0,0,1-7.94,7H88V105.89l36.71-73.43A24,24,0,0,1,144,56V80a8,8,0,0,0,8,8h64a8,8,0,0,1,7.94,9Z"/></symbol>
   <symbol id="i-toolbox" viewBox="0 0 256 256"><path class="soft" d="M232,120v72a8,8,0,0,1-8,8H32a8,8,0,0,1-8-8V120Z"/><path d="M224,64H176V56a24,24,0,0,0-24-24H104A24,24,0,0,0,80,56v8H32A16,16,0,0,0,16,80V192a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V80A16,16,0,0,0,224,64ZM96,56a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96ZM32,80H224v32H192v-8a8,8,0,0,0-16,0v8H80v-8a8,8,0,0,0-16,0v8H32ZM224,192H32V128H64v8a8,8,0,0,0,16,0v-8h96v8a8,8,0,0,0,16,0v-8h32v64Z"/></symbol>
   <symbol id="i-tornado" viewBox="0 0 256 256"><path class="soft" d="M216,40V216a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V40A16,16,0,0,1,56,24H200A16,16,0,0,1,216,40Z"/><path d="M232,40a8,8,0,0,1-8,8H56a8,8,0,0,1,0-16H224A8,8,0,0,1,232,40ZM184,72a8,8,0,0,0-8-8H32a8,8,0,0,0,0,16H176A8,8,0,0,0,184,72Zm-16,32a8,8,0,0,0-8-8H56a8,8,0,0,0,0,16H160A8,8,0,0,0,168,104Zm16,32a8,8,0,0,0-8-8H88a8,8,0,0,0,0,16h88A8,8,0,0,0,184,136Zm0,24H120a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16Zm-24,32H128a8,8,0,0,0,0,16h32a8,8,0,0,0,0-16Zm-32,32H112a8,8,0,0,0,0,16h16a8,8,0,0,0,0-16Z"/></symbol>
+  <symbol id="i-broom" viewBox="0 0 256 256"><path class="soft" d="M192.8,165.12,43.93,105.57A110.88,110.88,0,0,1,61.47,82.38a8,8,0,0,1,8.67-1.81L95.52,90.85a16,16,0,0,0,20.82-9l21-53.1c4.15-10,15.47-15.33,25.63-11.53a20,20,0,0,1,11.51,26.39L153.13,96.71a16,16,0,0,0,8.93,20.75L187,127.3a8,8,0,0,1,5,7.43V152A104.58,104.58,0,0,0,192.8,165.12Z"/><path d="M235.5,216.81c-22.56-11-35.5-34.58-35.5-64.8V134.73a15.94,15.94,0,0,0-10.09-14.87L165,110a8,8,0,0,1-4.48-10.34l21.32-53a28,28,0,0,0-16.1-37,28.14,28.14,0,0,0-35.82,16,.61.61,0,0,0,0,.12L108.9,79a8,8,0,0,1-10.37,4.49L73.11,73.14A15.89,15.89,0,0,0,55.74,76.8C34.68,98.45,24,123.75,24,152a111.45,111.45,0,0,0,31.18,77.53A8,8,0,0,0,61,232H232a8,8,0,0,0,3.5-15.19ZM67.14,88l25.41,10.3a24,24,0,0,0,31.23-13.45l21-53c2.56-6.11,9.47-9.27,15.43-7a12,12,0,0,1,6.88,15.92L145.69,93.76a24,24,0,0,0,13.43,31.14L184,134.73V152c0,.33,0,.66,0,1L55.77,101.71A108.84,108.84,0,0,1,67.14,88Zm48,128a87.53,87.53,0,0,1-24.34-42,8,8,0,0,0-15.49,4,105.16,105.16,0,0,0,18.36,38H64.44A95.54,95.54,0,0,1,40,152a85.9,85.9,0,0,1,7.73-36.29l137.8,55.12c3,18,10.56,33.48,21.89,45.16Z"/></symbol>
   <symbol id="i-trash" viewBox="0 0 256 256"><path class="soft" d="M200,56V208a8,8,0,0,1-8,8H64a8,8,0,0,1-8-8V56Z"/><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></symbol>
   <symbol id="i-tray-arrow-down" viewBox="0 0 256 256"><path class="soft" d="M216,48V160H179.31a8,8,0,0,0-5.66,2.34l-19.31,19.32a8,8,0,0,1-5.66,2.34H107.31a8,8,0,0,1-5.66-2.34L82.34,162.34A8,8,0,0,0,76.68,160H40V48a8,8,0,0,1,8-8H208A8,8,0,0,1,216,48Z"/><path d="M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,16V152h-28.7A15.86,15.86,0,0,0,168,156.69L148.69,176H107.31L88,156.68A15.89,15.89,0,0,0,76.69,152H48V48Zm0,160H48V168H76.69L96,187.32A15.89,15.89,0,0,0,107.31,192h41.38A15.86,15.86,0,0,0,160,187.31L179.31,168H208v40ZM90.34,125.66a8,8,0,0,1,11.32-11.32L120,132.69V72a8,8,0,0,1,16,0v60.69l18.34-18.35a8,8,0,0,1,11.32,11.32l-32,32a8,8,0,0,1-11.32,0Z"/></symbol>
   <symbol id="i-trend-down" viewBox="0 0 256 256"><path class="soft" d="M232,128v64H168Z"/><path d="M235.06,120.61a8,8,0,0,0-8.72,1.73L200,148.69,141.66,90.34a8,8,0,0,0-11.32,0L96,124.69,29.66,58.34A8,8,0,0,0,18.34,69.66l72,72a8,8,0,0,0,11.32,0L136,107.31,188.69,160l-26.35,26.34A8,8,0,0,0,168,200h64a8,8,0,0,0,8-8V128A8,8,0,0,0,235.06,120.61ZM224,184H187.31L224,147.31Z"/></symbol>
@@ -1000,7 +1012,7 @@ const ago = t => { const s = Date.now() / 1000 - t; if (s < 60) return "just now
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600); }
 /* Every emoji in Brain's own words is drawn as an icon from the set at the top of the page. What the user or the AI wrote keeps its emoji. */
 const ico = (name, cls = "") => `<svg class="ico i-${name} ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const DRAWN = new Map(Object.entries({ "plus-circle": "🆕", "headset": "🎧", "house-line": "🏠", "lock": "🔒", "sparkle": "✨", "broadcast": "📡", "compass": "🧭", "globe": "🌐", "plugs-connected": "🔌", "check-circle": "✅", "planet": "🌌🪐", "meteor": "☄", "trash": "🗑", "palette": "🎨", "clock-counter-clockwise": "🕘🕰", "x": "✕✘✗", "question": "❓", "check": "✓✔", "x-circle": "❌", "floppy-disk": "💾", "alarm": "⏰", "briefcase": "💼", "graduation-cap": "🎓", "spiral": "🌀", "lightbulb": "💡", "chat-circle-dots": "💬", "pencil-simple-line": "✍", "folder": "📁", "microphone": "🎙🎤", "sun": "☀", "speaker-high": "🔊", "books": "📚", "key": "🔑", "file-text": "📄", "push-pin": "📌", "warning": "⚠", "link": "🔗", "note-pencil": "📝", "cloud-fog": "🌫", "star-four": "✦✧", "confetti": "🎉", "bell-ringing": "🔔", "sun-horizon": "🌅", "thumbs-up": "👍", "thumbs-down": "👎", "scales": "⚖", "arrows-clockwise": "🔄", "cloud": "☁", "tornado": "🌪", "image": "🖼", "calendar-dots": "📅", "paperclip": "📎", "film-slate": "🎬", "sliders-horizontal": "☰", "flask": "🧪", "download-simple": "⬇", "tray-arrow-down": "📥", "notebook": "📓", "newspaper": "📰", "cloud-sun": "🌦", "currency-circle-dollar": "💱", "currency-btc": "₿", "television-simple": "🎌", "book-open-text": "📖", "eye": "👁", "pencil-simple": "✏", "scissors": "✂", "clipboard-text": "📋", "users-three": "👥", "check-square": "☑", "target": "🎯", "map-pin": "📍", "brain": "🧠", "cards-three": "🃏", "pause": "⏸", "play": "▶", "tag": "🏷", "chat-teardrop-dots": "💭", "robot": "🤖", "fire": "🔥", "hand-pointing": "👆", "trophy": "🏆", "device-mobile": "📱", "moon-stars": "🌙", "circle": "⚫", "trend-down": "💷", "text-aa": "🔤", "stop": "⏹", "lightning": "⚡", "desktop": "🖥", "laptop": "💻", "hard-drives": "🗄", "magnifying-glass": "🔎", "graph": "🕸", "toolbox": "🧰", "wrench": "🛠", "gear-six": "⚙" }).flatMap(([name, all]) => [...all].map(e => [e, name])));
+const DRAWN = new Map(Object.entries({ "plus-circle": "🆕", "headset": "🎧", "house-line": "🏠", "lock": "🔒", "sparkle": "✨", "broadcast": "📡", "compass": "🧭", "globe": "🌐", "plugs-connected": "🔌", "check-circle": "✅", "planet": "🌌🪐", "meteor": "☄", "broom": "🧹", "trash": "🗑", "palette": "🎨", "clock-counter-clockwise": "🕘🕰", "x": "✕✘✗", "question": "❓", "check": "✓✔", "x-circle": "❌", "floppy-disk": "💾", "alarm": "⏰", "briefcase": "💼", "graduation-cap": "🎓", "spiral": "🌀", "lightbulb": "💡", "chat-circle-dots": "💬", "pencil-simple-line": "✍", "folder": "📁", "microphone": "🎙🎤", "sun": "☀", "speaker-high": "🔊", "books": "📚", "key": "🔑", "file-text": "📄", "push-pin": "📌", "warning": "⚠", "link": "🔗", "note-pencil": "📝", "cloud-fog": "🌫", "star-four": "✦✧", "confetti": "🎉", "bell-ringing": "🔔", "sun-horizon": "🌅", "thumbs-up": "👍", "thumbs-down": "👎", "scales": "⚖", "arrows-clockwise": "🔄", "cloud": "☁", "tornado": "🌪", "image": "🖼", "calendar-dots": "📅", "paperclip": "📎", "film-slate": "🎬", "sliders-horizontal": "☰", "flask": "🧪", "download-simple": "⬇", "tray-arrow-down": "📥", "notebook": "📓", "newspaper": "📰", "cloud-sun": "🌦", "currency-circle-dollar": "💱", "currency-btc": "₿", "television-simple": "🎌", "book-open-text": "📖", "eye": "👁", "pencil-simple": "✏", "scissors": "✂", "clipboard-text": "📋", "users-three": "👥", "check-square": "☑", "target": "🎯", "map-pin": "📍", "brain": "🧠", "cards-three": "🃏", "pause": "⏸", "play": "▶", "tag": "🏷", "chat-teardrop-dots": "💭", "robot": "🤖", "fire": "🔥", "hand-pointing": "👆", "trophy": "🏆", "device-mobile": "📱", "moon-stars": "🌙", "circle": "⚫", "trend-down": "💷", "text-aa": "🔤", "stop": "⏹", "lightning": "⚡", "desktop": "🖥", "laptop": "💻", "hard-drives": "🗄", "magnifying-glass": "🔎", "graph": "🕸", "toolbox": "🧰", "wrench": "🛠", "gear-six": "⚙" }).flatMap(([name, all]) => [...all].map(e => [e, name])));
 const EMOJI = new RegExp(`(${[...DRAWN.keys()].join("|")})\\uFE0F?`, "gu"), SAID = { "check-circle": "OK", "x-circle": "Problem", warning: "Warning", lock: "Private", "house-line": "Local" };
 const THEIRS = ".own, .md, .nt, .txt, .rs, .spec-text, .msg.user .bubble, textarea, script, style";     // their own words
 function drawIcons(root) {
@@ -3834,7 +3846,7 @@ async function showStatus() {
     <p class="sub">${bad ? `${bad} thing${bad > 1 ? "s" : ""} to look at` : "Everything is working 🎉"} · <a href="#status" id="recheck">check again</a></p>
     <div class="card">${checks.map(c => `<div class="check"><span class="ic">${icon[c.status]}</span><div style="min-width:0">
       <div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div>${c.fix ? `<div class="fx">💡 ${esc(c.fix)}</div>` : ""}${c.go ? `<a class="btn" style="margin-top:8px;text-decoration:none" href="${esc(c.go.href)}">${esc(c.go.label)}</a>` : ""}</div></div>`).join("")}</div>
-    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="addDevice">📱 Add a device</button><button class="btn" id="backupNow">💾 Back up now</button><button class="btn" id="backupTest">🧪 Test the backup</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
+    <div class="row" style="justify-content:flex-start;margin-top:12px;flex-wrap:wrap"><button class="btn" id="addDevice">📱 Add a device</button><button class="btn" id="backupNow">💾 Back up now</button><button class="btn" id="backupTest">🧪 Test the backup</button>${S.info.updates ? `<button class="btn" id="updateNow">⬇️ Update now</button>` : ""}<a class="btn" href="#deleted" style="text-decoration:none">🗑 Recently deleted</a><a class="btn" href="#cleanup" style="text-decoration:none">🧹 Clean up</a><button class="btn" id="lookBtn">🎨 Appearance</button><a class="btn" href="#import" style="text-decoration:none">📥 Import notes</a><a class="btn" href="#connections" style="text-decoration:none">🔌 Connections</a></div>
     ${S.info.login ? `<div class="card" style="padding:14px 16px;margin-top:14px"><b>🏠 No login at home or on Tailscale</b>
       <p class="hint" style="margin:6px 0 10px">${S.info.home_login ? "On. Devices on your home network or your Tailscale open Brain straight away. Anywhere else still needs the token." : "Off. Turn it on to open Brain without a code or token on your home network and your Tailscale. Everyone on your Wi-Fi can then read all your notes, private ones too, and so can programs on your computers."}</p>
       <div class="row" style="justify-content:flex-start"><button class="btn" id="homeLogin">${S.info.home_login ? "Turn off" : "Turn on"}</button></div></div>` : ""}
@@ -3979,6 +3991,44 @@ async function showDeleted() {
   $("#content").querySelectorAll("[data-v]").forEach(b => b.onclick = async () => {
     await api("POST", "history/restore", { id: +b.dataset.v }); toast("Restored"); await loadNotes(); location.hash = noteHref(b.dataset.p);
   });
+}
+
+/* 🧹 notes you may not need any more. Nothing is ticked for you, and what you delete can be restored. */
+async function showCleanup() {
+  S.view = "cleanup"; S.current = null; setRight(false); renderSidebar();
+  $("#content").innerHTML = `<div class="list"><h2>🧹 Clean up</h2><p class="sub">Looking through your notes…</p></div>`;
+  let found; try { found = await api("GET", "cleanup"); } catch (e) { if (e.message !== "auth" && S.view === "cleanup") $("#content .sub").textContent = e.message; return; }
+  if (S.view !== "cleanup") return;
+  const groups = [["empty", "Empty or nearly empty", "There's only a title, or a few letters."],
+    ["copies", "Exact copies", "Another note says the same, and that one stays."],
+    ["old", "Old and not linked", "Not changed for 6 months, and no other note links to it."]].filter(([k]) => found[k].length);
+  const all = groups.flatMap(([k]) => found[k]);
+  $("#content").innerHTML = `<div class="list"><h2>🧹 Clean up</h2>
+    <p class="sub">${all.length ? `Tick what you don't need. Deleted notes go to <a href="#deleted">Recently deleted</a>, where you can bring them back.` : `Nothing to clean up. <a href="#status">Back to Status</a>`}</p>
+    ${groups.map(([k, name, why]) => `<section class="clean" data-group="${k}"><div class="clean-head"><div><h3>${name} <span class="chip">${found[k].length}</span></h3><p class="hint">${why}</p></div>
+      <button class="btn" data-all>Tick all</button></div>
+      ${found[k].map(n => `<div class="clean-row"><label title="Tick to delete"><input type="checkbox" data-p="${esc(n.path)}" aria-label="Delete ${esc(n.title)}"></label><a href="${noteHref(n.path)}">
+        <div class="rt">${levelIcon(n.level)}<span class="own">${esc(n.title)}</span></div>${n.text ? `<div class="rs own">${esc(n.text)}</div>` : ""}
+        <div class="rp">${esc(n.path)} · changed ${ago(n.edited)}${n.links ? ` · ${n.links} note${n.links > 1 ? "s link" : " links"} to it` : ""}${n.keep ? ` · same as ${esc(n.keep)}` : ""}</div></a></div>`).join("")}</section>`).join("")}
+    ${all.length ? `<div class="clean-bar"><button class="btn primary" id="cleanGo" disabled>Delete</button></div>` : ""}</div>`;
+  if (!all.length) return;
+  const boxes = [...$("#content").querySelectorAll(".clean-row input")], go = $("#cleanGo"), ticked = () => boxes.filter(b => b.checked).map(b => b.dataset.p);
+  const count = () => {
+    const n = ticked().length; go.disabled = !n; go.textContent = n ? `Delete ${n} note${n > 1 ? "s" : ""}` : "Delete";
+    for (const s of $("#content").querySelectorAll(".clean")) s.querySelector("[data-all]").textContent = [...s.querySelectorAll("input")].every(b => b.checked) ? "Untick all" : "Tick all";
+  };
+  boxes.forEach(b => b.onchange = count);
+  $("#content").querySelectorAll("[data-all]").forEach(b => b.onclick = () => {
+    const mine = [...b.closest(".clean").querySelectorAll("input")], on = !mine.every(x => x.checked); mine.forEach(x => x.checked = on); count();
+  });
+  go.onclick = async () => {
+    const pick = new Set(ticked()); go.disabled = true; go.textContent = "Deleting…";
+    try {
+      const r = await api("POST", "cleanup", { notes: all.filter(n => pick.has(n.path)).map(n => ({ path: n.path, hash: n.hash })) });
+      toast(`Deleted ${r.deleted.length} note${r.deleted.length === 1 ? "" : "s"}${r.kept.length ? `. ${r.kept.length} stayed, because something about ${r.kept.length > 1 ? "them" : "it"} changed` : ""}`);
+      await loadNotes(); if (S.view === "cleanup") showCleanup();
+    } catch (e) { count(); if (e.message !== "auth") toast(e.message); }
+  };
 }
 
 /* a note that was changed on two devices at once: Syncthing keeps both, you choose */
@@ -5626,6 +5676,7 @@ async function route() {
   if (k === "tasks") return showTasks();
   if (k === "status") return showStatus();
   if (k === "deleted") return showDeleted();
+  if (k === "cleanup") return showCleanup();
   if (k === "conflicts") return showConflicts();
   if (k === "review") return showReview();
   if (k === "import") return showImport();

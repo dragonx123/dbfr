@@ -44,7 +44,7 @@ INDEX = VAULT / ".brain" / "index.db"
 # NAS system folders inside shares: UGREEN/Synology recycle bins, thumbnails, snapshots (not notes)
 NAS_DIRS = {"#recycle", "@eaDir", "#snapshot", "@Recycle", "@Recently-Snapshot", "$RECYCLE.BIN", "lost+found"}
 SKIP_DIRS = {".git", ".brain", ".obsidian", ".trash", "node_modules"} | NAS_DIRS
-VERSION = "0.50.0"
+VERSION = "0.51.0"
 # Meaning search: an Ollama server with an embedding model. Empty = keyword search only.
 OLLAMA = os.environ.get("BRAIN_OLLAMA", "").rstrip("/")
 EMBED_MODEL = os.environ.get("BRAIN_EMBED_MODEL", "nomic-embed-text")
@@ -1343,13 +1343,11 @@ def web_api(method: str, route: str, q: dict, body: dict) -> dict:
         if method == "DELETE":  # move to .trash (same as Obsidian), never hard-delete
             if not p.exists():
                 raise ApiError(404, f"not found: {path}")
-            dest = VAULT / ".trash" / f"{now():%Y%m%d-%H%M%S}-{p.name}"
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with _lock:
-                snapshot(rel(p))
-                p.rename(dest)
-                snapshot(rel(p), "deleted")
-            return {"trashed": rel(p)}
+            return {"trashed": trash_note(p)}
+    if route == "cleanup" and method == "GET":
+        return cleanup()
+    if route == "cleanup" and method == "POST":
+        return cleanup_delete(body.get("notes"))
     if route == "work" and method == "GET":
         return work_overview()
     if route == "work/round" and method == "GET":
@@ -5142,6 +5140,101 @@ def deleted_notes(limit: int = 200) -> list[dict]:
         out.append({"path": path, "title": title_of(text, Path(path)), "deleted": ts, "version": last_good,
                     "level": text_level(text, path)})
     return out
+
+
+def trash_note(p: Path) -> str:
+    """Delete a note: its last version is kept in the history (Recently deleted), and the file goes to .trash."""
+    with _lock:
+        dest = base = VAULT / ".trash" / f"{now():%Y%m%d-%H%M%S}-{p.name}"
+        n = 1
+        while dest.exists():
+            n += 1
+            dest = base.with_name(f"{base.stem}-{n}.md")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        snapshot(rel(p))
+        p.rename(dest)
+        snapshot(rel(p), "deleted")
+    return rel(p)
+
+
+CLEAN_DAYS, CLEAN_SHORT = 183, 10     # "old" = not changed for half a year; "nearly empty" = fewer letters than this
+CLEAN_SKIP = ("journal/", "schema/", "skills/", "notes/chats/")
+
+
+def cleanup() -> dict:
+    """🧹 Notes you may not need any more: empty ones, exact copies, and old ones nothing links to. No AI, and it only
+    lists them. Journal, chats, skills, notes Brain writes itself, pinned notes and open tasks are left out."""
+    con = reindex()
+    lm = link_map(con)
+    edited = dict(hdb().execute("SELECT path, MAX(ts) FROM versions WHERE event!='deleted' GROUP BY path"))
+    pinned: set[str] = set()
+    for f in CHATS_DIR.glob("*.json"):
+        try:
+            pinned.update(str(x) for x in json.loads(f.read_text(encoding="utf-8")).get("pins") or [])
+        except (OSError, ValueError, AttributeError):
+            pass
+    notes, links = {}, {}
+    for p in all_notes():
+        r = rel(p)
+        try:
+            data, mtime = p.read_bytes(), p.stat().st_mtime
+        except OSError:
+            continue
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        whole = RELATED_RE.sub("\n", text)             # the automatic links don't count
+        for t in WIKILINK_RE.findall(whole) + [Path(urllib.parse.unquote(u)).name for _, u in MDLINK_RE.findall(whole)]:
+            to = resolve(lm, t)
+            if to and to != r:
+                links.setdefault(to, set()).add(r)
+        if r.startswith(CLEAN_SKIP) or r == TASKS_FILE or r in pinned or GENERATED in text[:300]:
+            continue
+        body = re.sub(r"\A---\n.*?\n---(?:\n|\Z)", "", whole, count=1, flags=re.S).strip()
+        said = re.sub(r"\A#\s[^\n]*", "", body).strip()      # without the title
+        notes[r] = {"path": r, "title": title_of(text, p), "level": text_level(text, r), "hash": hashlib.sha1(data).hexdigest(),
+                    # Linking and syncing touch the file, and the history starts when Brain was installed: the earlier one is closer.
+                    "edited": min(mtime, edited.get(r) or mtime), "text": said, "body": body,
+                    "todo": any(not done for _, _, done, _ in task_lines(text)), "cards": bool(parse_cards(text))}
+    show = lambda n, **more: {**{k: n[k] for k in ("path", "title", "level", "hash", "edited")},
+                              "text": re.sub(r"\s+", " ", n["text"])[:140], "links": len(links.get(n["path"], ())), **more}
+    empty, copies, old, same = [], [], [], {}
+    for n in notes.values():
+        short = len(re.findall(r"\w", n["text"])) < CLEAN_SHORT
+        # a picture, a link, a code or a remembered fact can be short and still matter
+        if short and not n["todo"] and not n["path"].startswith("memory/") and not re.search(r"!?\[|://|\d", n["text"]):
+            empty.append(show(n))
+        elif not short:
+            same.setdefault(hashlib.sha1(n["body"].encode()).hexdigest(), []).append(n)
+    for group in same.values():       # keep the one that's linked most, then the oldest
+        keep, *rest = sorted(group, key=lambda n: (-len(links.get(n["path"], ())), n["edited"], len(n["path"]), n["path"]))
+        copies += [show(n, keep=keep["path"], keep_title=keep["title"]) for n in rest]
+    listed = {n["path"] for n in empty + copies} | {n["keep"] for n in copies}
+    for n in notes.values():
+        if (n["path"] not in listed and time.time() - n["edited"] > CLEAN_DAYS * 86400 and not links.get(n["path"])
+                and not n["todo"] and not n["cards"] and not n["path"].startswith("memory/")):
+            old.append(show(n))
+    for group in (empty, copies, old):
+        group.sort(key=lambda n: n["edited"])
+    return {"empty": empty, "copies": copies, "old": old}
+
+
+def cleanup_delete(picked) -> dict:
+    """Delete the notes ticked on the Clean up page. One that changed since the page was opened stays, and so does
+    the last copy of a note."""
+    want = {str(x.get("path")): str(x.get("hash")) for x in picked if isinstance(x, dict)} if isinstance(picked, list) else {}
+    if not want:
+        raise ApiError(400, "Tick the notes to delete first.")
+    now_listed = {n["path"]: n for group in cleanup().values() for n in group}
+    gone, kept = [], []
+    for path, seen in want.items():
+        n = now_listed.get(path)
+        if not n or n["hash"] != seen:
+            kept.append(path)
+            continue
+        try:
+            gone.append(trash_note(VAULT / path))
+        except OSError:
+            kept.append(path)
+    return {"deleted": gone, "kept": kept}
 
 
 def prune_history() -> int:

@@ -2079,6 +2079,40 @@ class TestServer(VaultTest):
         self.assertFalse(near("172.18.0.1", **ts, Tailscale_User_Login="me", Tailscale_Funnel_Request="?1"))
         self.assertFalse(near("172.18.0.1", "box.tail1.ts.net", X_Forwarded_For="203.0.113.9", Tailscale_User_Login="me"))
 
+    def test_clean_up(self):
+        b = self.brain
+        long = "This one says quite enough to count as a real note about "
+        def put(path, text, days=0):
+            p = b.VAULT / path; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(text, encoding="utf-8")
+            t = time.time() - days * 86400; os.utime(p, (t, t)); self.addCleanup(p.unlink, missing_ok=True)
+        put("notes/cl-blank.md", "---\ntitle: Blank\n---\n\n# Blank\n\n\n<!-- brain:related -->\n## Related\n- [[cl-old]]\n<!-- /brain:related -->\n")
+        put("notes/cl-photo.md", "# Photo\n![[a.jpg]]\n"); put("notes/cl-pin.md", "# Door\n4711\n")
+        put("notes/cl-short.md", "# Nas\nFour drives.\n"); put("notes/cl-todo.md", "# Todo\n- [ ] call\n", 400); put("memory/cl-fact.md", "likes tea\n", 400)
+        put("notes/cl-a.md", "# Trip\n" + long + "a trip\n", 300); put("inbox/cl-a.md", "---\ntags: [x]\n---\n# Trip\n" + long + "a trip\n", 10)
+        put("notes/cl-old.md", "# Old one\n" + long + "old things\n", 400)
+        put("notes/cl-linked.md", "# Linked\n" + long + "linked things\n", 400)
+        put("notes/cl-new.md", "# New\n" + long + "new things, see [[cl-linked]]\n")
+        put("journal/2020-01-01.md", "# Day\n" + long + "a day\n", 900)
+        code, out = self.call("/api/cleanup", "owner-token"); found = json.loads(out)
+        mine = {k: [n["path"] for n in v if "cl-" in n["path"] or "journal" in n["path"]] for k, v in found.items()}
+        self.assertEqual(mine, {"empty": ["notes/cl-blank.md"], "copies": ["inbox/cl-a.md"], "old": ["notes/cl-old.md"]})
+        self.assertEqual([n["keep"] for n in found["copies"] if "cl-a" in n["path"]], ["notes/cl-a.md"])
+        pick = [{"path": n["path"], "hash": n["hash"]} for v in found.values() for n in v if "cl-" in n["path"]]
+        put("notes/cl-old.md", "# Old one\n" + long + "old things, and something new\n", 400)      # changed since the page was opened
+        pick += [{"path": "notes/cl-new.md", "hash": "x"}, {"path": "../secret.md", "hash": "x"}]
+        code, out = self.call("/api/cleanup", "owner-token", {"notes": pick}); got = json.loads(out)
+        self.assertEqual((code, sorted(got["deleted"])), (200, ["inbox/cl-a.md", "notes/cl-blank.md"]))
+        self.assertEqual(sorted(got["kept"]), ["../secret.md", "notes/cl-new.md", "notes/cl-old.md"])
+        self.assertTrue((b.VAULT / "notes/cl-old.md").exists() and (b.VAULT / "notes/cl-a.md").exists())
+        back = {n["path"]: n["version"] for n in json.loads(self.call("/api/history/deleted", "owner-token")[1])["notes"]}
+        self.assertEqual(self.call("/api/history/restore", "owner-token", {"id": back["inbox/cl-a.md"]})[0], 200)
+        self.assertIn("a trip", (b.VAULT / "inbox/cl-a.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.call("/api/cleanup", "owner-token", {"notes": []})[0], 400)
+        self.assertEqual(self.call("/api/cleanup")[0], 401)
+        for folder in ("notes", "inbox"):                       # two notes with one name, deleted in the same second
+            put(folder + "/cl-twin.md", folder + "\n"); b.trash_note(b.VAULT / folder / "cl-twin.md")
+        self.assertEqual(len(list((b.VAULT / ".trash").glob("*cl-twin*"))), 2)
+
     def test_log_in_with_a_code(self):
         b = self.brain
         self.assertEqual(self.call("/api/login/code", None, {})[0], 401)
