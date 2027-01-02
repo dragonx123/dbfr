@@ -135,7 +135,7 @@ Answer **yes** when it asks if the server needs authentication and paste your `B
 
 ## Web app
 
-Open **`http://<nas-ip>:8765`** in any browser — Windows, Linux, phone — and enter your `BRAIN_TOKEN` once per device.
+Open **`http://<nas-ip>:8765`** in any browser — Windows, Linux, phone — and enter your `BRAIN_TOKEN` once per device. **Another device:** on one that's logged in, open **Status → 📱 Add a device** and scan the QR code with the new one (or type the short code). It works once, for 5 minutes.
 
 - **Browse and edit** notes (Markdown, with `[[links]]`, checklists, tables, code). Ctrl+S saves.
 - **Search** by meaning or exact words.
@@ -337,6 +337,7 @@ To set it up: create an API key at console.anthropic.com (usage is billed by Ant
 
 - **In notes:** in Obsidian, paste or drag a picture into a note; it's saved in `attachments/` and syncs everywhere. In the web app, use **📎** while editing, or paste or drag a picture into the text. Notes show their pictures in both.
 - **In Brain Chat:** attach with **📎** (or paste) and ask about it. Photos are shrunk to 1600 px on your device first.
+- **PDFs in Brain Chat:** attach up to 5 with **📎** (28 MB each) and ask about them, get quizzed, or have flashcards made. Answers say which page they're from. A long one is sent in the parts that fit your question, and the AI can open other pages itself. The text stays with that chat on the NAS and is deleted with it. Scans without text can't be read: attach photos of the pages. With a ☁️ cloud AI, the PDF's text goes to that company. The first time, the NAS needs internet to fetch its PDF reader.
   - With a **🖥 PC** model selected, pictures go to the **vision model** on your PC (`BRAIN_VISION_MODEL`, asked by the installer). When the PC is off, the mini PC answers with that model if it has it, else with any picture model it has (e.g. `gemma3:4b`). Your 12 GB graphics card can't hold the chat model and a vision model at once, so the first picture answer waits a few seconds while Ollama swaps them.
   - With **☁️ Claude** selected, Claude looks at the picture itself.
 - **Shared photos** (from your phone's share menu) get a short description and any text in them written into the note by the vision model, so you can find them by searching.
@@ -563,6 +564,7 @@ Web app → **🎓 Study** (also the 🎓 button on any note, or `?go=study` as 
 - **🔊 Read aloud:** reads the card out. Japanese (and other text in another language) uses your phone's or PC's own voice for that language; English uses your Kokoro voice if you set one up.
 - **❓ Quiz me:** multiple-choice questions written from a note or a topic. At the end, one tap turns the ones you missed into flashcards.
 - **🎓 Teach mode in Brain Chat:** tap the mode button next to the message box and pick **🎓 Teach me** (in Obsidian: tap **🎓**), then say what you want to learn. The AI acts as a tutor. It asks what you already know, makes a short plan, then teaches one step at a time with an example and a question, and adapts when you get something wrong. At the end it saves flashcards into a new note in `notes/study`, ready in 🎓 Study. It uses your notes when they help, and the web too if 🌐 is on. Saving flashcards needs the PC, mini PC or Claude; the small NAS model can teach but can't save them.
+- **🎧 Help desk practice in Brain Chat:** pick it with the mode button. The AI plays someone with a computer problem (34 tickets: easy, medium, hard). Ask questions and fix it; say "hint" or "I give up" when you're stuck. Afterwards you hear what you did well, what you missed and a good order to check things.
 - **👥 Team of agents in Brain Chat:** for bigger questions, tap the mode button next to the message box and pick **Team of agents** (web app). A lead splits your question into 2 or 3 jobs, an agent does each one, a writer writes one answer and a checker compares it with what they found. You see each one work; tap one to read what it found. They take turns on the AI you picked, so it takes several times longer than a normal answer (with Claude it also costs several times more). They follow the same rules as Brain Chat for private and work notes, and they can only look things up, never save or change anything. Small questions get a normal answer.
 - Your progress is kept on the NAS (`.brain/study.json`). It only has numbers, never the card text. The morning briefing tells you how many cards are due.
 

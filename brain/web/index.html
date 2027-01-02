@@ -5125,7 +5125,7 @@ function renderMsgs(scroll = true) {
   $("#msgsInner").innerHTML = CHAT.messages.length ? CHAT.messages.map((m, i) => renderMsg(m, CHAT.busy && i === CHAT.messages.length - 1, i)).join("") :
     (pdfPins().length ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>What about this PDF?</h2><p>Ask anything about it. Answers say which page they're from.</p>
      <div class="suggest">${["Sum up this PDF", "Quiz me on this PDF, one question at a time", "Make flashcards from this PDF"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
-    : CHAT.practice ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Help desk practice</h2><p>Someone calls with a problem. Ask questions, find it, fix it. Say “hint” if you're stuck, or “I give up” to see the answer.</p>
+    : CHAT.practice ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Help desk practice</h2><p>Someone has a problem. Find it and fix it. Stuck? Say “hint” or “I give up”.</p>
      <div class="suggest">${["Give me an easy ticket", "Give me a medium ticket", "Give me a hard ticket"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
     : CHAT.team ? `<div class="chat-empty"><div class="brain3d" id="chatBrain" aria-hidden="true"></div><h2>Give the team a job</h2><p>Agents split it up, look things up, write one answer and check it.</p>
      <div class="suggest">${["Compare the options in my notes", "Plan my next project from my notes", "What's unfinished, and what comes first?"].map(t => `<button>${esc(t)}</button>`).join("")}</div></div>`
